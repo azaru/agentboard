@@ -1,0 +1,14 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: agentboard
+      POSTGRES_PASSWORD: agentboard
+      POSTGRES_DB: agentboard
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentboard"]
+      interval: 2s
+      timeout: 2s
+      retries: 20

@@ -1,0 +1,13 @@
+{
+  "name": "@agentboard/runner",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "agentboard-runner": "./bin/agentboard-runner.js"
+  },
+  "dependencies": {
+    "yaml": "^2.6.0"
+  }
+}

@@ -1,0 +1,88 @@
+# Board DSL
+
+Declarative YAML, versioned in the client's repo, applied with `agentboard apply`. Terraform model: official templates in `templates/`, edited locally, applied as code.
+
+## Primitives (6 — if a pipeline needs a special field, the design is wrong)
+
+1. `states.<id>` — logical state. Kebab-case id. **Logical state ≠ physical column**; adapters map provider columns to these ids.
+2. `on_enter.run_workflow` (+ `workflow_config`) — entering the state creates a pending run for that workflow. `workflow_config` is passed through verbatim to the runner; well-known keys: `audience`, `context_sources`, `output_artifact`.
+3. `on_enter.mode: queue` (+ `workers: [human, agent]`) — the state is a pull queue; workers claim with lease.
+4. `exit.requires` — gate before leaving: `human_approve` or `checklist: [...]`. (MVP: validated and stored; enforcement is the approving human doing the `move` — the gate is advisory metadata for workers/UI.)
+5. `exit.to` — default next state (auto-advance target).
+6. `transitions: [...]` — additional allowed destination states. Allowed moves = `exit.to` + `transitions`. A state with neither allows any move (open state).
+
+Top-level: `name` (required), `initial_state` (required), `done_state` (required), `states` (required), `adapters` (optional).
+
+## Example
+
+```yaml
+name: software-team
+initial_state: intake
+done_state: done
+
+states:
+  intake:
+    transitions: [clarify-business]
+
+  clarify-business:
+    on_enter:
+      run_workflow: clarify
+      workflow_config:
+        audience: business
+        context_sources: [task.description, board.docs, similar_tasks]
+        output_artifact: refined-spec.md
+    exit:
+      requires: human_approve
+      to: clarify-technical
+
+  clarify-technical:
+    on_enter:
+      run_workflow: clarify
+      workflow_config:
+        audience: technical
+        output_artifact: tech-spec.md
+    exit:
+      requires: human_approve
+      to: ready-to-develop
+
+  ready-to-develop:
+    on_enter:
+      mode: queue
+      workers: [human, agent]
+    transitions: [in-progress]
+
+  in-progress:
+    transitions: [review, ready-to-develop]
+
+  review:
+    transitions: [done, in-progress]
+
+  done: {}
+
+adapters:
+  jira:
+    project: AB
+    status_map:
+      "Backlog": intake
+      "Clarify (Business)": clarify-business
+      "Clarify (Tech)": clarify-technical
+      "Ready for Dev": ready-to-develop
+      "In Progress": in-progress
+      "In Review": review
+      "Done": done
+```
+
+## Validation (`agentboard validate`, `POST /v1/boards/validate`)
+
+Implemented in core (`validateConfig(yaml: string)`), zod schema + graph checks. Errors (fail):
+- YAML parse error / schema mismatch (unknown keys are errors — typo protection).
+- `initial_state` / `done_state` / any `exit.to` / `transitions` entry / `status_map` value referencing an undeclared state.
+- `mode: queue` without `workers`, or `run_workflow` together with `mode: queue` in the same `on_enter` (a state is a trigger or a queue, not both).
+- Unreachable states (not reachable from `initial_state` via `exit.to`/`transitions`) — except open-transition graphs (if any state allows-any, reachability can't be proven: downgrade to warning).
+- No path from `initial_state` to `done_state`.
+
+Warnings (apply proceeds): state with no inbound and no outbound transitions; `exit.requires` on a state without `exit.to`.
+
+## In-flight migration (defined before the first client)
+
+On `apply` over an existing board: every state that currently holds tasks must still exist in the new config. If not, apply is rejected with `validation_failed` listing the orphaned tasks, unless the request includes `migrate: { "<removed-state>": "<target-state>" }` — then tasks are bulk-moved (emitting `task.state_changed` per task, **without** firing on_enter triggers) and the config is applied atomically in one transaction.
