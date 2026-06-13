@@ -126,7 +126,7 @@ agentboard done <KEY>
 | [`docs/ui.md`](docs/ui.md) | Control-plane UI — runs, queues, event tail, config view |
 | [`docs/core-api.md`](docs/core-api.md) | `@agentboard/core` TypeScript API surface |
 | [`decisions.md`](decisions.md) | Architectural decision log |
-| [`agentboard-diseno-arquitectura.md`](agentboard-diseno-arquitectura.md) | Original design document (Spanish) |
+| [`agentboard-design-architecture.md`](agentboard-design-architecture.md) | Original design document |
 
 ## Templates
 
