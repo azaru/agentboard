@@ -101,9 +101,9 @@ describe('deriveDeliveryId', () => {
     expect(id1).not.toBe(id2);
   });
 
-  it('handles empty body gracefully', () => {
+  it('returns null when no stable identifier is available', () => {
+    // Empty body has no comment.id, changelog.id, or fields.updated → unstable
     const id = deriveDeliveryId({});
-    expect(typeof id).toBe('string');
-    expect(id.length).toBeGreaterThan(0);
+    expect(id).toBeNull();
   });
 });

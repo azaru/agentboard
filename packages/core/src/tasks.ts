@@ -192,7 +192,7 @@ async function doMoveTask(
     claimed_by: string | null; lease_expires_at: Date | null;
     created_at: Date; updated_at: Date;
   }>(
-    'SELECT * FROM tasks WHERE key = $1',
+    'SELECT * FROM tasks WHERE key = $1 FOR UPDATE',
     [key]
   );
   if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);
@@ -263,28 +263,14 @@ export async function claimTask(
 ): Promise<Task> {
   const ttl = ttlSeconds ?? 3600;
 
-  const res = await db.query<{
-    id: string; board_id: string; key: string; title: string; description: string;
-    state: string; external_provider: string | null; external_id: string | null;
-    claimed_by: string | null; lease_expires_at: Date | null;
-    created_at: Date; updated_at: Date;
-  }>(
-    `SELECT * FROM tasks WHERE key = $1`,
+  // Check task exists first (for a clear NotFoundError)
+  const existsRes = await db.query<{ id: string }>(
+    `SELECT id FROM tasks WHERE key = $1`,
     [key]
   );
-  if (res.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);
-  const task = rowToTask(res.rows[0]!);
+  if (existsRes.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);
 
-  // Check if free or already held by the same worker
-  if (
-    task.claimedBy !== null &&
-    task.claimedBy !== worker &&
-    task.leaseExpiresAt !== null &&
-    task.leaseExpiresAt > new Date()
-  ) {
-    throw new ConflictError(`Task '${key}' is already claimed by '${task.claimedBy}'`);
-  }
-
+  // Atomic single-statement claim: only succeeds if unclaimed, already ours, or lease expired
   const updated = await db.query<{
     id: string; board_id: string; key: string; title: string; description: string;
     state: string; external_provider: string | null; external_id: string | null;
@@ -293,10 +279,21 @@ export async function claimTask(
   }>(
     `UPDATE tasks
      SET claimed_by = $1, lease_expires_at = now() + ($2::int * interval '1 second'), updated_at = now()
-     WHERE id = $3
+     WHERE key = $3
+       AND (claimed_by IS NULL OR claimed_by = $1 OR lease_expires_at < now())
      RETURNING *`,
-    [worker, ttl, task.id]
+    [worker, ttl, key]
   );
+
+  if (updated.rows.length === 0) {
+    // Row exists but claim condition failed — someone else holds the lease
+    const cur = await db.query<{ claimed_by: string }>(
+      `SELECT claimed_by FROM tasks WHERE key = $1`,
+      [key]
+    );
+    throw new ConflictError(`Task '${key}' is already claimed by '${cur.rows[0]?.claimed_by ?? 'unknown'}'`);
+  }
+
   const claimed = rowToTask(updated.rows[0]!);
 
   await appendEvent(db, {
@@ -366,6 +363,13 @@ export async function releaseTask(
   key: string,
   worker: string
 ): Promise<Task> {
+  // First confirm the task exists (for a clear NotFoundError)
+  const existsRes = await db.query<{ id: string }>(
+    `SELECT id FROM tasks WHERE key = $1`,
+    [key]
+  );
+  if (existsRes.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);
+
   const res = await db.query<{
     id: string; board_id: string; key: string; title: string; description: string;
     state: string; external_provider: string | null; external_id: string | null;
@@ -375,10 +379,11 @@ export async function releaseTask(
     `UPDATE tasks
      SET claimed_by = NULL, lease_expires_at = NULL, updated_at = now()
      WHERE key = $1
+       AND (claimed_by = $2 OR claimed_by IS NULL)
      RETURNING *`,
-    [key]
+    [key, worker]
   );
-  if (res.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);
+  if (res.rows.length === 0) throw new ConflictError(`Task '${key}' is not claimed by '${worker}'`);
   const task = rowToTask(res.rows[0]!);
 
   await appendEvent(db, {
@@ -399,7 +404,7 @@ async function doCompleteTask(
   output?: unknown
 ): Promise<Task> {
   const taskRes = await tx.query<{ id: string; board_id: string; state: string }>(
-    'SELECT id, board_id, state FROM tasks WHERE key = $1',
+    'SELECT id, board_id, state FROM tasks WHERE key = $1 FOR UPDATE',
     [key]
   );
   if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);

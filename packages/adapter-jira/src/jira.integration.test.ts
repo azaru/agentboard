@@ -314,6 +314,23 @@ describe.skipIf(!DB_URL)('jira adapter integration', () => {
     expect(res.statusCode).toBe(401);
   });
 
+  // ---- Unset secret → 401 (auth bypass prevention) ----
+  it('returns 401 when JIRA_WEBHOOK_SECRET is not set, even with empty ?secret=', async () => {
+    const saved = process.env['JIRA_WEBHOOK_SECRET'];
+    delete process.env['JIRA_WEBHOOK_SECRET'];
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/webhooks/jira?secret=',
+        headers: { 'content-type': 'application/json' },
+        payload: JSON.stringify({ webhookEvent: 'jira:issue_created' }),
+      });
+      expect(res.statusCode).toBe(401);
+    } finally {
+      if (saved !== undefined) process.env['JIRA_WEBHOOK_SECRET'] = saved;
+    }
+  });
+
   // ---- issue_updated creates task if previously unknown ----
   it('issue_updated with unknown task creates it before moving', async () => {
     const res = await makeRequest({

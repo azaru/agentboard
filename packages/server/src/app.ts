@@ -31,6 +31,7 @@ import {
   ConflictError,
   InvalidTransitionError,
   ValidationError,
+  MigrationNeededError,
   parseConfig,
   type EventRow,
   type RunStatus,
@@ -52,6 +53,11 @@ function mapError(e: unknown, reply: FastifyReply): unknown {
   if (e instanceof ConflictError) return err(reply, 409, 'conflict', e.message);
   if (e instanceof InvalidTransitionError) return err(reply, 422, 'invalid_transition', e.message);
   if (e instanceof ValidationError) return err(reply, 422, 'validation_failed', e.message);
+  if (e instanceof MigrationNeededError) {
+    return reply.code(422).send({
+      error: { code: 'migration_needed', message: e.message, orphaned_states: e.orphanedStates },
+    });
+  }
   throw e;
 }
 
@@ -136,10 +142,16 @@ export async function buildServer(opts: ServerOpts) {
 
   // ---- Boards ----
   fastify.post('/v1/boards/apply', { preHandler: auth('boards:apply') }, async (req, reply) => {
-    const body = req.body as { yaml?: unknown };
+    const body = req.body as { yaml?: unknown; migrate?: unknown };
     if (typeof body?.yaml !== 'string') return err(reply, 400, 'bad_request', 'yaml is required');
+    const migrateMap =
+      body.migrate !== null &&
+      typeof body.migrate === 'object' &&
+      !Array.isArray(body.migrate)
+        ? (body.migrate as Record<string, string>)
+        : undefined;
     try {
-      const result = await applyBoardConfig(pool, body.yaml);
+      const result = await applyBoardConfig(pool, body.yaml, migrateMap);
       return reply.send(result);
     } catch (e) {
       return mapError(e, reply);

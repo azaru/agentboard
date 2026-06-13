@@ -7,6 +7,12 @@ export interface PendingRun {
   status: string;
 }
 
+export interface TaskDetail {
+  key: string;
+  title: string;
+  description: string;
+}
+
 export interface ContextDoc {
   name: string;
   version: number;
@@ -85,6 +91,17 @@ export class ApiClient {
     if (status !== 200) {
       throw new Error(`Failed to claim task ${taskKey}: HTTP ${status}`);
     }
+  }
+
+  async getTask(taskKey: string): Promise<TaskDetail> {
+    const { status, body } = await this.request<TaskDetail>(
+      'GET',
+      `/v1/tasks/${taskKey}`,
+    );
+    if (status !== 200) {
+      throw new Error(`Failed to get task ${taskKey}: HTTP ${status}`);
+    }
+    return body;
   }
 
   async getContext(taskKey: string): Promise<ContextResponse> {

@@ -37,3 +37,18 @@ Architectural decision log for the AgentBoard MVP. Source design: `agentboard-di
 28. **Runner waiting-on-human handshake is a file** (`.agentboard/waiting-on-human` in the worktree): agent-agnostic — any CLI agent can write a file; no protocol coupling to a specific agent framework.
 29. **Docs in English**, design doc remains in Spanish as the source artifact.
 30. **Dev Postgres on port 5433** via docker compose (avoids colliding with a local 5432 install). Tests: pure-logic unit tests run anywhere; DB integration tests require `DATABASE_URL` and skip themselves otherwise.
+
+## Hardening from adversarial review (post-MVP pass)
+
+A multi-agent review (concurrency / spec / security / simplicity dimensions, each finding adversarially verified) confirmed and fixed 14 real issues. The load-bearing ones:
+
+31. **All lease/state writes must be atomic in SQL, never read-then-write.** `claimTask` was a TOCTOU race (SELECT → check in Node → UPDATE by id) letting two workers hold one lease. Fixed to a single `UPDATE ... WHERE key=$ AND (claimed_by IS NULL OR claimed_by=$worker OR lease_expires_at < now()) RETURNING *`, `ConflictError` on 0 rows — same shape `claimNext` already used.
+32. **State transitions lock the task row.** `doMoveTask`/`doCompleteTask` now `SELECT ... FOR UPDATE`; two concurrent moves can't both pass `allowedTransitions` and emit two `task.state_changed` events + two runs (the run dedup key can't catch them — each transaction inserts a distinct event id).
+33. **`finishRun` is transactional.** The run-status UPDATE and the task lease release now commit together; a crash between them no longer parks a task with a held lease.
+34. **`releaseTask` checks ownership** (`AND (claimed_by=$worker OR claimed_by IS NULL)`, `ConflictError` otherwise) — a worker can't drop another's lease.
+35. **Webhook idempotency needs a stable provider id.** Dropped the `Date.now()` fallback in `deriveDeliveryId` (it defeated the dedup guard on re-delivery); returns null → HTTP 400 when no stable id is derivable. `issue_updated` create path also catches unique-violation and re-fetches, for concurrent deliveries of an unknown issue.
+36. **Webhook auth fails closed.** Unset `JIRA_WEBHOOK_SECRET` + empty `?secret=` no longer passed the timing-safe compare (empty-vs-empty) — explicit 401 when the secret is unconfigured.
+37. **Runner sanitizes context-doc filenames** with `basename()` before writing to the worktree (path traversal via a doc named `../../etc/...`).
+38. **Dev-token bootstrap uses `timingSafeEqual`** over the hashes, and the empty-table `COUNT(*)` check is cached after the first real key exists (not run on every request).
+39. **`boards/apply` honors the `migrate` body param** and maps `MigrationNeededError` → 422 `migration_needed` (was silently dropped → 500). The in-flight-migration contract (decision 24) is now actually reachable over HTTP.
+40. **Open item (not fixed):** no max-size enforcement on caller-supplied `output`/event payloads — needs a product call on truncation vs. limit before adding a migration. Tracked, not yet addressed.

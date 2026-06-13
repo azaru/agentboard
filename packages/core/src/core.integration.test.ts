@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { createPool, withTransaction, migrate, applyBoardConfig, createTask, moveTask,
-  claimNext, releaseTask, addComment, listRuns, createRun } from './index.js';
+  claimNext, claimTask, releaseTask, addComment, listRuns, createRun,
+  ConflictError } from './index.js';
 import type pg from 'pg';
 
 const DB_URL = process.env['DATABASE_URL'];
@@ -221,6 +222,34 @@ states:
     expect(resumeRun!.status).toBe('pending');
     // workflow_config should include resume_from
     expect((resumeRun!.workflowConfig as Record<string, unknown>)?.['resume_from']).toBe(run!.id);
+  });
+
+  // ---- releaseTask ownership: non-owner cannot release another worker's lease ----
+  it('releaseTask throws ConflictError when caller does not own the lease', async () => {
+    await createTask(pool, { board: 'test-board', title: 'Ownership test', state: 'backlog' });
+    const claimed = await claimNext(pool, 'test-board', 'backlog', 'worker-a', 3600);
+    expect(claimed).not.toBeNull();
+
+    await expect(releaseTask(pool, claimed!.key, 'worker-b')).rejects.toBeInstanceOf(ConflictError);
+
+    // Original owner can still release
+    await expect(releaseTask(pool, claimed!.key, 'worker-a')).resolves.toBeDefined();
+  });
+
+  // ---- claimTask is atomic: concurrent claims by two workers → only one succeeds ----
+  it('claimTask: concurrent claims — second caller gets ConflictError', async () => {
+    const task = await createTask(pool, { board: 'test-board', title: 'Atomic claim', state: 'backlog' });
+
+    const [r1, r2] = await Promise.allSettled([
+      claimTask(pool, task.key, 'worker-x', 3600),
+      claimTask(pool, task.key, 'worker-y', 3600),
+    ]);
+
+    const successes = [r1, r2].filter((r) => r.status === 'fulfilled');
+    const failures = [r1, r2].filter((r) => r.status === 'rejected');
+    expect(successes).toHaveLength(1);
+    expect(failures).toHaveLength(1);
+    expect((failures[0] as PromiseRejectedResult).reason).toBeInstanceOf(ConflictError);
   });
 
   // ---- waiting_on_human dedup ----

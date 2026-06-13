@@ -63,16 +63,20 @@ interface JiraWebhookBody {
   };
 }
 
-export function deriveDeliveryId(body: JiraWebhookBody): string {
+export function deriveDeliveryId(body: JiraWebhookBody): string | null {
   const event = body.webhookEvent ?? 'unknown';
   const issueId = String(body.issue?.id ?? '');
-  const suffix =
-    body.comment?.id != null
-      ? String(body.comment.id)
-      : body.changelog?.id != null
-        ? String(body.changelog.id)
-        : String(body.issue?.fields?.updated ?? Date.now());
-  return `${event}:${issueId}:${suffix}`;
+  if (body.comment?.id != null) {
+    return `${event}:${issueId}:${body.comment.id}`;
+  }
+  if (body.changelog?.id != null) {
+    return `${event}:${issueId}:${body.changelog.id}`;
+  }
+  if (body.issue?.fields?.updated != null) {
+    return `${event}:${issueId}:${body.issue.fields.updated}`;
+  }
+  // No stable identifier — caller must reject the delivery
+  return null;
 }
 
 // ---- mirrorComment: outbound comment to Jira ----
@@ -117,6 +121,17 @@ export async function mirrorComment(task: Task, author: string, body: string): P
   }
 }
 
+// ---- Helpers ----
+
+function isUniqueViolation(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code: string }).code === '23505'
+  );
+}
+
 // ---- Fastify plugin ----
 
 interface PluginOptions {
@@ -132,6 +147,12 @@ export default async function jiraAdapterPlugin(
   app.post('/v1/webhooks/jira', async (request, reply) => {
     // 1. Secret check (constant-time)
     const secret = process.env['JIRA_WEBHOOK_SECRET'] ?? '';
+
+    // Reject immediately when no secret is configured — empty-vs-empty would always match
+    if (!secret) {
+      return reply.code(401).send({ ok: false, error: 'unauthorized' });
+    }
+
     const provided = (request.query as Record<string, string>)['secret'] ?? '';
 
     // Constant-time compare: pad both to same length so timingSafeEqual doesn't throw
@@ -150,6 +171,9 @@ export default async function jiraAdapterPlugin(
 
     const body = request.body as JiraWebhookBody;
     const deliveryId = deriveDeliveryId(body);
+    if (deliveryId === null) {
+      return reply.code(400).send({ ok: false, error: 'no_stable_delivery_id' });
+    }
     const webhookEvent = body.webhookEvent ?? '';
 
     // Run all DB work in a transaction; collect the response payload and send AFTER commit.
@@ -243,15 +267,23 @@ export default async function jiraAdapterPlugin(
           : null;
 
         if (!task) {
-          task = await createTask(tx as Db, {
-            board: board.name,
-            title: issueTitle,
-            description,
-            state: board.config.initialState,
-            externalProvider: 'jira',
-            externalId: issueKey,
-            actor: 'jira-adapter',
-          });
+          try {
+            task = await createTask(tx as Db, {
+              board: board.name,
+              title: issueTitle,
+              description,
+              state: board.config.initialState,
+              externalProvider: 'jira',
+              externalId: issueKey,
+              actor: 'jira-adapter',
+            });
+          } catch (createErr: unknown) {
+            // Concurrent delivery already created the task (unique constraint violation)
+            if (isUniqueViolation(createErr) && issueKey) {
+              task = await getTaskByExternal(tx as Db, 'jira', issueKey);
+            }
+            if (!task) throw createErr;
+          }
         }
 
         const moved = await moveTask(tx as Db, task.key, logicalState, 'jira-adapter');

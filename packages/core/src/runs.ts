@@ -1,6 +1,8 @@
+import type pg from 'pg';
 import type { Db, Run, RunStatus } from './types.js';
 import { NotFoundError, ConflictError } from './errors.js';
 import { appendEvent } from './events.js';
+import { withTransaction } from './db.js';
 
 function rowToRun(row: {
   id: string;
@@ -168,12 +170,12 @@ export async function startRun(db: Db, id: string, worker: string): Promise<Run>
   return run;
 }
 
-export async function finishRun(
-  db: Db,
+async function doFinishRun(
+  tx: pg.PoolClient,
   id: string,
   r: { status: 'succeeded' | 'failed' | 'waiting_on_human'; output?: unknown; error?: string }
 ): Promise<Run> {
-  const res = await db.query<{
+  const res = await tx.query<{
     id: string; task_id: string; workflow: string; dedup_key: string | null;
     status: string; worker: string | null; workflow_config: unknown; output: unknown;
     error: string | null; started_at: Date | null; finished_at: Date | null; created_at: Date;
@@ -188,14 +190,14 @@ export async function finishRun(
   if (res.rows.length === 0) throw new NotFoundError(`Run '${id}' not found`);
   const run = rowToRun(res.rows[0]!);
 
-  const taskRes = await db.query<{ board_id: string }>(
+  const taskRes = await tx.query<{ board_id: string }>(
     'SELECT board_id FROM tasks WHERE id = $1',
     [run.taskId]
   );
 
   const eventType = r.status === 'waiting_on_human' ? 'run.waiting_on_human' : 'run.finished';
 
-  await appendEvent(db, {
+  await appendEvent(tx, {
     type: eventType,
     boardId: taskRes.rows[0]?.board_id,
     taskId: run.taskId,
@@ -204,15 +206,26 @@ export async function finishRun(
     payload: { status: r.status, error: r.error ?? null },
   });
 
-  // waiting_on_human: release the task lease
+  // waiting_on_human: release the task lease atomically within the same transaction
   if (r.status === 'waiting_on_human') {
-    await db.query(
+    await tx.query(
       `UPDATE tasks SET claimed_by = NULL, lease_expires_at = NULL, updated_at = now() WHERE id = $1`,
       [run.taskId]
     );
   }
 
   return run;
+}
+
+export async function finishRun(
+  db: Db,
+  id: string,
+  r: { status: 'succeeded' | 'failed' | 'waiting_on_human'; output?: unknown; error?: string }
+): Promise<Run> {
+  if ('totalCount' in db) {
+    return withTransaction(db as pg.Pool, (tx) => doFinishRun(tx, id, r));
+  }
+  return doFinishRun(db as pg.PoolClient, id, r);
 }
 
 function isUniqueViolation(err: unknown): boolean {

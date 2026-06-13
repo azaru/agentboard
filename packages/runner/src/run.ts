@@ -5,7 +5,7 @@ import {
   existsSync,
   readFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, basename } from 'node:path';
 
 import type { ApiClient, PendingRun } from './api.js';
 import type { RunnerConfig, WorkflowConfig } from './config.js';
@@ -51,14 +51,19 @@ export async function executeRun(
 
   let contextMdPath: string;
   try {
-    const ctx = await api.getContext(taskKey);
-    // Write each doc as its own file
+    const [task, ctx] = await Promise.all([
+      api.getTask(taskKey),
+      api.getContext(taskKey),
+    ]);
+    // Write each doc as its own file — use basename to prevent path traversal
     for (const doc of ctx.docs) {
-      writeFileSync(join(contextDir, doc.name), doc.content, 'utf8');
+      writeFileSync(join(contextDir, basename(doc.name)), doc.content, 'utf8');
     }
-    // Write context.md — concatenation of title, description, all docs
+    // Write context.md — task title, description, then all docs (per runner.md step 5)
     const contextMdLines: string[] = [
-      `# Task: ${taskKey}`,
+      `# ${task.title}`,
+      '',
+      task.description,
       '',
       ...ctx.docs.map((d) => `## ${d.name}\n\n${d.content}`),
     ];
