@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentBoard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- Header -->
+  <div id="header">
+    <h1>AgentBoard</h1>
+    <select id="board-selector"></select>
+    <div id="token-area">
+      <label for="token-input">token</label>
+      <input id="token-input" type="password" placeholder="ab_..." autocomplete="off">
+      <button id="token-save">Save</button>
+    </div>
+  </div>
+
+  <!-- 401 notice (inside header area, not a panel) -->
+  <div id="auth-notice">
+    401 Unauthorized — enter a valid token above and press Save.
+  </div>
+
+  <!-- Tabs -->
+  <div id="tabs">
+    <div class="tab active" data-tab="runs">Runs</div>
+    <div class="tab" data-tab="tasks">Queues / Tasks</div>
+    <div class="tab" data-tab="events">Events</div>
+    <div class="tab" data-tab="config">Config</div>
+  </div>
+
+  <!-- Panels -->
+  <div id="panels">
+
+    <!-- Runs -->
+    <div id="runs-panel" class="panel active">
+      <div id="runs-error" style="display:none"></div>
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Task</th>
+            <th>Workflow</th>
+            <th>Status</th>
+            <th>Worker</th>
+            <th>Started</th>
+            <th>Finished</th>
+            <th>Error</th>
+          </tr>
+        </thead>
+        <tbody id="runs-tbody">
+          <tr><td colspan="8" class="empty-msg">Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Tasks / Queues -->
+    <div id="tasks-panel" class="panel">
+      <div id="board-columns">
+        <div class="empty-msg">Loading…</div>
+      </div>
+    </div>
+
+    <!-- Events -->
+    <div id="events-panel" class="panel">
+      <div id="events-status">
+        <span><span id="sse-dot" class="sse-dot"></span> SSE: <span id="sse-status-text">disconnected</span></span>
+        <span class="mono-dim">live tail via /v1/events/stream</span>
+      </div>
+      <div id="events-log"></div>
+    </div>
+
+    <!-- Config -->
+    <div id="config-panel" class="panel">
+      <div class="section-title">Board YAML</div>
+      <pre id="config-yaml">Loading…</pre>
+      <div class="section-title">State machine</div>
+      <div id="state-list"></div>
+    </div>
+
+  </div><!-- /panels -->
+</div><!-- /app -->
+<script src="app.js"></script>
+</body>
+</html>

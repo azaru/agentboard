@@ -1,0 +1,299 @@
+import { z } from 'zod';
+import { parse as parseYaml } from 'yaml';
+
+// ---- Zod Schema (snake_case input, mapped to camelCase output) ----
+
+const WorkflowConfigSchema = z.record(z.unknown());
+
+const OnEnterSchema = z.object({
+  run_workflow: z.string().optional(),
+  workflow_config: WorkflowConfigSchema.optional(),
+  mode: z.literal('queue').optional(),
+  workers: z.array(z.enum(['human', 'agent'])).optional(),
+}).strict();
+
+const ExitSchema = z.object({
+  requires: z.union([
+    z.literal('human_approve'),
+    z.object({ checklist: z.array(z.string()) }).strict(),
+  ]).optional(),
+  to: z.string().optional(),
+}).strict();
+
+const StateConfigSchema = z.object({
+  on_enter: OnEnterSchema.optional(),
+  exit: ExitSchema.optional(),
+  transitions: z.array(z.string()).optional(),
+}).strict();
+
+const JiraAdapterConfigSchema = z.object({
+  project: z.string(),
+  status_map: z.record(z.string()),
+}).strict();
+
+const AdaptersSchema = z.object({
+  jira: JiraAdapterConfigSchema.optional(),
+}).strict();
+
+const BoardDslSchema = z.object({
+  name: z.string(),
+  initial_state: z.string(),
+  done_state: z.string(),
+  states: z.record(StateConfigSchema),
+  adapters: AdaptersSchema.optional(),
+}).strict();
+
+// ---- TypeScript types (camelCase) ----
+
+export interface BoardConfig {
+  name: string;
+  initialState: string;
+  doneState: string;
+  states: Record<string, StateConfig>;
+  adapters?: { jira?: JiraAdapterConfig };
+}
+
+export interface StateConfig {
+  onEnter?: {
+    runWorkflow?: string;
+    workflowConfig?: Record<string, unknown>;
+    mode?: 'queue';
+    workers?: ('human' | 'agent')[];
+  };
+  exit?: {
+    requires?: 'human_approve' | { checklist: string[] };
+    to?: string;
+  };
+  transitions?: string[];
+}
+
+export interface JiraAdapterConfig {
+  project: string;
+  statusMap: Record<string, string>;
+}
+
+export interface ValidationResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  config?: BoardConfig;
+}
+
+// ---- Conversion helpers ----
+
+function convertStateConfig(raw: z.infer<typeof StateConfigSchema>): StateConfig {
+  const result: StateConfig = {};
+  if (raw.on_enter) {
+    result.onEnter = {};
+    if (raw.on_enter.run_workflow !== undefined) result.onEnter.runWorkflow = raw.on_enter.run_workflow;
+    if (raw.on_enter.workflow_config !== undefined) result.onEnter.workflowConfig = raw.on_enter.workflow_config as Record<string, unknown>;
+    if (raw.on_enter.mode !== undefined) result.onEnter.mode = raw.on_enter.mode;
+    if (raw.on_enter.workers !== undefined) result.onEnter.workers = raw.on_enter.workers;
+  }
+  if (raw.exit) {
+    result.exit = {};
+    if (raw.exit.requires !== undefined) result.exit.requires = raw.exit.requires;
+    if (raw.exit.to !== undefined) result.exit.to = raw.exit.to;
+  }
+  if (raw.transitions !== undefined) result.transitions = raw.transitions;
+  return result;
+}
+
+function convertDslToConfig(raw: z.infer<typeof BoardDslSchema>): BoardConfig {
+  const states: Record<string, StateConfig> = {};
+  for (const [id, state] of Object.entries(raw.states)) {
+    states[id] = convertStateConfig(state);
+  }
+
+  const config: BoardConfig = {
+    name: raw.name,
+    initialState: raw.initial_state,
+    doneState: raw.done_state,
+    states,
+  };
+
+  if (raw.adapters) {
+    config.adapters = {};
+    if (raw.adapters.jira) {
+      config.adapters.jira = {
+        project: raw.adapters.jira.project,
+        statusMap: raw.adapters.jira.status_map,
+      };
+    }
+  }
+
+  return config;
+}
+
+// ---- Graph reachability ----
+
+function reachableFrom(config: BoardConfig, startState: string): Set<string> {
+  const visited = new Set<string>();
+  const queue = [startState];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    const state = config.states[cur];
+    if (!state) continue;
+    if (state.exit?.to) queue.push(state.exit.to);
+    if (state.transitions) queue.push(...state.transitions);
+  }
+  return visited;
+}
+
+function hasAnyOpenState(config: BoardConfig): boolean {
+  return Object.values(config.states).some(
+    s => !s.exit?.to && (!s.transitions || s.transitions.length === 0)
+  );
+}
+
+function hasPathToDone(config: BoardConfig): boolean {
+  // If the initial_state itself is open (no declared transitions/exit), it acts
+  // as a general queue entry point and can reach any state, including done.
+  const initialState = config.states[config.initialState];
+  if (initialState) {
+    const hasExitTo = !!initialState.exit?.to;
+    const hasTransitions = initialState.transitions && initialState.transitions.length > 0;
+    if (!hasExitTo && !hasTransitions) return true;
+  }
+  const reachable = reachableFrom(config, config.initialState);
+  return reachable.has(config.doneState);
+}
+
+// ---- Main parse function ----
+
+export function parseConfig(yamlSource: string): ValidationResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  // 1. YAML parse
+  let raw: unknown;
+  try {
+    raw = parseYaml(yamlSource);
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { valid: false, errors: [`YAML parse error: ${msg}`], warnings: [] };
+  }
+
+  // 2. Schema validation
+  const parsed = BoardDslSchema.safeParse(raw);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      errors.push(`Schema error at ${issue.path.join('.')}: ${issue.message}`);
+    }
+    return { valid: false, errors, warnings };
+  }
+
+  const dsl = parsed.data;
+  const config = convertDslToConfig(dsl);
+  const stateIds = new Set(Object.keys(dsl.states));
+
+  // 3. initial_state declared
+  if (!stateIds.has(dsl.initial_state)) {
+    errors.push(`initial_state '${dsl.initial_state}' is not declared in states`);
+  }
+
+  // 4. done_state declared
+  if (!stateIds.has(dsl.done_state)) {
+    errors.push(`done_state '${dsl.done_state}' is not declared in states`);
+  }
+
+  // 5. exit.to refs
+  for (const [id, state] of Object.entries(dsl.states)) {
+    if (state.exit?.to && !stateIds.has(state.exit.to)) {
+      errors.push(`State '${id}': exit.to '${state.exit.to}' is not a declared state`);
+    }
+    if (state.transitions) {
+      for (const t of state.transitions) {
+        if (!stateIds.has(t)) {
+          errors.push(`State '${id}': transition target '${t}' is not a declared state`);
+        }
+      }
+    }
+
+    // 6. mode:queue without workers
+    if (state.on_enter?.mode === 'queue' && (!state.on_enter.workers || state.on_enter.workers.length === 0)) {
+      errors.push(`State '${id}': on_enter.mode 'queue' requires workers`);
+    }
+
+    // 7. run_workflow + mode:queue conflict
+    if (state.on_enter?.run_workflow && state.on_enter?.mode === 'queue') {
+      errors.push(`State '${id}': on_enter cannot have both run_workflow and mode: queue`);
+    }
+  }
+
+  // 8. status_map values
+  if (dsl.adapters?.jira?.status_map) {
+    for (const [jiraStatus, logicalState] of Object.entries(dsl.adapters.jira.status_map)) {
+      if (!stateIds.has(logicalState)) {
+        errors.push(`adapters.jira.status_map: '${jiraStatus}' maps to undeclared state '${logicalState}'`);
+      }
+    }
+  }
+
+  // If errors so far, return early before graph checks
+  if (errors.length > 0) {
+    return { valid: false, errors, warnings };
+  }
+
+  // 9. No path from initial to done
+  if (!hasPathToDone(config)) {
+    errors.push(`No path from initial_state '${config.initialState}' to done_state '${config.doneState}'`);
+  }
+
+  // 10. Unreachable states
+  const anyOpen = hasAnyOpenState(config);
+  const reachable = reachableFrom(config, config.initialState);
+  for (const id of stateIds) {
+    if (!reachable.has(id)) {
+      if (anyOpen) {
+        warnings.push(`State '${id}' may be unreachable (open-transition graph — cannot prove reachability)`);
+      } else {
+        errors.push(`State '${id}' is unreachable from initial_state '${config.initialState}'`);
+      }
+    }
+  }
+
+  // 11. Warnings: state with no inbound and no outbound
+  for (const [id, state] of Object.entries(dsl.states)) {
+    const hasOutbound = (state.exit?.to ?? null) !== null || (state.transitions && state.transitions.length > 0);
+    const hasInbound = Object.entries(dsl.states).some(([otherId, other]) => {
+      if (otherId === id) return false;
+      return other.exit?.to === id || (other.transitions && other.transitions.includes(id));
+    }) || id === dsl.initial_state;
+    if (!hasInbound && !hasOutbound) {
+      warnings.push(`State '${id}' has no inbound and no outbound transitions`);
+    }
+
+    // 12. exit.requires on a state without exit.to
+    if (state.exit?.requires && !state.exit?.to) {
+      warnings.push(`State '${id}': exit.requires set but no exit.to target`);
+    }
+  }
+
+  if (errors.length > 0) {
+    return { valid: false, errors, warnings, config };
+  }
+
+  return { valid: true, errors: [], warnings, config };
+}
+
+// ---- allowedTransitions ----
+
+export function allowedTransitions(config: BoardConfig, fromState: string): string[] | 'any' {
+  const state = config.states[fromState];
+  if (!state) return 'any';
+
+  const hasExitTo = !!state.exit?.to;
+  const hasTransitions = state.transitions && state.transitions.length > 0;
+
+  if (!hasExitTo && !hasTransitions) {
+    return 'any';
+  }
+
+  const result: string[] = [];
+  if (state.exit?.to) result.push(state.exit.to);
+  if (state.transitions) result.push(...state.transitions);
+  return result;
+}

@@ -1,0 +1,80 @@
+import type { Db, ContextDoc } from './types.js';
+import { NotFoundError } from './errors.js';
+import { appendEvent } from './events.js';
+
+function rowToContextDoc(row: {
+  name: string;
+  version: number;
+  content: string;
+  created_by: string;
+  created_at: Date;
+}): ContextDoc {
+  return {
+    name: row.name,
+    version: row.version,
+    content: row.content,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+  };
+}
+
+export async function attachContext(
+  db: Db,
+  taskKey: string,
+  doc: { name: string; content: string; createdBy: string }
+): Promise<ContextDoc> {
+  const taskRes = await db.query<{ id: string; board_id: string }>(
+    'SELECT id, board_id FROM tasks WHERE key = $1',
+    [taskKey]
+  );
+  if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${taskKey}' not found`);
+  const task = taskRes.rows[0]!;
+
+  // Determine next version
+  const versionRes = await db.query<{ max: number | null }>(
+    'SELECT MAX(version) as max FROM context_docs WHERE task_id = $1 AND name = $2',
+    [task.id, doc.name]
+  );
+  const nextVersion = (versionRes.rows[0]!.max ?? 0) + 1;
+
+  const res = await db.query<{
+    name: string; version: number; content: string; created_by: string; created_at: Date;
+  }>(
+    `INSERT INTO context_docs (task_id, name, version, content, created_by)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING name, version, content, created_by, created_at`,
+    [task.id, doc.name, nextVersion, doc.content, doc.createdBy]
+  );
+
+  await appendEvent(db, {
+    type: 'context.attached',
+    boardId: task.board_id,
+    taskId: task.id,
+    actor: doc.createdBy,
+    payload: { name: doc.name, version: nextVersion },
+  });
+
+  return rowToContextDoc(res.rows[0]!);
+}
+
+export async function getContext(db: Db, taskKey: string): Promise<ContextDoc[]> {
+  const taskRes = await db.query<{ id: string }>(
+    'SELECT id FROM tasks WHERE key = $1',
+    [taskKey]
+  );
+  if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${taskKey}' not found`);
+  const taskId = taskRes.rows[0]!.id;
+
+  // Latest version per name
+  const res = await db.query<{
+    name: string; version: number; content: string; created_by: string; created_at: Date;
+  }>(
+    `SELECT DISTINCT ON (name) name, version, content, created_by, created_at
+     FROM context_docs
+     WHERE task_id = $1
+     ORDER BY name, version DESC`,
+    [taskId]
+  );
+
+  return res.rows.map(rowToContextDoc);
+}
