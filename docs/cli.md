@@ -1,8 +1,12 @@
-# CLI contract
+# CLI Contract
 
-The CLI is the primary interface for agents and devs. **The protocol is invariant**: claim/lease, idempotency, event log, output format never change per board; only the state graph and workflows are configurable.
+The CLI is the worker/admin interface for agents, runners, and local development. It is not the primary SaaS customer onboarding UI.
 
-Binary: `agentboard`. Config via env: `AGENTBOARD_URL` (default `http://localhost:4000`), `AGENTBOARD_TOKEN`, `AGENTBOARD_WORKER` (default `os.userInfo().username`), `AGENTBOARD_BOARD` (default board name). Flags `--url/--token/--worker/--board` override env.
+**The worker protocol is invariant**: claim/lease, idempotency, event log, output format never change per project; only the state graph and workflows are configurable.
+
+Binary: `agentboard`. Config via env: `AGENTBOARD_URL` (default `http://localhost:4000`), `AGENTBOARD_TOKEN`, `AGENTBOARD_WORKER` (default `os.userInfo().username`), `AGENTBOARD_BOARD` (legacy/default project-like board name). Flags `--url/--token/--worker/--board` override env.
+
+SaaS direction: add `--project` / `AGENTBOARD_PROJECT` aliases and prefer project language. Keep `--board` as compatibility while current API routes still use boards.
 
 ## Output
 
@@ -37,14 +41,14 @@ agentboard comment <KEY> <body...>
 agentboard attach <KEY> <file> [--name <doc-name>]  # context doc; name defaults to basename
 agentboard run <KEY> --workflow <name> [--config <json>]
 agentboard watch <state> --json                   # NDJSON stream of events (SSE client), one event per line
-agentboard validate [file]                        # validate DSL yaml (default ./agentboard.yaml); exit 6 on errors
-agentboard apply [file]                           # validate + apply to server
-agentboard init [--template software-team]       # write agentboard.yaml from template + AGENTS.md documenting this contract
+agentboard validate [file]                        # admin/dev: validate workflow template/import YAML; exit 6 on errors
+agentboard apply [file]                           # admin/dev: import workflow YAML into current compatibility board API
+agentboard init [--template software-team]       # admin/dev: export/scaffold template YAML + AGENTS.md worker notes
 ```
 
 `next --claim` semantics: POST `/v1/queues/:state/next`; `--column` defaults to the first `mode: queue` state in the board config (fetched from server). On claim, also prints the task context inline (JSON: `{ task, context }`) — the worker gets the distilled context, not the raw ticket.
 
-`agentboard init` writes `AGENTS.md` (a generated cheat-sheet of these commands, exit codes and the claim→work→done loop) so shell-capable agents (Claude Code, Codex) can use the board with zero extra integration.
+`agentboard init` is not a SaaS customer onboarding flow. It writes `AGENTS.md` and template YAML for local development/admin import. Shell-capable agents (Claude Code, Codex) should rely on the stable worker commands and JSON outputs.
 
 ## Implementation notes
 

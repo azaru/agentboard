@@ -4,6 +4,8 @@ Architectural decision log for the AgentBoard MVP. Source design: `agentboard-di
 
 ## From the design doc (adopted as-is)
 
+> Superseding product direction: AgentBoard is now a SaaS orchestration product for existing customer work systems, not a local/developer-only headless tool and not a Jira/GitHub/Linear replacement. Legacy wording below about "no task-management UI" should be read as "do not recreate the customer's daily issue tracker"; the SaaS UI still owns project creation, integration setup, workflow mapping, observability, and orchestration operations.
+
 1. **Headless core, UX-agnostic.** Trello/Jira/UI are adapters over a canonical task model + event bus. No task-management UI of our own.
 2. **Logical state ≠ physical column.** Core knows only state ids (`ready-to-develop`); each adapter declares its mapping explicitly.
 3. **Task vs Run.** Task = unit of business; Run = unit of execution/audit/cost. One task, N runs.
@@ -21,7 +23,7 @@ Architectural decision log for the AgentBoard MVP. Source design: `agentboard-di
 
 ## Made during implementation
 
-15. **TypeScript + Node 22, npm workspaces monorepo** (`core`, `server`, `cli`, `runner`, `adapter-jira`). Boring, single-language, every consumer of the CLI contract can read the source. Build with plain `tsc -b` project references; no bundler.
+15. **TypeScript + Node 22, pnpm workspaces monorepo** (`core`, `server`, `cli`, `runner`, `adapter-jira`). Boring, single-language, every consumer of the CLI contract can read the source. Build with plain `tsc -b` project references; no bundler.
 16. **Fastify for HTTP**, `pg` driver raw SQL (no ORM — the queue/dedup semantics ARE specific SQL; an ORM would hide the load-bearing parts), `zod` for DSL schema, `commander` for CLI.
 17. **State ids are kebab-case strings** exactly as written in the YAML (`ready-to-develop`), not normalized to constants. The config is the source of truth; core stores what it's given.
 18. **Task keys are board-scoped** (`SOFT-12`), allocated from a counter on the board row. All external references (CLI, API, runner) use keys; uuids stay internal.
@@ -52,3 +54,12 @@ A multi-agent review (concurrency / spec / security / simplicity dimensions, eac
 38. **Dev-token bootstrap uses `timingSafeEqual`** over the hashes, and the empty-table `COUNT(*)` check is cached after the first real key exists (not run on every request).
 39. **`boards/apply` honors the `migrate` body param** and maps `MigrationNeededError` → 422 `migration_needed` (was silently dropped → 500). The in-flight-migration contract (decision 24) is now actually reachable over HTTP.
 40. **Open item (not fixed):** no max-size enforcement on caller-supplied `output`/event payloads — needs a product call on truncation vs. limit before adding a migration. Tracked, not yet addressed.
+
+## SaaS Product Direction
+
+41. **AgentBoard is a SaaS orchestration layer, not a Jira replacement.** Customers connect existing systems such as Jira, GitHub, or Linear. AgentBoard stores canonical mirrored task records for orchestration, but external systems can remain the customer's day-to-day work UI.
+42. **Projects are the product concept; boards are transitional execution internals.** `organizations`, `projects`, and `project_integrations` exist now; `projects.board_id` bridges into the legacy board-backed runner/queue/task execution model during migration.
+43. **Database is the SaaS source of truth for orchestration config.** YAML is acceptable for built-in template authoring, local fixtures, admin import/export, and debugging. Customers must not manage one YAML file per project.
+44. **Project creation belongs in UI/API.** Target flow: create project, select workflow template, connect integration, map external statuses/events, then ingest/mirror work through that integration.
+45. **Tenancy remains a launch blocker even after the first project tables.** Remaining work: memberships, project-scoped auth, scoped task/external-id uniqueness, and project/org filters across list/read/mutation/event/runner paths.
+46. **First customer integrations are Jira and GitHub PRs.** Jira remains the first adapter to wire to `project_integrations`; GitHub PRs use provider key `github_prs` and are intentionally separate from GitHub Issues.

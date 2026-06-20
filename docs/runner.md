@@ -2,6 +2,8 @@
 
 Daemon that executes agent workflows. **The core never executes agents** — it only materializes "this task needs a worker of type X" as a pending run. Runner model = GitHub Actions self-hosted: client code and secrets never touch AgentBoard infra. Managed runners use the exact same interface, registering with their own worker token.
 
+SaaS note: runner config is infrastructure/admin setup, not customer project configuration. Before shared managed runners are production-ready, runner tokens and run polling must be scoped by organization/project/capability so one customer cannot see or claim another customer's work.
+
 ## Config (`runner.yaml`)
 
 ```yaml
@@ -29,9 +31,11 @@ workflows:
 5. Fetch context (`GET /v1/tasks/:key/context`), write docs to `<worktree>/.agentboard/context/`, plus `context.md` (task title, description, all docs concatenated) — exported as `AGENTBOARD_CONTEXT_FILE`.
 6. Exec the workflow command with env: `AGENTBOARD_URL`, `AGENTBOARD_TOKEN`, `AGENTBOARD_WORKER`, `AGENTBOARD_TASK` (key), `AGENTBOARD_RUN`, `AGENTBOARD_CONTEXT_FILE`, `AGENTBOARD_WORKFLOW_CONFIG` (JSON). The agent uses the `agentboard` CLI from inside for comments/attach/done.
 7. Report:
-   - exit 0 → `POST /v1/runs/:id/finish { status: "succeeded", output: { exit_code, stdout_tail } }`. Task is NOT auto-moved or auto-released — the workflow itself decides (`agentboard done` / `move`); if the agent didn't, release the lease.
-   - exit ≠ 0 → `finish { status: "failed", error }`, release lease.
-   - If the agent created `.agentboard/waiting-on-human` in the worktree (file containing the question), the runner posts its content as a comment and finishes with `status: "waiting_on_human"` instead. The reply (human comment via Jira/CLI) triggers a fresh run with accumulated context — the clarification conversation is N short runs.
+   - exit 0 → `POST /v1/runs/:id/finish { worker, status: "succeeded", output: { exit_code, stdout_tail } }`. Task is NOT auto-moved or auto-released — the workflow itself decides (`agentboard done` / `move`); if the agent didn't, release the lease.
+   - exit ≠ 0 → `finish { worker, status: "failed", error }`, release lease.
+   - If the agent created `.agentboard/waiting-on-human` in the worktree (file containing the question), the runner posts its content as a comment and finishes with `{ worker, status: "waiting_on_human" }` instead. The reply (human comment via Jira/GitHub/Linear/UI/API/CLI, depending on integration setup) triggers a fresh run with accumulated context — the clarification conversation is N short runs.
 8. Stdout/stderr tails (last 50 lines each) go in `output` — the per-run audit trail.
+
+After successfully reporting `succeeded` or `waiting_on_human`, the runner removes the run worktree. Failed run worktrees are kept for debugging. Cleanup failures are logged locally and do not change the already reported run result.
 
 Concurrency: `max_parallel` (default 1) runs at a time. Crash safety: leases expire server-side; the task returns to the queue on its own.

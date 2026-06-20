@@ -1,6 +1,17 @@
-# Board DSL
+# Workflow Template DSL
 
-Declarative YAML, versioned in the client's repo, applied with `agentboard apply`. Terraform model: official templates in `templates/`, edited locally, applied as code.
+Declarative YAML for **internal template authoring, development fixtures, and admin import/export**.
+
+AgentBoard is a SaaS product. Customers should create and configure projects through UI/API flows backed by Postgres. The product must not require one YAML file per customer or per project.
+
+The DSL remains useful as:
+
+- the source format for built-in workflow templates in `templates/`,
+- a fixture format for local development and tests,
+- an admin import/export/debugging format,
+- a migration aid for existing project workflow configs.
+
+Runtime customer projects store parsed workflow config in the database. YAML is not the SaaS source of truth.
 
 ## Primitives (6 — if a pipeline needs a special field, the design is wrong)
 
@@ -11,7 +22,7 @@ Declarative YAML, versioned in the client's repo, applied with `agentboard apply
 5. `exit.to` — default next state (auto-advance target).
 6. `transitions: [...]` — additional allowed destination states. Allowed moves = `exit.to` + `transitions`. A state with neither allows any move (open state).
 
-Top-level: `name` (required), `initial_state` (required), `done_state` (required), `states` (required), `adapters` (optional).
+Top-level: `name` (required for template/import identity), `initial_state` (required), `done_state` (required), `states` (required), `adapters` (optional for adapter-backed templates).
 
 ## Example
 
@@ -74,7 +85,7 @@ adapters:
 
 ## Validation (`agentboard validate`, `POST /v1/boards/validate`)
 
-Implemented in core (`validateConfig(yaml: string)`), zod schema + graph checks. Errors (fail):
+Implemented in core (`parseConfig(yaml: string)`), zod schema + graph checks. These validation rules apply to YAML import/template authoring and to project creation/update when the same structured config is submitted through UI/API. Errors (fail):
 - YAML parse error / schema mismatch (unknown keys are errors — typo protection).
 - `initial_state` / `done_state` / any `exit.to` / `transitions` entry / `status_map` value referencing an undeclared state.
 - `mode: queue` without `workers`, or `run_workflow` together with `mode: queue` in the same `on_enter` (a state is a trigger or a queue, not both).
@@ -83,6 +94,6 @@ Implemented in core (`validateConfig(yaml: string)`), zod schema + graph checks.
 
 Warnings (apply proceeds): state with no inbound and no outbound transitions; `exit.requires` on a state without `exit.to`.
 
-## In-flight migration (defined before the first client)
+## In-flight migration
 
-On `apply` over an existing board: every state that currently holds tasks must still exist in the new config. If not, apply is rejected with `validation_failed` listing the orphaned tasks, unless the request includes `migrate: { "<removed-state>": "<target-state>" }` — then tasks are bulk-moved (emitting `task.state_changed` per task, **without** firing on_enter triggers) and the config is applied atomically in one transaction.
+When updating an existing project workflow: every state that currently holds tasks must still exist in the new config. If not, apply/update is rejected with `migration_needed` listing the orphaned tasks, unless the request includes `migrate: { "<removed-state>": "<target-state>" }` for every orphaned state. Extra migrate source states and targets outside the new config are rejected with `validation_failed`. When valid, tasks are bulk-moved (emitting `task.state_changed` per task, **without** firing on_enter triggers) and the config is applied atomically in one transaction.
