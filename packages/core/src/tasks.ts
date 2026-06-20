@@ -1,12 +1,13 @@
 import type pg from 'pg';
 import type { Db, Task } from './types.js';
-import { NotFoundError, ConflictError, InvalidTransitionError } from './errors.js';
+import type { BoardConfig } from './config.js';
+import { NotFoundError, ConflictError, InvalidTransitionError, ValidationError } from './errors.js';
 import { appendEvent } from './events.js';
 import { allowedTransitions } from './config.js';
 import { onStateEntered } from './policy.js';
 import { withTransaction } from './db.js';
 
-function rowToTask(row: {
+type TaskRow = {
   id: string;
   board_id: string;
   key: string;
@@ -15,11 +16,14 @@ function rowToTask(row: {
   state: string;
   external_provider: string | null;
   external_id: string | null;
+  external_deleted_at: Date | null;
   claimed_by: string | null;
   lease_expires_at: Date | null;
   created_at: Date;
   updated_at: Date;
-}): Task {
+};
+
+function rowToTask(row: TaskRow): Task {
   return {
     id: row.id,
     boardId: row.board_id,
@@ -29,6 +33,7 @@ function rowToTask(row: {
     state: row.state,
     externalProvider: row.external_provider,
     externalId: row.external_id,
+    externalDeletedAt: row.external_deleted_at,
     claimedBy: row.claimed_by,
     leaseExpiresAt: row.lease_expires_at,
     createdAt: row.created_at,
@@ -60,7 +65,7 @@ async function doCreateTask(
     actor?: string;
   }
 ): Promise<Task> {
-  const boardRes = await tx.query<{ id: string; name: string; config: { initialState: string } }>(
+  const boardRes = await tx.query<{ id: string; name: string; config: BoardConfig }>(
     'SELECT id, name, config FROM boards WHERE name = $1',
     [t.board]
   );
@@ -69,14 +74,15 @@ async function doCreateTask(
   }
   const board = boardRes.rows[0]!;
   const initialState = t.state ?? board.config.initialState;
+  if (!board.config.states[initialState]) {
+    throw new ValidationError(
+      `State '${initialState}' is not declared in board config`,
+      [`State '${initialState}' is not declared in board config`]
+    );
+  }
   const key = await allocateKey(tx, board.id, board.name);
 
-  const taskRes = await tx.query<{
-    id: string; board_id: string; key: string; title: string; description: string;
-    state: string; external_provider: string | null; external_id: string | null;
-    claimed_by: string | null; lease_expires_at: Date | null;
-    created_at: Date; updated_at: Date;
-  }>(
+  const taskRes = await tx.query<TaskRow>(
     `INSERT INTO tasks (board_id, key, title, description, state, external_provider, external_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7)
      RETURNING *`,
@@ -118,12 +124,7 @@ export async function createTask(
 }
 
 export async function getTask(db: Db, key: string): Promise<Task | null> {
-  const res = await db.query<{
-    id: string; board_id: string; key: string; title: string; description: string;
-    state: string; external_provider: string | null; external_id: string | null;
-    claimed_by: string | null; lease_expires_at: Date | null;
-    created_at: Date; updated_at: Date;
-  }>(
+  const res = await db.query<TaskRow>(
     'SELECT * FROM tasks WHERE key = $1',
     [key]
   );
@@ -136,12 +137,7 @@ export async function getTaskByExternal(
   provider: string,
   externalId: string
 ): Promise<Task | null> {
-  const res = await db.query<{
-    id: string; board_id: string; key: string; title: string; description: string;
-    state: string; external_provider: string | null; external_id: string | null;
-    claimed_by: string | null; lease_expires_at: Date | null;
-    created_at: Date; updated_at: Date;
-  }>(
+  const res = await db.query<TaskRow>(
     'SELECT * FROM tasks WHERE external_provider = $1 AND external_id = $2',
     [provider, externalId]
   );
@@ -151,7 +147,14 @@ export async function getTaskByExternal(
 
 export async function listTasks(
   db: Db,
-  f: { board?: string; state?: string; claimedBy?: string }
+  f: {
+    board?: string;
+    state?: string;
+    claimedBy?: string;
+    externalProvider?: string;
+    projectId?: string | null;
+    includeDeleted?: boolean;
+  }
 ): Promise<Task[]> {
   const conditions: string[] = [];
   const params: unknown[] = [];
@@ -169,14 +172,27 @@ export async function listTasks(
     conditions.push(`t.claimed_by = $${idx++}`);
     params.push(f.claimedBy);
   }
+  if (f.externalProvider !== undefined) {
+    conditions.push(`t.external_provider = $${idx++}`);
+    params.push(f.externalProvider);
+  }
+  if (f.projectId) {
+    conditions.push(`p.id = $${idx++}`);
+    params.push(f.projectId);
+  }
+  if (f.includeDeleted !== true) {
+    conditions.push(`t.external_deleted_at IS NULL`);
+  }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  const res = await db.query<{
-    id: string; board_id: string; key: string; title: string; description: string;
-    state: string; external_provider: string | null; external_id: string | null;
-    claimed_by: string | null; lease_expires_at: Date | null;
-    created_at: Date; updated_at: Date;
-  }>(`SELECT t.* FROM tasks t ${where} ORDER BY t.created_at`, params);
+  const res = await db.query<TaskRow>(
+    `SELECT t.*
+     FROM tasks t
+     JOIN projects p ON p.board_id = t.board_id
+     ${where}
+     ORDER BY t.created_at`,
+    params
+  );
   return res.rows.map(rowToTask);
 }
 
@@ -186,12 +202,7 @@ async function doMoveTask(
   to: string,
   actor: string
 ): Promise<Task> {
-  const taskRes = await tx.query<{
-    id: string; board_id: string; key: string; title: string; description: string;
-    state: string; external_provider: string | null; external_id: string | null;
-    claimed_by: string | null; lease_expires_at: Date | null;
-    created_at: Date; updated_at: Date;
-  }>(
+  const taskRes = await tx.query<TaskRow>(
     'SELECT * FROM tasks WHERE key = $1 FOR UPDATE',
     [key]
   );
@@ -218,12 +229,7 @@ async function doMoveTask(
 
   const from = task.state;
 
-  const updated = await tx.query<{
-    id: string; board_id: string; key: string; title: string; description: string;
-    state: string; external_provider: string | null; external_id: string | null;
-    claimed_by: string | null; lease_expires_at: Date | null;
-    created_at: Date; updated_at: Date;
-  }>(
+  const updated = await tx.query<TaskRow>(
     `UPDATE tasks SET state = $1, updated_at = now() WHERE id = $2 RETURNING *`,
     [to, task.id]
   );
@@ -271,15 +277,11 @@ export async function claimTask(
   if (existsRes.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);
 
   // Atomic single-statement claim: only succeeds if unclaimed, already ours, or lease expired
-  const updated = await db.query<{
-    id: string; board_id: string; key: string; title: string; description: string;
-    state: string; external_provider: string | null; external_id: string | null;
-    claimed_by: string | null; lease_expires_at: Date | null;
-    created_at: Date; updated_at: Date;
-  }>(
+  const updated = await db.query<TaskRow>(
     `UPDATE tasks
      SET claimed_by = $1, lease_expires_at = now() + ($2::int * interval '1 second'), updated_at = now()
      WHERE key = $3
+       AND external_deleted_at IS NULL
        AND (claimed_by IS NULL OR claimed_by = $1 OR lease_expires_at < now())
      RETURNING *`,
     [worker, ttl, key]
@@ -324,17 +326,13 @@ export async function claimNext(
   if (boardRes.rows.length === 0) return null;
   const boardId = boardRes.rows[0]!.id;
 
-  const res = await db.query<{
-    id: string; board_id: string; key: string; title: string; description: string;
-    state: string; external_provider: string | null; external_id: string | null;
-    claimed_by: string | null; lease_expires_at: Date | null;
-    created_at: Date; updated_at: Date;
-  }>(
+  const res = await db.query<TaskRow>(
     `UPDATE tasks
      SET claimed_by = $1, lease_expires_at = now() + ($2::int * interval '1 second'), updated_at = now()
      WHERE id = (
        SELECT id FROM tasks
        WHERE board_id = $3 AND state = $4
+         AND external_deleted_at IS NULL
          AND (claimed_by IS NULL OR lease_expires_at < now())
        ORDER BY created_at
        FOR UPDATE SKIP LOCKED
@@ -370,12 +368,7 @@ export async function releaseTask(
   );
   if (existsRes.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);
 
-  const res = await db.query<{
-    id: string; board_id: string; key: string; title: string; description: string;
-    state: string; external_provider: string | null; external_id: string | null;
-    claimed_by: string | null; lease_expires_at: Date | null;
-    created_at: Date; updated_at: Date;
-  }>(
+  const res = await db.query<TaskRow>(
     `UPDATE tasks
      SET claimed_by = NULL, lease_expires_at = NULL, updated_at = now()
      WHERE key = $1
@@ -428,12 +421,7 @@ async function doCompleteTask(
     );
   }
 
-  const updated = await tx.query<{
-    id: string; board_id: string; key: string; title: string; description: string;
-    state: string; external_provider: string | null; external_id: string | null;
-    claimed_by: string | null; lease_expires_at: Date | null;
-    created_at: Date; updated_at: Date;
-  }>(
+  const updated = await tx.query<TaskRow>(
     `UPDATE tasks
      SET state = $1, claimed_by = NULL, lease_expires_at = NULL, updated_at = now()
      WHERE id = $2
@@ -465,4 +453,61 @@ export async function completeTask(
     return withTransaction(db as pg.Pool, (tx) => doCompleteTask(tx, key, actor, output));
   }
   return doCompleteTask(db as pg.PoolClient, key, actor, output);
+}
+
+export async function markTaskExternalDeleted(
+  db: Db,
+  provider: string,
+  externalId: string,
+  actor: string
+): Promise<Task | null> {
+  const updated = await db.query<TaskRow>(
+    `UPDATE tasks
+     SET external_deleted_at = COALESCE(external_deleted_at, now()),
+         claimed_by = NULL,
+         lease_expires_at = NULL,
+         updated_at = now()
+     WHERE external_provider = $1
+       AND external_id = $2
+     RETURNING *`,
+    [provider, externalId]
+  );
+  if (updated.rows.length === 0) return null;
+  const task = rowToTask(updated.rows[0]!);
+  await appendEvent(db, {
+    type: 'task.external_deleted',
+    boardId: task.boardId,
+    taskId: task.id,
+    actor,
+    payload: { provider, externalId },
+  });
+  return task;
+}
+
+export async function restoreTaskExternal(
+  db: Db,
+  provider: string,
+  externalId: string,
+  actor: string
+): Promise<Task | null> {
+  const updated = await db.query<TaskRow>(
+    `UPDATE tasks
+     SET external_deleted_at = NULL,
+         updated_at = now()
+     WHERE external_provider = $1
+       AND external_id = $2
+       AND external_deleted_at IS NOT NULL
+     RETURNING *`,
+    [provider, externalId]
+  );
+  if (updated.rows.length === 0) return null;
+  const task = rowToTask(updated.rows[0]!);
+  await appendEvent(db, {
+    type: 'task.external_restored',
+    boardId: task.boardId,
+    taskId: task.id,
+    actor,
+    payload: { provider, externalId },
+  });
+  return task;
 }

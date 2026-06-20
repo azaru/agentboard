@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { EventEmitter } from 'node:events';
 
 /**
  * Unit tests for run.ts logic.
@@ -171,5 +172,173 @@ describe('runId8 slug', () => {
     const runId8 = runId.replace(/-/g, '').slice(0, 8);
     const branch = `agentboard/${taskKey}-${runId8}`;
     expect(branch).toBe('agentboard/SOFT-12-550e8400');
+  });
+});
+
+// ---------- executeRun outcome handling ----------
+
+describe('executeRun()', () => {
+  let addWorktree: ReturnType<typeof vi.fn>;
+  let removeWorktree: ReturnType<typeof vi.fn>;
+  let spawn: ReturnType<typeof vi.fn>;
+  let existsSync: ReturnType<typeof vi.fn>;
+  let readFileSync: ReturnType<typeof vi.fn>;
+  let readdirSync: ReturnType<typeof vi.fn>;
+  let mkdirSync: ReturnType<typeof vi.fn>;
+  let writeFileSync: ReturnType<typeof vi.fn>;
+
+  const config = {
+    url: 'http://localhost:4000',
+    token: 'ab_token',
+    worker: 'runner-1',
+    repo: '/repo',
+    worktrees: '/tmp/wt',
+    poll_interval_seconds: 5,
+    max_parallel: 1,
+    workflows: {
+      implement: { command: 'echo hi' },
+    },
+  };
+
+  const run = {
+    id: '550e8400-e29b-41d4-a716-446655440000',
+    taskId: 'task-id',
+    task: { key: 'SOFT-1' },
+    workflow: 'implement',
+    workflowConfig: {},
+    agentProfileSnapshot: {},
+    status: 'running',
+  };
+
+  function mockSpawnExit(exitCode: number) {
+    spawn.mockImplementation(() => {
+      const child = new EventEmitter() as EventEmitter & {
+        stdout: EventEmitter;
+        stderr: EventEmitter;
+      };
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      process.nextTick(() => child.emit('close', exitCode));
+      return child;
+    });
+  }
+
+  async function loadExecuteRun() {
+    vi.resetModules();
+    addWorktree = vi.fn().mockResolvedValue('/tmp/wt/SOFT-1-550e8400');
+    removeWorktree = vi.fn().mockResolvedValue(undefined);
+    spawn = vi.fn();
+    existsSync = vi.fn().mockReturnValue(false);
+    readFileSync = vi.fn();
+    readdirSync = vi.fn().mockReturnValue([]);
+    mkdirSync = vi.fn();
+    writeFileSync = vi.fn();
+
+    vi.doMock('./worktree.js', () => ({ addWorktree, removeWorktree }));
+    vi.doMock('node:child_process', () => ({ spawn }));
+    vi.doMock('node:fs', () => ({
+      mkdirSync,
+      writeFileSync,
+      existsSync,
+      readFileSync,
+      readdirSync,
+    }));
+
+    return import('./run.js');
+  }
+
+  function makeApi() {
+    return {
+      getTask: vi.fn().mockResolvedValue({ title: 'Task title', description: 'Task description' }),
+      getContext: vi.fn().mockResolvedValue({ docs: [] }),
+      getComments: vi.fn().mockResolvedValue([]),
+      getWorkItem: vi.fn().mockResolvedValue({
+        run,
+        task: { key: 'SOFT-1', title: 'Task title', description: 'Task description' },
+        workflowConfig: {},
+        agentProfileSnapshot: {},
+        contextDocs: [],
+        comments: [],
+        conversation: [],
+        previousRuns: [],
+      }),
+      finishRun: vi.fn().mockResolvedValue(undefined),
+      releaseTask: vi.fn().mockResolvedValue(undefined),
+      addComment: vi.fn().mockResolvedValue(undefined),
+    };
+  }
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('sends worker and removes worktree after a succeeded run', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    mockSpawnExit(0);
+
+    await executeRun(api as never, config, run);
+
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      worker: 'runner-1',
+      status: 'succeeded',
+    }));
+    expect(removeWorktree).toHaveBeenCalledWith({
+      repoPath: '/repo',
+      worktreeDir: '/tmp/wt/SOFT-1-550e8400',
+    });
+    expect(api.releaseTask).toHaveBeenCalledWith('SOFT-1', 'runner-1');
+  });
+
+  it('removes worktree after reporting waiting_on_human', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    mockSpawnExit(1);
+    existsSync.mockImplementation((file: string) => file.endsWith('waiting-on-human'));
+    readFileSync.mockReturnValue('Need acceptance criteria');
+
+    await executeRun(api as never, config, run);
+
+    expect(api.addComment).not.toHaveBeenCalled();
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      worker: 'runner-1',
+      status: 'waiting_on_human',
+      comments: [{ body: 'Need acceptance criteria' }],
+    }));
+    expect(removeWorktree).toHaveBeenCalledOnce();
+    expect(api.releaseTask).not.toHaveBeenCalled();
+  });
+
+  it('keeps worktree after a failed run', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    mockSpawnExit(2);
+
+    await executeRun(api as never, config, run);
+
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      worker: 'runner-1',
+      status: 'failed',
+    }));
+    expect(removeWorktree).not.toHaveBeenCalled();
+    expect(api.releaseTask).toHaveBeenCalledWith('SOFT-1', 'runner-1');
+  });
+
+  it('does not fail a succeeded run when cleanup fails', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    mockSpawnExit(0);
+    removeWorktree.mockRejectedValue(new Error('cleanup failed'));
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(executeRun(api as never, config, run)).resolves.toBeUndefined();
+
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      worker: 'runner-1',
+      status: 'succeeded',
+    }));
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to remove worktree'),
+    );
   });
 });

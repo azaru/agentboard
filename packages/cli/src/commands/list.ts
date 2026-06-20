@@ -6,14 +6,14 @@ interface Task {
   key: string;
   title: string;
   state: string;
-  claimed_by: string | null;
-  created_at: string;
+  claimedBy: string | null;
+  createdAt: string;
 }
 
 export function registerList(program: Command, getConfig: () => Config): void {
   program
     .command('list')
-    .description('List tasks on the board')
+    .description('List mirrored tasks in the current project/legacy board')
     .option('--state <state>', 'Filter by state')
     .option('--mine', 'Show only tasks claimed by this worker')
     .action(async (opts: { state?: string; mine?: boolean }) => {
@@ -31,7 +31,7 @@ export function registerList(program: Command, getConfig: () => Config): void {
           const rows = tasks.map((t) => ({
             key: t.key,
             state: t.state,
-            claimed_by: t.claimed_by ?? '',
+            claimedBy: t.claimedBy ?? '',
             title: t.title,
           }));
           process.stdout.write(formatTable(rows) + '\n');

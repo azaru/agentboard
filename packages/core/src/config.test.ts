@@ -14,6 +14,7 @@ states:
   clarify-business:
     on_enter:
       run_workflow: clarify
+      agent_profile: business-clarifier
       workflow_config:
         audience: business
         context_sources: [task.description, board.docs, similar_tasks]
@@ -72,6 +73,7 @@ describe('parseConfig', () => {
     expect(Object.keys(cfg.states)).toHaveLength(7);
     // Verify camelCase mapping
     expect(cfg.states['clarify-business']?.onEnter?.runWorkflow).toBe('clarify');
+    expect(cfg.states['clarify-business']?.onEnter?.agentProfile).toBe('business-clarifier');
     expect(cfg.states['clarify-business']?.onEnter?.workflowConfig?.['audience']).toBe('business');
     expect(cfg.states['ready-to-develop']?.onEnter?.mode).toBe('queue');
     expect(cfg.states['ready-to-develop']?.onEnter?.workers).toEqual(['human', 'agent']);

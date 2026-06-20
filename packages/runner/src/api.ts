@@ -4,6 +4,8 @@ export interface PendingRun {
   task: { key: string };
   workflow: string;
   workflowConfig: unknown;
+  agentProfileId?: string | null;
+  agentProfileSnapshot?: unknown;
   status: string;
 }
 
@@ -11,6 +13,14 @@ export interface TaskDetail {
   key: string;
   title: string;
   description: string;
+  runs?: Array<{
+    id: string;
+    workflow: string;
+    status: string;
+    worker: string | null;
+    error: string | null;
+    createdAt: string;
+  }>;
 }
 
 export interface ContextDoc {
@@ -21,6 +31,32 @@ export interface ContextDoc {
 
 export interface ContextResponse {
   docs: ContextDoc[];
+}
+
+export interface Comment {
+  author: string;
+  body: string;
+  externalId: string | null;
+  createdAt: string;
+}
+
+export interface WorkItem {
+  run: PendingRun;
+  task: TaskDetail;
+  workflowConfig: unknown;
+  agentProfileSnapshot: unknown;
+  contextDocs: ContextDoc[];
+  documentation?: Array<{
+    id: string;
+    title: string;
+    url: string;
+    spaceKey: string;
+    score: number;
+    content: string;
+  }>;
+  comments: Comment[];
+  conversation: Comment[];
+  previousRuns: NonNullable<TaskDetail['runs']>;
 }
 
 export class ApiClient {
@@ -115,12 +151,37 @@ export class ApiClient {
     return body;
   }
 
+  async getComments(taskKey: string): Promise<Comment[]> {
+    const { status, body } = await this.request<Comment[]>(
+      'GET',
+      `/v1/tasks/${taskKey}/comments`,
+    );
+    if (status !== 200) {
+      throw new Error(`Failed to get comments for task ${taskKey}: HTTP ${status}`);
+    }
+    return body;
+  }
+
+  async getWorkItem(runId: string): Promise<WorkItem> {
+    const { status, body } = await this.request<WorkItem>(
+      'GET',
+      `/v1/runs/${runId}/work-item`,
+    );
+    if (status !== 200) {
+      throw new Error(`Failed to get work item for run ${runId}: HTTP ${status}`);
+    }
+    return body;
+  }
+
   async finishRun(
     runId: string,
     payload: {
+      worker: string;
       status: 'succeeded' | 'failed' | 'waiting_on_human';
       output?: unknown;
       error?: string;
+      artifacts?: Array<{ name: string; content: string; mimeType?: string }>;
+      comments?: Array<{ body: string }>;
     },
   ): Promise<void> {
     const { status } = await this.request<unknown>(

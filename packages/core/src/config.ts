@@ -7,6 +7,7 @@ const WorkflowConfigSchema = z.record(z.unknown());
 
 const OnEnterSchema = z.object({
   run_workflow: z.string().optional(),
+  agent_profile: z.string().optional(),
   workflow_config: WorkflowConfigSchema.optional(),
   mode: z.literal('queue').optional(),
   workers: z.array(z.enum(['human', 'agent'])).optional(),
@@ -56,6 +57,7 @@ export interface BoardConfig {
 export interface StateConfig {
   onEnter?: {
     runWorkflow?: string;
+    agentProfile?: string;
     workflowConfig?: Record<string, unknown>;
     mode?: 'queue';
     workers?: ('human' | 'agent')[];
@@ -86,6 +88,7 @@ function convertStateConfig(raw: z.infer<typeof StateConfigSchema>): StateConfig
   if (raw.on_enter) {
     result.onEnter = {};
     if (raw.on_enter.run_workflow !== undefined) result.onEnter.runWorkflow = raw.on_enter.run_workflow;
+    if (raw.on_enter.agent_profile !== undefined) result.onEnter.agentProfile = raw.on_enter.agent_profile;
     if (raw.on_enter.workflow_config !== undefined) result.onEnter.workflowConfig = raw.on_enter.workflow_config as Record<string, unknown>;
     if (raw.on_enter.mode !== undefined) result.onEnter.mode = raw.on_enter.mode;
     if (raw.on_enter.workers !== undefined) result.onEnter.workers = raw.on_enter.workers;

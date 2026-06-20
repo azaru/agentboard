@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createPool, withTransaction, migrate, applyBoardConfig, createTask, moveTask,
+import { createPool, migrate, applyBoardConfig, createTask, moveTask,
   claimNext, claimTask, releaseTask, addComment, listRuns, createRun,
-  ConflictError } from './index.js';
+  startRun, finishRun, getTask, getBoard, attachContext,
+  createProject, createProjectIntegration, getProject, listProjectIntegrations,
+  listEnabledProjectIntegrationsByProvider, listProjects, listProjectTemplates, updateProjectIntegration,
+  getProjectIntegrationCredentials,
+  ConflictError, ValidationError } from './index.js';
 import type pg from 'pg';
 
 const DB_URL = process.env['DATABASE_URL'];
@@ -29,6 +33,7 @@ states:
 `;
 
   beforeAll(async () => {
+    process.env['AGENTBOARD_CREDENTIALS_KEY'] = '0123456789abcdef0123456789abcdef';
     pool = createPool(DB_URL);
     // Run migrations
     await migrate(DB_URL);
@@ -46,6 +51,7 @@ states:
     await pool.query(`DELETE FROM events WHERE board_id IN (SELECT id FROM boards WHERE name = 'test-board')`);
     await pool.query(`DELETE FROM tasks WHERE board_id IN (SELECT id FROM boards WHERE name = 'test-board')`);
     await pool.query(`DELETE FROM boards WHERE name = 'test-board'`);
+    await pool.query(`DELETE FROM boards WHERE name IN ('saas-project', 'saas-apply-project')`);
     await applyBoardConfig(pool, BOARD_YAML);
   });
 
@@ -57,6 +63,94 @@ states:
     expect(second).toHaveLength(0);
     // The first call may have returned [] if already applied in beforeAll
     // Either way, second is empty
+  });
+
+  it('lists built-in project templates', () => {
+    const templates = listProjectTemplates();
+    expect(templates.map(t => t.key)).toContain('software-team');
+    expect(templates.find(t => t.key === 'software-team')!.defaultConfig.initialState).toBe('intake');
+  });
+
+  it('applyBoardConfig ensures a compatibility project exists', async () => {
+    const projects = await listProjects(pool);
+    const project = projects.find(p => p.boardName === 'test-board');
+    expect(project).toBeDefined();
+    expect(project!.name).toBe('test-board');
+    expect(project!.config.initialState).toBe('backlog');
+  });
+
+  it('creates a project from a built-in template and manages integrations', async () => {
+    const project = await createProject(pool, {
+      name: 'SaaS Project',
+      templateKey: 'software-team',
+    });
+
+    expect(project.name).toBe('SaaS Project');
+    expect(project.slug).toBe('saas-project');
+    expect(project.boardName).toBe('saas-project');
+    expect(project.config.initialState).toBe('intake');
+    expect(project.configYaml).toBe('');
+
+    const jira = await createProjectIntegration(pool, project.id, {
+      provider: 'jira',
+      config: {
+        projectKey: 'AB',
+        statusMap: { Backlog: 'intake' },
+      },
+      credentials: {
+        baseUrl: 'https://jira.example.test',
+        email: 'agent@example.test',
+        apiToken: 'jira-token',
+        webhookSecret: 'jira-secret',
+      },
+    });
+    expect(jira.provider).toBe('jira');
+    expect(jira.credentialsRef).toBeNull();
+    expect(jira.hasCredentials).toBe(true);
+    expect(await getProjectIntegrationCredentials(pool, jira.id)).toEqual({
+      baseUrl: 'https://jira.example.test',
+      email: 'agent@example.test',
+      apiToken: 'jira-token',
+      webhookSecret: 'jira-secret',
+    });
+
+    const githubPrs = await createProjectIntegration(pool, project.slug, {
+      provider: 'github_prs',
+      name: 'github',
+      config: {
+        repository: 'acme/app',
+        stateMap: { open: 'in-progress', merged: 'done' },
+      },
+    });
+    expect(githubPrs.provider).toBe('github_prs');
+
+    const enabledJira = await listEnabledProjectIntegrationsByProvider(pool, 'jira');
+    const resolved = enabledJira.find(integration => integration.project.id === project.id);
+    expect(resolved).toBeDefined();
+    expect(resolved!.board.name).toBe('saas-project');
+    expect(resolved!.board.config.initialState).toBe('intake');
+    expect(resolved!.config).toEqual({ projectKey: 'AB', statusMap: { Backlog: 'intake' } });
+
+    const updated = await updateProjectIntegration(pool, project.id, jira.id, {
+      enabled: false,
+      config: { projectKey: 'AB', statusMap: { Done: 'done' } },
+    });
+    expect(updated.enabled).toBe(false);
+    expect(updated.config).toEqual({ projectKey: 'AB', statusMap: { Done: 'done' } });
+
+    const integrations = await listProjectIntegrations(pool, project.id);
+    expect(integrations.map(i => i.provider).sort()).toEqual(['github_prs', 'jira']);
+    expect(integrations.find(i => i.provider === 'jira')!.hasCredentials).toBe(true);
+
+    const fetched = await getProject(pool, project.slug);
+    expect(fetched!.id).toBe(project.id);
+  });
+
+  it('rejects an unknown project template', async () => {
+    await expect(createProject(pool, {
+      name: 'Bad Template',
+      templateKey: 'does-not-exist',
+    })).rejects.toBeInstanceOf(ValidationError);
   });
 
   // ---- createTask fires trigger run exactly once on state with on_enter.run_workflow ----
@@ -73,6 +167,39 @@ states:
     expect(runs[0]!.workflow).toBe('implement');
     expect(runs[0]!.status).toBe('pending');
     expect(runs[0]!.dedupKey).toMatch(new RegExp(`^${task.id}:`));
+  });
+
+  it('createTask rejects an undeclared explicit state', async () => {
+    await expect(createTask(pool, {
+      board: 'test-board',
+      title: 'Invalid state task',
+      state: 'not-declared',
+    })).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it('createTask with default initial state still works and fires initial-state trigger', async () => {
+    await applyBoardConfig(pool, `
+name: test-board
+initial_state: in-progress
+done_state: done
+
+states:
+  in-progress:
+    on_enter:
+      run_workflow: implement
+    transitions: [done]
+  done: {}
+`);
+
+    const task = await createTask(pool, {
+      board: 'test-board',
+      title: 'Default trigger task',
+    });
+
+    expect(task.state).toBe('in-progress');
+    const runs = await listRuns(pool, { taskKey: task.key });
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.workflow).toBe('implement');
   });
 
   // ---- moveTask fires trigger run with different dedup key per state change ----
@@ -269,5 +396,135 @@ states:
       externalId: 'jira-comment-1', // same external id
     });
     expect(c2).toBeNull();
+  });
+
+  it('applyBoardConfig with partial migrate map fails without moving tasks or config', async () => {
+    const waiting = await createTask(pool, { board: 'test-board', title: 'Waiting orphan', state: 'waiting' });
+    const progress = await createTask(pool, { board: 'test-board', title: 'Progress orphan', state: 'in-progress' });
+    const beforeBoard = await getBoard(pool, 'test-board');
+
+    const newYaml = `
+name: test-board
+initial_state: backlog
+done_state: done
+
+states:
+  backlog:
+    transitions: [review, done]
+  review:
+    transitions: [done]
+  done: {}
+`;
+
+    await expect(
+      applyBoardConfig(pool, newYaml, { waiting: 'backlog' })
+    ).rejects.toBeInstanceOf(ValidationError);
+
+    const afterBoard = await getBoard(pool, 'test-board');
+    expect(afterBoard!.config.states).toHaveProperty('waiting');
+    expect(afterBoard!.configYaml).toBe(beforeBoard!.configYaml);
+    expect((await getTask(pool, waiting.key))!.state).toBe('waiting');
+    expect((await getTask(pool, progress.key))!.state).toBe('in-progress');
+  });
+
+  it('applyBoardConfig rejects unknown migrate source states', async () => {
+    const newYaml = `
+name: test-board
+initial_state: backlog
+done_state: done
+
+states:
+  backlog:
+    transitions: [done]
+  done: {}
+`;
+
+    await expect(
+      applyBoardConfig(pool, newYaml, { not_present: 'backlog' })
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it('applyBoardConfig with full migrate map moves orphaned tasks without firing triggers', async () => {
+    const waiting = await createTask(pool, { board: 'test-board', title: 'Waiting orphan', state: 'waiting' });
+    const progress = await createTask(pool, { board: 'test-board', title: 'Progress orphan', state: 'in-progress' });
+    const runsBefore = await listRuns(pool, { taskKey: progress.key });
+
+    const newYaml = `
+name: test-board
+initial_state: backlog
+done_state: done
+
+states:
+  backlog:
+    transitions: [review, done]
+  review:
+    on_enter:
+      run_workflow: implement
+    transitions: [done]
+  done: {}
+`;
+
+    await applyBoardConfig(pool, newYaml, {
+      waiting: 'backlog',
+      'in-progress': 'review',
+    });
+
+    expect((await getTask(pool, waiting.key))!.state).toBe('backlog');
+    expect((await getTask(pool, progress.key))!.state).toBe('review');
+    expect(await listRuns(pool, { taskKey: progress.key })).toHaveLength(runsBefore.length);
+  });
+
+  it('finishRun rejects pending, terminal, and wrong-worker finishes', async () => {
+    const task = await createTask(pool, { board: 'test-board', title: 'Finish conflicts', state: 'backlog' });
+    const pendingRun = await createRun(pool, { taskKey: task.key, workflow: 'implement' });
+    expect(pendingRun).not.toBeNull();
+
+    await expect(
+      finishRun(pool, pendingRun!.id, { worker: 'worker-a', status: 'succeeded' })
+    ).rejects.toBeInstanceOf(ConflictError);
+
+    await startRun(pool, pendingRun!.id, 'worker-a');
+    await expect(
+      finishRun(pool, pendingRun!.id, { worker: 'worker-b', status: 'succeeded' })
+    ).rejects.toBeInstanceOf(ConflictError);
+
+    const finished = await finishRun(pool, pendingRun!.id, { worker: 'worker-a', status: 'succeeded' });
+    expect(finished.status).toBe('succeeded');
+
+    await expect(
+      finishRun(pool, pendingRun!.id, { worker: 'worker-a', status: 'succeeded' })
+    ).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it('waiting_on_human releases the task lease only when the finishing worker still owns it', async () => {
+    const sameOwnerTask = await createTask(pool, { board: 'test-board', title: 'WOH same owner', state: 'backlog' });
+    await claimTask(pool, sameOwnerTask.key, 'worker-a', 3600);
+    const sameOwnerRun = await createRun(pool, { taskKey: sameOwnerTask.key, workflow: 'implement' });
+    await startRun(pool, sameOwnerRun!.id, 'worker-a');
+    await finishRun(pool, sameOwnerRun!.id, { worker: 'worker-a', status: 'waiting_on_human' });
+    expect((await getTask(pool, sameOwnerTask.key))!.claimedBy).toBeNull();
+
+    const changedOwnerTask = await createTask(pool, { board: 'test-board', title: 'WOH changed owner', state: 'backlog' });
+    await claimTask(pool, changedOwnerTask.key, 'worker-a', 3600);
+    const changedOwnerRun = await createRun(pool, { taskKey: changedOwnerTask.key, workflow: 'implement' });
+    await startRun(pool, changedOwnerRun!.id, 'worker-a');
+    await pool.query(
+      `UPDATE tasks SET claimed_by = 'worker-b', lease_expires_at = now() + interval '1 hour' WHERE id = $1`,
+      [changedOwnerTask.id]
+    );
+
+    await finishRun(pool, changedOwnerRun!.id, { worker: 'worker-a', status: 'waiting_on_human' });
+    expect((await getTask(pool, changedOwnerTask.key))!.claimedBy).toBe('worker-b');
+  });
+
+  it('concurrent same-name context attachments both succeed with sequential versions', async () => {
+    const task = await createTask(pool, { board: 'test-board', title: 'Context race', state: 'backlog' });
+
+    const docs = await Promise.all([
+      attachContext(pool, task.key, { name: 'notes.md', content: 'first', createdBy: 'agent-a' }),
+      attachContext(pool, task.key, { name: 'notes.md', content: 'second', createdBy: 'agent-b' }),
+    ]);
+
+    expect(docs.map((doc) => doc.version).sort((a, b) => a - b)).toEqual([1, 2]);
   });
 });

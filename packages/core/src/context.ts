@@ -1,6 +1,8 @@
 import type { Db, ContextDoc } from './types.js';
-import { NotFoundError } from './errors.js';
+import { ConflictError, NotFoundError } from './errors.js';
 import { appendEvent } from './events.js';
+
+const VERSION_INSERT_ATTEMPTS = 5;
 
 function rowToContextDoc(row: {
   name: string;
@@ -30,31 +32,38 @@ export async function attachContext(
   if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${taskKey}' not found`);
   const task = taskRes.rows[0]!;
 
-  // Determine next version
-  const versionRes = await db.query<{ max: number | null }>(
-    'SELECT MAX(version) as max FROM context_docs WHERE task_id = $1 AND name = $2',
-    [task.id, doc.name]
-  );
-  const nextVersion = (versionRes.rows[0]!.max ?? 0) + 1;
+  for (let attempt = 0; attempt < VERSION_INSERT_ATTEMPTS; attempt++) {
+    const versionRes = await db.query<{ max: number | null }>(
+      'SELECT MAX(version) as max FROM context_docs WHERE task_id = $1 AND name = $2',
+      [task.id, doc.name]
+    );
+    const nextVersion = (versionRes.rows[0]!.max ?? 0) + 1;
 
-  const res = await db.query<{
-    name: string; version: number; content: string; created_by: string; created_at: Date;
-  }>(
-    `INSERT INTO context_docs (task_id, name, version, content, created_by)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING name, version, content, created_by, created_at`,
-    [task.id, doc.name, nextVersion, doc.content, doc.createdBy]
-  );
+    try {
+      const res = await db.query<{
+        name: string; version: number; content: string; created_by: string; created_at: Date;
+      }>(
+        `INSERT INTO context_docs (task_id, name, version, content, created_by)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING name, version, content, created_by, created_at`,
+        [task.id, doc.name, nextVersion, doc.content, doc.createdBy]
+      );
 
-  await appendEvent(db, {
-    type: 'context.attached',
-    boardId: task.board_id,
-    taskId: task.id,
-    actor: doc.createdBy,
-    payload: { name: doc.name, version: nextVersion },
-  });
+      await appendEvent(db, {
+        type: 'context.attached',
+        boardId: task.board_id,
+        taskId: task.id,
+        actor: doc.createdBy,
+        payload: { name: doc.name, version: nextVersion },
+      });
 
-  return rowToContextDoc(res.rows[0]!);
+      return rowToContextDoc(res.rows[0]!);
+    } catch (err: unknown) {
+      if (!isUniqueViolation(err)) throw err;
+    }
+  }
+
+  throw new ConflictError(`Could not attach context '${doc.name}' after concurrent version conflicts`);
 }
 
 export async function getContext(db: Db, taskKey: string): Promise<ContextDoc[]> {
@@ -77,4 +86,13 @@ export async function getContext(db: Db, taskKey: string): Promise<ContextDoc[]>
   );
 
   return res.rows.map(rowToContextDoc);
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code: string }).code === '23505'
+  );
 }

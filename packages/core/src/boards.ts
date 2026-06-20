@@ -4,6 +4,7 @@ import { parseConfig } from './config.js';
 import { ValidationError, MigrationNeededError } from './errors.js';
 import { appendEvent } from './events.js';
 import { withTransaction } from './db.js';
+import { ensureDefaultProjectForBoard } from './projects.js';
 
 function rowToBoard(row: {
   id: string;
@@ -66,6 +67,28 @@ export async function applyBoardConfig(
             orphaned
           );
         }
+      }
+
+      if (migrate && Object.keys(migrate).length > 0) {
+        const orphanedStates = new Set(Object.keys(orphaned));
+
+        for (const fromState of Object.keys(migrate)) {
+          if (!orphanedStates.has(fromState)) {
+            throw new ValidationError(
+              `migrate source '${fromState}' does not match a removed state with tasks`,
+              [`migrate source '${fromState}' does not match a removed state with tasks`]
+            );
+          }
+        }
+
+        for (const fromState of orphanedStates) {
+          if (!(fromState in migrate)) {
+            throw new ValidationError(
+              `migrate source '${fromState}' is required`,
+              [`migrate source '${fromState}' is required`]
+            );
+          }
+        }
 
         // Validate migrate map
         for (const [fromState, toState] of Object.entries(migrate)) {
@@ -75,22 +98,23 @@ export async function applyBoardConfig(
               [`migrate target '${toState}' is not a declared state`]
             );
           }
-          if (orphaned[fromState] !== undefined) {
-            // Bulk-move tasks WITHOUT firing triggers
-            const taskRows = await tx.query<{ id: string; state: string }>(
-              `UPDATE tasks SET state = $1, updated_at = now() WHERE board_id = $2 AND state = $3 RETURNING id, state`,
-              [toState, boardId, fromState]
-            );
-            // Emit task.state_changed per task (but no trigger policy)
-            for (const taskRow of taskRows.rows) {
-              await appendEvent(tx, {
-                type: 'task.state_changed',
-                boardId,
-                taskId: taskRow.id,
-                actor: 'system',
-                payload: { from: fromState, to: toState, migration: true },
-              });
-            }
+        }
+
+        for (const [fromState, toState] of Object.entries(migrate)) {
+          // Bulk-move tasks WITHOUT firing triggers
+          const taskRows = await tx.query<{ id: string; state: string }>(
+            `UPDATE tasks SET state = $1, updated_at = now() WHERE board_id = $2 AND state = $3 RETURNING id, state`,
+            [toState, boardId, fromState]
+          );
+          // Emit task.state_changed per task (but no trigger policy)
+          for (const taskRow of taskRows.rows) {
+            await appendEvent(tx, {
+              type: 'task.state_changed',
+              boardId,
+              taskId: taskRow.id,
+              actor: 'system',
+              payload: { from: fromState, to: toState, migration: true },
+            });
           }
         }
       }
@@ -110,6 +134,8 @@ export async function applyBoardConfig(
         payload: { name: config.name },
       });
 
+      await ensureDefaultProjectForBoard(tx, boardId, config.name);
+
       return { board: rowToBoard(updated.rows[0]!), warnings: result.warnings };
     } else {
       // Insert new board
@@ -126,6 +152,8 @@ export async function applyBoardConfig(
         actor: 'system',
         payload: { name: config.name },
       });
+
+      await ensureDefaultProjectForBoard(tx, inserted.rows[0]!.id, config.name);
 
       return { board: rowToBoard(inserted.rows[0]!), warnings: result.warnings };
     }

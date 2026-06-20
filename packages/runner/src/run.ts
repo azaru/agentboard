@@ -4,12 +4,13 @@ import {
   writeFileSync,
   existsSync,
   readFileSync,
+  readdirSync,
 } from 'node:fs';
 import { join, basename } from 'node:path';
 
 import type { ApiClient, PendingRun } from './api.js';
 import type { RunnerConfig, WorkflowConfig } from './config.js';
-import { addWorktree } from './worktree.js';
+import { addWorktree, removeWorktree } from './worktree.js';
 
 const LEASE_TTL = 7200;
 const TAIL_LINES = 50;
@@ -18,6 +19,31 @@ function tailLines(text: string): string {
   const lines = text.split('\n');
   if (lines.length <= TAIL_LINES) return text;
   return lines.slice(-TAIL_LINES).join('\n');
+}
+
+function collectArtifacts(worktreeDir: string): Array<{ name: string; content: string; mimeType?: string }> {
+  const artifactsDir = join(worktreeDir, '.agentboard', 'artifacts');
+  if (!existsSync(artifactsDir)) return [];
+  const artifacts: Array<{ name: string; content: string; mimeType?: string }> = [];
+  for (const entry of readdirSync(artifactsDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const name = basename(entry.name);
+    artifacts.push({
+      name,
+      content: readFileSync(join(artifactsDir, entry.name), 'utf8'),
+      mimeType: name.endsWith('.md') ? 'text/markdown' : 'text/plain',
+    });
+  }
+  return artifacts;
+}
+
+async function cleanupWorktree(config: RunnerConfig, worktreeDir: string): Promise<void> {
+  try {
+    await removeWorktree({ repoPath: config.repo, worktreeDir });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`[runner] Failed to remove worktree ${worktreeDir}: ${msg}`);
+  }
 }
 
 export async function executeRun(
@@ -40,7 +66,7 @@ export async function executeRun(
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    await api.finishRun(runId, { status: 'failed', error: `worktree setup failed: ${msg}` });
+    await api.finishRun(runId, { worker: config.worker, status: 'failed', error: `worktree setup failed: ${msg}` });
     await api.releaseTask(taskKey, config.worker);
     return;
   }
@@ -50,11 +76,15 @@ export async function executeRun(
   mkdirSync(contextDir, { recursive: true });
 
   let contextMdPath: string;
+  let workflowConfigForEnv: unknown = run.workflowConfig ?? {};
+  let agentProfileForEnv: unknown = run.agentProfileSnapshot ?? {};
   try {
-    const [task, ctx] = await Promise.all([
-      api.getTask(taskKey),
-      api.getContext(taskKey),
-    ]);
+    const workItem = await api.getWorkItem(runId);
+    const task = workItem.task;
+    const ctx = { docs: workItem.contextDocs };
+    const comments = workItem.comments;
+    workflowConfigForEnv = workItem.workflowConfig ?? workItem.run.workflowConfig ?? {};
+    agentProfileForEnv = workItem.agentProfileSnapshot ?? workItem.run.agentProfileSnapshot ?? {};
     // Write each doc as its own file — use basename to prevent path traversal
     for (const doc of ctx.docs) {
       writeFileSync(join(contextDir, basename(doc.name)), doc.content, 'utf8');
@@ -65,6 +95,33 @@ export async function executeRun(
       '',
       task.description,
       '',
+      '## Current workflow run',
+      '',
+      `Run: ${runId}`,
+      `Workflow: ${run.workflow}`,
+      `Workflow config: ${JSON.stringify(workflowConfigForEnv)}`,
+      `Agent profile: ${JSON.stringify(agentProfileForEnv)}`,
+      '',
+      '## Conversation',
+      '',
+      comments.length === 0
+        ? 'No comments yet.'
+        : comments.map((comment) => {
+          const external = comment.externalId ? ` external:${comment.externalId}` : '';
+          return `- ${comment.createdAt} ${comment.author}${external}: ${comment.body}`;
+        }).join('\n'),
+      '',
+      '## Previous runs',
+      '',
+      workItem.previousRuns.length === 0
+        ? 'No previous runs.'
+        : workItem.previousRuns.map((taskRun) => (
+          `- ${taskRun.createdAt} ${taskRun.workflow} ${taskRun.status} worker:${taskRun.worker ?? ''}` +
+          (taskRun.error ? ` error:${taskRun.error}` : '')
+        )).join('\n'),
+      '',
+      '## Context docs',
+      '',
       ...ctx.docs.map((d) => `## ${d.name}\n\n${d.content}`),
     ];
     const contextMdContent = contextMdLines.join('\n\n');
@@ -73,6 +130,7 @@ export async function executeRun(
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     await api.finishRun(runId, {
+      worker: config.worker,
       status: 'failed',
       error: `context fetch failed: ${msg}`,
     });
@@ -89,7 +147,8 @@ export async function executeRun(
     AGENTBOARD_TASK: taskKey,
     AGENTBOARD_RUN: runId,
     AGENTBOARD_CONTEXT_FILE: contextMdPath,
-    AGENTBOARD_WORKFLOW_CONFIG: JSON.stringify(run.workflowConfig ?? {}),
+    AGENTBOARD_WORKFLOW_CONFIG: JSON.stringify(workflowConfigForEnv),
+    AGENTBOARD_AGENT_PROFILE: JSON.stringify(agentProfileForEnv),
   };
 
   // Spawn workflow command via sh -c
@@ -115,6 +174,7 @@ export async function executeRun(
 
   const stdoutTail = tailLines(stdoutFull);
   const stderrTail = tailLines(stderrFull);
+  const artifacts = collectArtifacts(worktreeDir);
 
   // Check for waiting-on-human file
   const waitingFile = join(worktreeDir, '.agentboard', 'waiting-on-human');
@@ -128,40 +188,39 @@ export async function executeRun(
       question = '';
     }
 
-    // Post question as a comment
-    if (question) {
-      try {
-        await api.addComment(taskKey, config.worker, question);
-      } catch {
-        // best-effort
-      }
-    }
-
     await api.finishRun(runId, {
+      worker: config.worker,
       status: 'waiting_on_human',
+      comments: question ? [{ body: question }] : [],
+      artifacts,
       output: {
         exit_code: exitCode,
         stdout_tail: stdoutTail,
         stderr_tail: stderrTail,
       },
     });
+    await cleanupWorktree(config, worktreeDir);
     // waiting_on_human releases lease server-side; skip explicit release
     return;
   }
 
   if (exitCode === 0) {
     await api.finishRun(runId, {
+      worker: config.worker,
       status: 'succeeded',
+      artifacts,
       output: {
         exit_code: exitCode,
         stdout_tail: stdoutTail,
         stderr_tail: stderrTail,
       },
     });
+    await cleanupWorktree(config, worktreeDir);
     // Agent itself may have called done/move; release is best-effort
     await api.releaseTask(taskKey, config.worker);
   } else {
     await api.finishRun(runId, {
+      worker: config.worker,
       status: 'failed',
       error: `exit code ${exitCode}`,
       output: {

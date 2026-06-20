@@ -68,17 +68,13 @@ export async function addWorktree(opts: {
 }
 
 /**
- * Remove a git worktree (best-effort cleanup).
+ * Remove a git worktree.
  */
 export async function removeWorktree(opts: {
   repoPath: string;
   worktreeDir: string;
 }): Promise<void> {
-  try {
-    await execFileAsync('git', ['worktree', 'remove', '--force', opts.worktreeDir], {
-      cwd: opts.repoPath,
-    });
-  } catch {
-    // Best-effort; ignore errors
-  }
+  await execFileAsync('git', ['worktree', 'remove', '--force', opts.worktreeDir], {
+    cwd: opts.repoPath,
+  });
 }

@@ -46,6 +46,7 @@ async function main(): Promise<void> {
             console.error(`[runner] Failed to claim task ${run.task.key}:`, err);
             // Release run finish as failed since we can't proceed without the lease
             await api.finishRun(run.id, {
+              worker: config.worker,
               status: 'failed',
               error: `lease claim failed`,
             });

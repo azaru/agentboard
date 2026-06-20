@@ -4,9 +4,9 @@ import { existsSync, writeFileSync } from 'fs';
 // Embedded template — sourced from templates/software-team.yaml at build time
 const SOFTWARE_TEAM_YAML = `# AgentBoard — software-team template
 #
-# Install:  agentboard init --template software-team
-# Apply:    agentboard apply agentboard.yaml
-# Validate: agentboard validate agentboard.yaml
+# Admin/dev export: agentboard init --template software-team
+# Admin/dev import: agentboard apply agentboard.yaml
+# Validate:         agentboard validate agentboard.yaml
 #
 # This is the flagship template. It implements the full clarification pipeline:
 #   intake → clarify-business → clarify-technical → ready-to-develop → in-progress → review → done
@@ -15,15 +15,18 @@ const SOFTWARE_TEAM_YAML = `# AgentBoard — software-team template
 # Business clarifies the "what", engineering clarifies the "how", then the work queue
 # (pull model, humans and agents interchangeable) takes over.
 #
-# Edit this file to fit your team, version it in git, redeploy with \`agentboard apply\`.
+# Product usage: customers should select this as a built-in project template and
+# configure integrations/status mappings through UI/API. This YAML source is for
+# template authoring, local fixtures, admin import/export, and debugging.
 
 # ── Top-level keys ────────────────────────────────────────────────────────────
 
-# name: board identifier. Used in task keys (software-team → SOFT-1, SOFT-2 …).
-# Kebab-case. The server upserts a board by this name on \`apply\`.
+# name: current compatibility project/board identifier. Used in task keys
+# (software-team → SOFT-1, SOFT-2 …). Kebab-case.
+# The current admin import API upserts a board row by this name.
 name: software-team
 
-# initial_state: every new task (created via API, CLI, or Jira webhook) lands here.
+# initial_state: every new mirrored task (created via API, CLI, or integration webhook) lands here.
 # The core fires the trigger policy for this state on task creation.
 initial_state: intake
 
@@ -67,7 +70,7 @@ done_state: done
 #                             Allowed moves = exit.to + transitions.
 #                             A state with neither allows any move (open state).
 #
-# Validation rules enforced by \`agentboard validate\` / \`POST /v1/boards/validate\`:
+# Validation rules enforced by \`agentboard validate\` / the admin import validator:
 #   - run_workflow and mode: queue cannot coexist in the same on_enter block.
 #   - mode: queue requires workers to be set.
 #   - All states referenced in exit.to, transitions, and status_map must be declared.
@@ -77,8 +80,8 @@ done_state: done
 states:
 
   # ── 1. Intake ──────────────────────────────────────────────────────────────
-  # Landing zone for new tickets. Tasks arrive here via Jira webhook, REST API,
-  # or CLI. No automated trigger — a human (PM, triage rotation) decides when
+  # Landing zone for new mirrored tickets. Tasks arrive here via Jira/GitHub/etc.
+  # integration webhooks, REST API, or CLI. No automated trigger — a human decides when
   # the ticket is ready to be refined and moves it to clarify-business.
   #
   # Keeping intake separate from clarify-business avoids spamming the
@@ -89,7 +92,7 @@ states:
     transitions: [clarify-business]
 
   # ── 2. Clarify — Business ──────────────────────────────────────────────────
-  # The agent reads the raw ticket, board docs, and similar historical tasks,
+  # The agent reads the raw external ticket, project docs, and similar historical tasks,
   # then surfaces only the questions that genuinely cannot be inferred.
   # Questions are posted as Jira comments (business never needs to open AgentBoard).
   # Human answers trigger a fresh run via the comment → waiting_on_human policy.
@@ -112,7 +115,7 @@ states:
         # context_sources: what the agent MUST read before asking anything.
         # Reading context first prevents asking questions already answered in docs.
         #   task.description  — the raw ticket text as submitted
-        #   board.docs        — domain/product docs attached to the board
+        #   board.docs        — current DSL name for domain/product docs attached to the project
         #   similar_tasks     — last 5 done tasks with their context docs (from the event log)
         context_sources: [task.description, board.docs, similar_tasks]
         # output_artifact: filename the agent writes in the worktree under
@@ -187,7 +190,7 @@ states:
 
   # ── 7. Done ────────────────────────────────────────────────────────────────
   # Terminal state. No transitions out.
-  # The board's done_state must be declared as an empty state — no on_enter,
+  # The project's done_state must be declared as an empty state — no on_enter,
   # no exit, no transitions. Tasks here are archived and counted in metrics.
   done: {}
 
@@ -195,7 +198,8 @@ states:
 #
 # Optional. Remove this section if not using Jira.
 #
-# adapters.jira: syncs a Jira Cloud project with this board.
+# adapters.jira: legacy inline adapter config for syncing a Jira Cloud project.
+# In SaaS, this belongs in a project integration record configured through UI/API.
 #   project:    Jira project key (uppercase). Only issues in this project are synced.
 #   status_map: Jira status name (exact string match) → logical state id declared above.
 #               Unmapped Jira statuses are recorded as webhook.received events but
@@ -203,14 +207,15 @@ states:
 #               This mapping is ALWAYS explicit — inferred workflow mappings break silently
 #               when Jira admins rename statuses.
 #
-# Server env required for Jira:
-#   JIRA_BASE_URL        https://yourorg.atlassian.net
-#   JIRA_EMAIL           service account email
-#   JIRA_API_TOKEN       Jira API token (not password)
-#   JIRA_WEBHOOK_SECRET  shared secret for POST /v1/webhooks/jira
+# In SaaS/project mode, configure Jira through /ui or the project integration API.
+# Store credentials per integration:
+#   baseUrl        https://yourorg.atlassian.net
+#   email          service account email
+#   apiToken       Jira API token (not password)
+#   webhookSecret  per-project shared secret for POST /v1/webhooks/jira
 #
 # Register a Jira Cloud webhook targeting:
-#   POST https://<your-server>/v1/webhooks/jira?secret=<JIRA_WEBHOOK_SECRET>
+#   POST https://<your-server>/v1/webhooks/jira?secret=<webhookSecret>
 # Events to subscribe: jira:issue_created, jira:issue_updated, comment_created
 adapters:
   jira:
@@ -239,9 +244,9 @@ for shell-capable agents (Claude Code, Codex, etc.).
 | \`AGENTBOARD_URL\` | Server base URL | \`http://localhost:4000\` |
 | \`AGENTBOARD_TOKEN\` | API bearer token | (none) |
 | \`AGENTBOARD_WORKER\` | Worker identity (your agent's name) | OS username |
-| \`AGENTBOARD_BOARD\` | Default board name | (none) |
+| \`AGENTBOARD_BOARD\` | Default project/legacy board name for compatibility APIs | (none) |
 
-All can be overridden per-command with \`--url\`, \`--token\`, \`--worker\`, \`--board\`.
+All can be overridden per-command with \`--url\`, \`--token\`, \`--worker\`, \`--board\`. Product-facing project aliases will replace the board wording as the API migration lands.
 
 ## The Claim → Work → Done Loop
 
@@ -275,7 +280,7 @@ agentboard release <KEY>
 
 | Command | Description |
 |---|---|
-| \`agentboard list [--state <s>] [--mine]\` | List tasks on the board |
+| \`agentboard list [--state <s>] [--mine]\` | List mirrored tasks in the current project/legacy board |
 | \`agentboard next [--column <state>] [--claim] [--ttl <min>]\` | Peek or atomically claim next queued task |
 | \`agentboard show <KEY>\` | Task detail + latest runs |
 | \`agentboard context <KEY>\` | Print context docs (the distilled spec) |
@@ -287,9 +292,9 @@ agentboard release <KEY>
 | \`agentboard attach <KEY> <file> [--name <doc-name>]\` | Attach a context doc |
 | \`agentboard run <KEY> --workflow <name> [--config <json>]\` | Manually trigger a workflow run |
 | \`agentboard watch <state> --json\` | Stream events as NDJSON (SSE, reconnects automatically) |
-| \`agentboard validate [file]\` | Validate DSL yaml (default ./agentboard.yaml) |
-| \`agentboard apply [file]\` | Validate and apply DSL yaml to server |
-| \`agentboard init [--template software-team]\` | Write agentboard.yaml + this file |
+| \`agentboard validate [file]\` | Admin/dev: validate template/import YAML (default ./agentboard.yaml) |
+| \`agentboard apply [file]\` | Admin/dev: import template YAML through the compatibility API |
+| \`agentboard init [--template software-team]\` | Admin/dev: write agentboard.yaml + this worker cheat-sheet |
 
 ## Exit Codes
 
@@ -317,7 +322,7 @@ agentboard release <KEY>
 export function registerInit(program: Command): void {
   program
     .command('init')
-    .description('Write agentboard.yaml from template and AGENTS.md cheat-sheet')
+    .description('Admin/dev: write template YAML and AGENTS.md worker cheat-sheet')
     .option('--template <name>', 'Template name', 'software-team')
     .action((opts: { template?: string }) => {
       const template = opts.template ?? 'software-team';
@@ -347,7 +352,8 @@ export function registerInit(program: Command): void {
       process.stdout.write(`created ${yamlPath}\n`);
       process.stdout.write(`created ${agentsPath}\n`);
       process.stdout.write(`\nNext steps:\n`);
-      process.stdout.write(`  1. Edit ${yamlPath} to fit your team\n`);
-      process.stdout.write(`  2. agentboard apply ${yamlPath}\n`);
+      process.stdout.write(`  1. Use ${yamlPath} as a template/admin import source, not SaaS customer config\n`);
+      process.stdout.write(`  2. agentboard validate ${yamlPath}\n`);
+      process.stdout.write(`  3. agentboard apply ${yamlPath}  # admin/dev compatibility import\n`);
     });
 }

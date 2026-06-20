@@ -1,8 +1,8 @@
 # AgentBoard — software-team template
 #
-# Install:  agentboard init --template software-team
-# Apply:    agentboard apply agentboard.yaml
-# Validate: agentboard validate agentboard.yaml
+# Admin/dev export: agentboard init --template software-team
+# Admin/dev import: agentboard apply agentboard.yaml
+# Validate:         agentboard validate agentboard.yaml
 #
 # This is the flagship template. It implements the full clarification pipeline:
 #   intake → clarify-business → clarify-technical → ready-to-develop → in-progress → review → done
@@ -11,15 +11,18 @@
 # Business clarifies the "what", engineering clarifies the "how", then the work queue
 # (pull model, humans and agents interchangeable) takes over.
 #
-# Edit this file to fit your team, version it in git, redeploy with `agentboard apply`.
+# Product usage: customers should select this as a built-in project template and
+# configure integrations/status mappings through UI/API. This YAML source is for
+# template authoring, local fixtures, admin import/export, and debugging.
 
 # ── Top-level keys ────────────────────────────────────────────────────────────
 
-# name: board identifier. Used in task keys (software-team → SOFT-1, SOFT-2 …).
-# Kebab-case. The server upserts a board by this name on `apply`.
+# name: current compatibility project/board identifier. Used in task keys
+# (software-team → SOFT-1, SOFT-2 …). Kebab-case.
+# The current admin import API upserts a board row by this name.
 name: software-team
 
-# initial_state: every new task (created via API, CLI, or Jira webhook) lands here.
+# initial_state: every new mirrored task (created via API, CLI, or integration webhook) lands here.
 # The core fires the trigger policy for this state on task creation.
 initial_state: intake
 
@@ -63,7 +66,7 @@ done_state: done
 #                             Allowed moves = exit.to + transitions.
 #                             A state with neither allows any move (open state).
 #
-# Validation rules enforced by `agentboard validate` / `POST /v1/boards/validate`:
+# Validation rules enforced by `agentboard validate` / the admin import validator:
 #   - run_workflow and mode: queue cannot coexist in the same on_enter block.
 #   - mode: queue requires workers to be set.
 #   - All states referenced in exit.to, transitions, and status_map must be declared.
@@ -73,8 +76,8 @@ done_state: done
 states:
 
   # ── 1. Intake ──────────────────────────────────────────────────────────────
-  # Landing zone for new tickets. Tasks arrive here via Jira webhook, REST API,
-  # or CLI. No automated trigger — a human (PM, triage rotation) decides when
+  # Landing zone for new mirrored tickets. Tasks arrive here via Jira/GitHub/etc.
+  # integration webhooks, REST API, or CLI. No automated trigger — a human decides when
   # the ticket is ready to be refined and moves it to clarify-business.
   #
   # Keeping intake separate from clarify-business avoids spamming the
@@ -85,7 +88,7 @@ states:
     transitions: [clarify-business]
 
   # ── 2. Clarify — Business ──────────────────────────────────────────────────
-  # The agent reads the raw ticket, board docs, and similar historical tasks,
+  # The agent reads the raw external ticket, project docs, and similar historical tasks,
   # then surfaces only the questions that genuinely cannot be inferred.
   # Questions are posted as Jira comments (business never needs to open AgentBoard).
   # Human answers trigger a fresh run via the comment → waiting_on_human policy.
@@ -108,7 +111,7 @@ states:
         # context_sources: what the agent MUST read before asking anything.
         # Reading context first prevents asking questions already answered in docs.
         #   task.description  — the raw ticket text as submitted
-        #   board.docs        — domain/product docs attached to the board
+        #   board.docs        — current DSL name for domain/product docs attached to the project
         #   similar_tasks     — last 5 done tasks with their context docs (from the event log)
         context_sources: [task.description, board.docs, similar_tasks]
         # output_artifact: filename the agent writes in the worktree under
@@ -183,7 +186,7 @@ states:
 
   # ── 7. Done ────────────────────────────────────────────────────────────────
   # Terminal state. No transitions out.
-  # The board's done_state must be declared as an empty state — no on_enter,
+  # The project's done_state must be declared as an empty state — no on_enter,
   # no exit, no transitions. Tasks here are archived and counted in metrics.
   done: {}
 
@@ -191,7 +194,8 @@ states:
 #
 # Optional. Remove this section if not using Jira.
 #
-# adapters.jira: syncs a Jira Cloud project with this board.
+# adapters.jira: legacy inline adapter config for syncing a Jira Cloud project.
+# In SaaS, this belongs in a project integration record configured through UI/API.
 #   project:    Jira project key (uppercase). Only issues in this project are synced.
 #   status_map: Jira status name (exact string match) → logical state id declared above.
 #               Unmapped Jira statuses are recorded as webhook.received events but

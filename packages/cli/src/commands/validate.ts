@@ -11,7 +11,7 @@ interface ValidateResponse {
 export function registerValidate(program: Command, getConfig: () => Config): void {
   program
     .command('validate [file]')
-    .description('Validate DSL yaml (default ./agentboard.yaml); exit 6 on errors')
+    .description('Admin/dev: validate template/import YAML (default ./agentboard.yaml); exit 6 on errors')
     .action(async (file: string | undefined) => {
       const config = getConfig();
       const filePath = file ?? './agentboard.yaml';

@@ -10,7 +10,7 @@ interface ApplyResponse {
 export function registerApply(program: Command, getConfig: () => Config): void {
   program
     .command('apply [file]')
-    .description('Validate and apply DSL yaml to server (default ./agentboard.yaml)')
+    .description('Admin/dev: import template YAML through the compatibility API (default ./agentboard.yaml)')
     .action(async (file: string | undefined) => {
       const config = getConfig();
       const filePath = file ?? './agentboard.yaml';

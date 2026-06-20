@@ -30,7 +30,7 @@ async function doAddComment(
 ): Promise<Comment | null> {
   const taskRes = await tx.query<{ id: string; board_id: string; key: string; title: string;
     description: string; state: string; external_provider: string | null; external_id: string | null;
-    claimed_by: string | null; lease_expires_at: Date | null; created_at: Date; updated_at: Date }>(
+    external_deleted_at: Date | null; claimed_by: string | null; lease_expires_at: Date | null; created_at: Date; updated_at: Date }>(
     'SELECT * FROM tasks WHERE key = $1',
     [taskKey]
   );
@@ -67,6 +67,7 @@ async function doAddComment(
       state: taskRow.state,
       externalProvider: taskRow.external_provider,
       externalId: taskRow.external_id,
+      externalDeletedAt: taskRow.external_deleted_at,
       claimedBy: taskRow.claimed_by,
       leaseExpiresAt: taskRow.lease_expires_at,
       createdAt: taskRow.created_at,
