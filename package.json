@@ -2,18 +2,23 @@
   "name": "agentboard",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@10.12.4",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
     "build": "tsc -b",
-    "test": "npm run build && vitest run",
+    "build:watch": "tsc -b --watch --preserveWatchOutput",
+    "test": "pnpm build && vitest run",
     "test:unit": "vitest run --exclude '**/*.integration.test.ts'",
     "db:up": "docker compose up -d db",
     "db:down": "docker compose down",
     "db:migrate": "node packages/core/dist/migrate.js",
+    "db:migrate:dev": "node --env-file=.env packages/core/dist/migrate.js",
+    "start:dev": "node --env-file=.env scripts/dev-server.mjs",
     "server": "node packages/server/dist/main.js",
-    "create-key": "node packages/server/dist/create-key.js"
+    "create-key": "node packages/server/dist/create-key.js",
+    "create-key:dev": "node --env-file=.env packages/server/dist/create-key.js"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
