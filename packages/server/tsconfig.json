@@ -7,6 +7,8 @@
   "include": ["src"],
   "references": [
     { "path": "../core" },
-    { "path": "../adapter-jira" }
+    { "path": "../adapter-jira" },
+    { "path": "../adapter-github-prs" },
+    { "path": "../adapter-confluence" }
   ]
 }

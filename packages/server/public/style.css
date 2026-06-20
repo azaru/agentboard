@@ -58,6 +58,18 @@ html, body {
   white-space: nowrap;
 }
 
+#board-area {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 260px;
+}
+
+#board-area label {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
 #board-selector {
   background: var(--bg3);
   border: 1px solid var(--border);
@@ -66,9 +78,11 @@ html, body {
   font-size: 11px;
   padding: 2px 6px;
   border-radius: 3px;
+  min-width: 190px;
 }
 
 #board-selector:focus { outline: 1px solid var(--accent); }
+#board-selector:disabled { color: var(--text-dim); opacity: 0.8; }
 
 #token-area {
   display: flex;
@@ -107,6 +121,42 @@ html, body {
   cursor: pointer;
 }
 #token-save:hover { opacity: 0.85; }
+
+button {
+  background: var(--accent);
+  border: none;
+  color: #fff;
+  font-family: inherit;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+button:hover { opacity: 0.85; }
+button:disabled { cursor: default; opacity: 0.5; }
+
+input, select, textarea {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11px;
+  border-radius: 3px;
+}
+
+input, select {
+  min-height: 24px;
+  padding: 2px 6px;
+}
+
+textarea {
+  min-height: 86px;
+  padding: 6px;
+  resize: vertical;
+  line-height: 1.4;
+}
+
+input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); }
 
 /* ── Auth notice (not a panel — shown as a banner below header) ── */
 #auth-notice {
@@ -152,6 +202,64 @@ html, body {
 }
 
 .panel.active { display: block; }
+
+/* ── Forms ── */
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(260px, 1fr));
+  gap: 10px;
+  max-width: 980px;
+  margin-bottom: 10px;
+}
+
+.form-grid.compact {
+  grid-template-columns: repeat(3, minmax(180px, 1fr));
+  max-width: none;
+}
+
+.form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.form-grid label span {
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.form-grid label:has(textarea) {
+  grid-column: span 2;
+}
+
+.integration-row {
+  border: 1px solid var(--border);
+  background: var(--bg2);
+  border-radius: 4px;
+  padding: 8px;
+  margin-bottom: 10px;
+}
+
+.integration-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-bright);
+  font-size: 11px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.integration-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.integration-result {
+  font-size: 10px;
+}
 
 /* ── Status chips ── */
 .chip {

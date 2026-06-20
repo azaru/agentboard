@@ -5,6 +5,8 @@
     { "path": "packages/server" },
     { "path": "packages/cli" },
     { "path": "packages/runner" },
-    { "path": "packages/adapter-jira" }
+    { "path": "packages/adapter-jira" },
+    { "path": "packages/adapter-github-prs" },
+    { "path": "packages/adapter-confluence" }
   ]
 }

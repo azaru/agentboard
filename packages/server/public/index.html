@@ -12,7 +12,12 @@
   <!-- Header -->
   <div id="header">
     <h1>AgentBoard</h1>
-    <select id="board-selector"></select>
+    <div id="board-area">
+      <label for="board-selector">project</label>
+      <select id="board-selector" disabled>
+        <option value="">enter token to load projects</option>
+      </select>
+    </div>
     <div id="token-area">
       <label for="token-input">token</label>
       <input id="token-input" type="password" placeholder="ab_..." autocomplete="off">
@@ -27,14 +32,134 @@
 
   <!-- Tabs -->
   <div id="tabs">
+    <div class="tab" data-tab="setup">Setup</div>
+    <div class="tab" data-tab="integrations">Integrations</div>
     <div class="tab active" data-tab="runs">Runs</div>
     <div class="tab" data-tab="tasks">Queues / Tasks</div>
     <div class="tab" data-tab="events">Events</div>
-    <div class="tab" data-tab="config">Config</div>
+    <div class="tab" data-tab="config">Workflow</div>
   </div>
 
   <!-- Panels -->
   <div id="panels">
+
+    <!-- Setup -->
+    <div id="setup-panel" class="panel">
+      <div id="setup-error" style="display:none"></div>
+      <div class="form-grid">
+        <label>
+          <span>name</span>
+          <input id="project-name-input" type="text" placeholder="Software Team">
+        </label>
+        <label>
+          <span>template</span>
+          <select id="project-template-select"></select>
+        </label>
+      </div>
+      <button id="project-create">Create Project</button>
+    </div>
+
+    <!-- Integrations -->
+    <div id="integrations-panel" class="panel">
+      <div id="integrations-error" style="display:none"></div>
+      <div id="integrations-list"></div>
+      <div class="section-title">Add integration</div>
+      <div class="form-grid compact">
+        <label>
+          <span>provider</span>
+          <select id="integration-provider">
+            <option value="jira">jira</option>
+            <option value="github_prs">github_prs</option>
+            <option value="confluence">confluence</option>
+          </select>
+        </label>
+        <label>
+          <span>name</span>
+          <input id="integration-name" type="text" placeholder="jira">
+        </label>
+      </div>
+      <div id="jira-integration-fields" class="provider-fields">
+        <div class="form-grid compact">
+          <label>
+            <span>jira project key</span>
+            <input id="integration-jira-project" type="text" placeholder="AB">
+          </label>
+          <label>
+            <span>jira base url</span>
+            <input id="integration-jira-base-url" type="url" placeholder="https://yourorg.atlassian.net">
+          </label>
+          <label>
+            <span>jira email</span>
+            <input id="integration-jira-email" type="email" placeholder="agent@company.com">
+          </label>
+          <label>
+            <span>jira api token</span>
+            <input id="integration-jira-api-token" type="password" autocomplete="off">
+          </label>
+          <label>
+            <span>jira webhook secret</span>
+            <input id="integration-jira-webhook-secret" type="password" autocomplete="off">
+          </label>
+        </div>
+      </div>
+      <div id="github-integration-fields" class="provider-fields" style="display:none">
+        <div class="form-grid compact">
+          <label>
+            <span>github token</span>
+            <input id="integration-github-token" type="password" autocomplete="off">
+          </label>
+          <label>
+            <span>github webhook secret</span>
+            <input id="integration-github-webhook-secret" type="password" autocomplete="off">
+          </label>
+          <label>
+            <span>repo full name</span>
+            <input id="integration-github-repo" type="text" placeholder="owner/repo">
+          </label>
+          <label>
+            <span>repo title</span>
+            <input id="integration-github-title" type="text" placeholder="Backend API">
+          </label>
+          <label>
+            <span>repo url</span>
+            <input id="integration-github-url" type="url" placeholder="https://github.com/owner/repo">
+          </label>
+          <label>
+            <span>repo description</span>
+            <textarea id="integration-github-description" spellcheck="false"></textarea>
+          </label>
+        </div>
+      </div>
+      <div id="confluence-integration-fields" class="provider-fields" style="display:none">
+        <div class="form-grid compact">
+          <label>
+            <span>confluence base url</span>
+            <input id="integration-confluence-base-url" type="url" placeholder="https://yourorg.atlassian.net">
+          </label>
+          <label>
+            <span>confluence email</span>
+            <input id="integration-confluence-email" type="email" placeholder="agent@company.com">
+          </label>
+          <label>
+            <span>confluence api token</span>
+            <input id="integration-confluence-api-token" type="password" autocomplete="off">
+          </label>
+          <label>
+            <span>space keys</span>
+            <input id="integration-confluence-spaces" type="text" placeholder="ENG,PRODUCT">
+          </label>
+          <label>
+            <span>labels</span>
+            <input id="integration-confluence-labels" type="text" placeholder="agentboard,dogfood">
+          </label>
+          <label>
+            <span>publish parent id</span>
+            <input id="integration-confluence-parent-id" type="text" placeholder="optional page id">
+          </label>
+        </div>
+      </div>
+      <button id="integration-add">Add Integration</button>
+    </div>
 
     <!-- Runs -->
     <div id="runs-panel" class="panel active">
@@ -76,7 +201,7 @@
 
     <!-- Config -->
     <div id="config-panel" class="panel">
-      <div class="section-title">Board YAML</div>
+      <div class="section-title">Workflow source (admin/import)</div>
       <pre id="config-yaml">Loading…</pre>
       <div class="section-title">State machine</div>
       <div id="state-list"></div>

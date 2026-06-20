@@ -1,0 +1,11 @@
+{
+  "name": "@agentboard/adapter-github-prs",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "dependencies": {
+    "@agentboard/core": "workspace:*",
+    "fastify": "^5.1.0"
+  }
+}
