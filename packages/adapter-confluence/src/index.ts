@@ -443,6 +443,61 @@ async function pageDetail(credentials: ConfluenceCredentials, id: string): Promi
   return confluenceJson<ConfluencePage>(credentials, `/wiki/api/v2/pages/${id}?${params.toString()}`, {}, 'confluence page');
 }
 
+export async function listConfluenceSpaces(
+  credentials: ConfluenceCredentials
+): Promise<ConfluenceSpace[]> {
+  const found: ConfluenceSpace[] = [];
+  let cursor: string | undefined;
+  do {
+    const params = new URLSearchParams({ limit: '100' });
+    if (cursor) params.set('cursor', cursor);
+    const page = await confluenceJson<{ results?: ConfluenceSpace[]; _links?: { next?: string } }>(
+      credentials,
+      `/wiki/api/v2/spaces?${params.toString()}`,
+      {},
+      'confluence spaces'
+    );
+    found.push(...(page.results ?? []).filter(space => space.id && space.key));
+    cursor = nextCursor(page._links?.next);
+  } while (cursor);
+  return found;
+}
+
+export interface ConfluencePageSummary {
+  id: string;
+  title: string;
+  parentId?: string;
+}
+
+export async function listConfluencePages(
+  credentials: ConfluenceCredentials,
+  spaceKey: string
+): Promise<ConfluencePageSummary[]> {
+  const spaceId = await spaceIdForKey(credentials, spaceKey);
+  const pages: ConfluencePageSummary[] = [];
+  let cursor: string | undefined;
+  do {
+    const params = new URLSearchParams({ limit: '100', status: 'current' });
+    if (cursor) params.set('cursor', cursor);
+    const page = await confluenceJson<ConfluencePageList>(
+      credentials,
+      `/wiki/api/v2/spaces/${encodeURIComponent(spaceId)}/pages?${params.toString()}`,
+      {},
+      'confluence pages'
+    );
+    for (const result of page.results ?? []) {
+      if (!result.id) continue;
+      pages.push({
+        id: result.id,
+        title: result.title ?? result.id,
+        parentId: result.parentId,
+      });
+    }
+    cursor = nextCursor(page._links?.next);
+  } while (cursor);
+  return pages;
+}
+
 export async function discoverConfluenceConfig(
   config: Record<string, unknown>,
   credentialsInput: Record<string, unknown> | undefined
@@ -793,6 +848,44 @@ export const confluenceAdapter: CapabilityAdapter = {
   capabilities: {
     discover: {
       discoverConfig: ({ config, credentials }) => discoverConfluenceConfig(config, credentials ?? undefined),
+    },
+    catalog: {
+      listCatalog: async ({ resource, params, credentials }) => {
+        const creds = parseCredentials(credentials ?? undefined);
+        if (resource === 'spaces') {
+          const spaces = await listConfluenceSpaces(creds);
+          return {
+            resource,
+            options: spaces.map(space => ({
+              value: space.key,
+              label: space.name ? `${space.key} — ${space.name}` : space.key,
+              detail: space.homepageId,
+            })),
+          };
+        }
+        if (resource === 'pages') {
+          const spaceKey = optionalString(params?.['spaceKey']);
+          if (!spaceKey) {
+            throw new ValidationError(
+              'confluence catalog resource pages requires params.spaceKey',
+              ['confluence catalog resource pages requires params.spaceKey']
+            );
+          }
+          const pages = await listConfluencePages(creds, spaceKey);
+          return {
+            resource,
+            options: pages.map(page => ({
+              value: page.id,
+              label: page.title,
+              detail: page.parentId,
+            })),
+          };
+        }
+        throw new ValidationError(
+          `confluence catalog resource '${resource}' is not supported`,
+          [`confluence catalog resource '${resource}' is not supported`]
+        );
+      },
     },
     sync: {
       sync: ({ runtime, integration, credentials, actor }) =>

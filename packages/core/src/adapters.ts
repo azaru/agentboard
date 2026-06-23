@@ -65,6 +65,25 @@ export interface DiscoverCapability {
   }): Promise<Record<string, unknown>> | Record<string, unknown>;
 }
 
+export interface IntegrationCatalogOption {
+  value: string;
+  label: string;
+  detail?: string;
+}
+
+export interface IntegrationCatalogResult {
+  resource: string;
+  options: IntegrationCatalogOption[];
+}
+
+export interface CatalogCapability {
+  listCatalog(input: {
+    resource: string;
+    params?: Record<string, unknown>;
+    credentials?: Record<string, unknown> | null;
+  }): Promise<IntegrationCatalogResult> | IntegrationCatalogResult;
+}
+
 export interface ExternalWorkScope {
   projectId: string;
   projectSlug: string;
@@ -379,6 +398,7 @@ export interface ExecutionCapability {
 
 export interface AdapterCapabilities {
   discover?: DiscoverCapability;
+  catalog?: CatalogCapability;
   sync?: SyncCapability;
   webhooks?: WebhookCapability;
   workItems?: WorkItemSourceCapability;

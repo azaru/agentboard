@@ -413,6 +413,14 @@ export async function getProject(db: Db, idOrSlug: string): Promise<Project | nu
   return rowToProject(res.rows[0]!);
 }
 
+export async function deleteProject(db: Db, idOrSlug: string): Promise<boolean> {
+  const res = await db.query<{ id: string }>(
+    'DELETE FROM projects WHERE id::text = $1 OR slug = $1 RETURNING id',
+    [idOrSlug]
+  );
+  return res.rows.length > 0;
+}
+
 export async function createProjectIntegration(
   db: Db,
   projectIdOrSlug: string,

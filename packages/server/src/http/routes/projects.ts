@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import {
   createProjectWithIntegrations,
+  deleteProject,
   getProject,
   listProjects,
   listProjectTemplates,
@@ -104,6 +105,13 @@ export function registerProjectRoutes(
     const project = await getProject(pool, id);
     if (!project) return err(reply, 404, 'not_found', `Project '${id}' not found`);
     return toProjectDto(project);
+  });
+
+  app.delete('/v1/projects/:id', { preHandler: auth('projects:delete') }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const deleted = await deleteProject(pool, id);
+    if (!deleted) return err(reply, 404, 'not_found', `Project '${id}' not found`);
+    return reply.code(204).send();
   });
 
   registerProjectIntegrationRoutes(app, { pool, auth, getAuth });

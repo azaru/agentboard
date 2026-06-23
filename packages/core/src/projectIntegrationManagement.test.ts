@@ -2,8 +2,30 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createProjectIntegrationSettings,
   discoverProjectIntegrationSettings,
+  listProjectIntegrationCatalog,
   type Db,
 } from './index.js';
+
+function projectQuery(now: Date) {
+  return vi.fn(async (sql: string) => {
+    if (sql.includes('FROM projects')) {
+      return {
+        rows: [{
+          id: 'project-id',
+          organization_id: 'org-id',
+          name: 'Project',
+          slug: 'project',
+          template_key: 'software-team',
+          config: { name: 'project', states: {}, initialState: 'intake' },
+          config_yaml: '',
+          created_at: now,
+          updated_at: now,
+        }],
+      };
+    }
+    throw new Error(`Unexpected query: ${sql}`);
+  });
+}
 
 describe('project integration management use cases', () => {
   afterEach(() => {
@@ -230,5 +252,45 @@ describe('project integration management use cases', () => {
     expect(result.warnings).toEqual([
       "github_prs repository 'acme/api' action 'opened' maps to missing project workflow state 'custom-review'",
     ]);
+  });
+
+  it('lists an integration catalog through the provider capability', async () => {
+    const now = new Date('2026-06-23T10:00:00Z');
+    const listCatalog = vi.fn(async () => ({
+      resource: 'projects',
+      options: [{ value: 'SCRUM', label: 'SCRUM — Team Astro', detail: '10000' }],
+    }));
+    const db = { query: projectQuery(now) } as unknown as Db;
+
+    const result = await listProjectIntegrationCatalog(db, {
+      projectId: 'project',
+      provider: 'jira',
+      resource: 'projects',
+      credentials: { apiToken: 'secret' },
+      catalogCapabilityForProvider: () => ({ listCatalog }),
+    });
+
+    expect(listCatalog).toHaveBeenCalledWith({
+      resource: 'projects',
+      params: undefined,
+      credentials: { apiToken: 'secret' },
+    });
+    expect(result).toEqual({
+      provider: 'jira',
+      resource: 'projects',
+      options: [{ value: 'SCRUM', label: 'SCRUM — Team Astro', detail: '10000' }],
+    });
+  });
+
+  it('rejects catalog listing when the provider lacks the capability', async () => {
+    const now = new Date('2026-06-23T10:00:00Z');
+    const db = { query: projectQuery(now) } as unknown as Db;
+
+    await expect(listProjectIntegrationCatalog(db, {
+      projectId: 'project',
+      provider: 'jira',
+      resource: 'projects',
+      catalogCapabilityForProvider: () => undefined,
+    })).rejects.toMatchObject({ name: 'UnsupportedCapabilityError' });
   });
 });

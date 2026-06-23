@@ -3,6 +3,7 @@ import type { SyncRuntime } from '@agentboard/core';
 import {
   confluenceAdapter,
   confluenceStorageToMarkdown,
+  discoverConfluenceConfig,
   markdownToConfluenceStorage,
   planConfluencePublication,
   syncConfluenceIntegration,
@@ -106,6 +107,93 @@ describe('confluence publication planning', () => {
       },
       runId: 'run-id',
     })).toThrow('Confluence publish.parents.engineering is required');
+  });
+});
+
+describe('confluence discovery errors', () => {
+  it('returns validation errors for non-json provider responses', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<!doctype html><title>Login</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      }),
+    );
+
+    await expect(discoverConfluenceConfig(
+      { spaces: ['SD'] },
+      { baseUrl: 'https://azaru.atlassian.net', email: 'agent@example.test', apiToken: 'token' },
+    )).rejects.toMatchObject({
+      name: 'ValidationError',
+      message: expect.stringContaining('confluence spaces returned invalid JSON'),
+    });
+
+    fetchMock.mockRestore();
+  });
+
+  it('normalizes a pasted /wiki/ base url so the spaces path is not doubled', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ results: [{ id: '1', key: 'AB' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    await discoverConfluenceConfig(
+      { spaces: ['AB'] },
+      { baseUrl: 'https://azaru.atlassian.net/wiki/', email: 'agent@example.test', apiToken: 'token' },
+    );
+
+    const calledUrl = String(fetchMock.mock.calls[0]![0]);
+    expect(calledUrl).toContain('https://azaru.atlassian.net/wiki/api/v2/spaces?');
+    expect(calledUrl).not.toContain('/wiki/wiki');
+
+    fetchMock.mockRestore();
+  });
+});
+
+describe('confluence catalog capability', () => {
+  const credentials = { baseUrl: 'https://azaru.atlassian.net/wiki/', email: 'a@b.test', apiToken: 'tok' };
+
+  it('lists spaces as selectable options', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ results: [{ id: '1', key: 'SD', name: 'Software Development' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    const result = await confluenceAdapter.capabilities.catalog!.listCatalog({ resource: 'spaces', credentials });
+
+    expect(result.options).toEqual([{ value: 'SD', label: 'SD — Software Development', detail: undefined }]);
+
+    fetchMock.mockRestore();
+  });
+
+  it('resolves a space key to its pages for parent selection', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/spaces?keys=')) {
+        return new Response(JSON.stringify({ results: [{ id: '99', key: 'SD' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('/spaces/99/pages')) {
+        return new Response(JSON.stringify({ results: [{ id: 'p1', title: 'Operating Model', parentId: 'root' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(`unexpected url ${url}`);
+    });
+
+    const result = await confluenceAdapter.capabilities.catalog!.listCatalog({
+      resource: 'pages',
+      params: { spaceKey: 'SD' },
+      credentials,
+    });
+
+    expect(result.options).toEqual([{ value: 'p1', label: 'Operating Model', detail: 'root' }]);
+
+    fetchMock.mockRestore();
   });
 });
 

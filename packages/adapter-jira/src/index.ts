@@ -19,6 +19,8 @@ import {
   fetchJiraIssues,
   fetchJiraJson,
   jiraBasicAuthHeader,
+  listJiraProjects,
+  normalizeAtlassianBaseUrl,
   type AdfNode,
   type JiraIssue,
 } from './client.js';
@@ -164,7 +166,7 @@ export async function discoverJiraConfig(
     );
   }
 
-  const root = baseUrl.replace(/\/+$/, '');
+  const root = normalizeAtlassianBaseUrl(baseUrl);
   const authHeader = jiraBasicAuthHeader(email, apiToken);
   const project = asRecord(await fetchJiraJson(
     `${root}/rest/api/3/project/${encodeURIComponent(projectKey)}`,
@@ -593,6 +595,25 @@ export const jiraAdapter: CapabilityAdapter = {
   capabilities: {
     discover: {
       discoverConfig: ({ config, credentials }) => discoverJiraConfig(config, credentials),
+    },
+    catalog: {
+      listCatalog: async ({ resource, credentials }) => {
+        if (resource === 'projects') {
+          const projects = await listJiraProjects(credentials ?? null);
+          return {
+            resource,
+            options: projects.map(project => ({
+              value: project.key,
+              label: project.name ? `${project.key} — ${project.name}` : project.key,
+              detail: project.id,
+            })),
+          };
+        }
+        throw new ValidationError(
+          `jira catalog resource '${resource}' is not supported`,
+          [`jira catalog resource '${resource}' is not supported`]
+        );
+      },
     },
     sync: {
       sync: ({ runtime, integration, credentials, actor }) =>

@@ -134,6 +134,18 @@ button {
 }
 button:hover { opacity: 0.85; }
 button:disabled { cursor: default; opacity: 0.5; }
+button.secondary { background: var(--bg3); color: var(--text); border: 1px solid var(--border); }
+button.danger { background: #b3261e; color: #fff; }
+
+.project-delete-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.error-inline { color: #f2786b; }
 
 input, select, textarea {
   background: var(--bg3);
@@ -233,6 +245,37 @@ input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); }
   grid-column: span 2;
 }
 
+.catalog-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+
+.catalog-panel > button {
+  align-self: flex-start;
+}
+
+.catalog-panel .catalog-subtitle {
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  margin-top: 6px;
+}
+
+.catalog-panel select,
+.catalog-panel label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.catalog-panel label.catalog-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
 .wizard-shell {
   max-width: 1180px;
 }
@@ -245,6 +288,9 @@ input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); }
 }
 
 .wizard-step-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border: 1px solid var(--border);
   color: var(--text-dim);
   padding: 3px 8px;
@@ -253,13 +299,57 @@ input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); }
   white-space: nowrap;
 }
 
+.wizard-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg3);
+  color: var(--text-dim);
+  font-size: 9px;
+}
+
 .wizard-step-dot.active {
   color: var(--text-bright);
   border-color: var(--accent);
 }
 
+.wizard-step-dot.active .wizard-step-num {
+  background: var(--accent);
+  color: #fff;
+}
+
 .wizard-step-dot.done {
   color: var(--status-succeeded-fg);
+}
+
+.wizard-step-dot.done .wizard-step-num {
+  background: var(--status-succeeded-bg);
+  color: var(--status-succeeded-fg);
+}
+
+.wizard-step-dot.nav { cursor: pointer; }
+.wizard-step-dot.nav:hover { border-color: var(--accent); }
+
+.wizard-step-head {
+  margin-bottom: 12px;
+}
+
+.wizard-step-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-bright);
+  letter-spacing: 0.04em;
+  margin-bottom: 3px;
+}
+
+.wizard-step-desc {
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.5;
+  max-width: 760px;
 }
 
 .wizard-step-panel {

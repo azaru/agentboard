@@ -1,5 +1,7 @@
 import type {
+  CatalogCapability,
   DiscoverCapability,
+  IntegrationCatalogResult,
 } from '../adapters.js';
 import { readStateMap } from '../adapters.js';
 import type {
@@ -45,6 +47,18 @@ export interface ProjectIntegrationDiscoveryResult {
   provider: string;
   config: Record<string, unknown>;
   warnings: string[];
+}
+
+export interface ProjectIntegrationCatalogInput extends ProjectIntegrationManagementInput {
+  provider: string;
+  resource: string;
+  params?: Record<string, unknown>;
+  credentials?: Record<string, unknown> | null;
+  catalogCapabilityForProvider?(provider: string): CatalogCapability | undefined;
+}
+
+export interface ProjectIntegrationCatalogResult extends IntegrationCatalogResult {
+  provider: string;
 }
 
 export interface ProjectIntegrationUpdateInput extends ProjectIntegrationManagementInput {
@@ -113,6 +127,35 @@ export async function discoverProjectIntegrationSettings(
     config: suggested.config,
     warnings: suggested.warnings,
   };
+}
+
+export async function listProjectIntegrationCatalog(
+  db: Db,
+  input: ProjectIntegrationCatalogInput,
+): Promise<ProjectIntegrationCatalogResult> {
+  const project = await getProject(db, input.projectId);
+  if (!project) throw new NotFoundError(`Project '${input.projectId}' not found`);
+
+  const provider = input.provider.trim();
+  if (!provider) throw new ValidationError('provider is required', ['provider is required']);
+
+  const resource = input.resource.trim();
+  if (!resource) throw new ValidationError('resource is required', ['resource is required']);
+
+  const catalog = input.catalogCapabilityForProvider?.(provider);
+  if (!catalog) {
+    throw new UnsupportedCapabilityError(
+      `Integration '${provider}' does not support catalog listing`,
+    );
+  }
+
+  const result = await catalog.listCatalog({
+    resource,
+    params: input.params,
+    credentials: input.credentials,
+  });
+
+  return { provider, resource: result.resource, options: result.options };
 }
 
 export async function updateProjectIntegrationSettings(

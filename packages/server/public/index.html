@@ -17,6 +17,7 @@
       <select id="project-selector" disabled>
         <option value="">enter token to load projects</option>
       </select>
+      <button id="project-delete" class="danger" title="Delete project" disabled>borrar</button>
     </div>
     <div id="token-area">
       <label for="token-input">token</label>
@@ -51,6 +52,10 @@
         <div id="onboarding-steps" class="wizard-steps"></div>
 
         <section class="wizard-step-panel active" data-step="0">
+          <div class="wizard-step-head">
+            <div class="wizard-step-title">Name your project</div>
+            <div class="wizard-step-desc">Pick a name and a workflow template. Security, integrations, tasks and memory all hang off the project.</div>
+          </div>
           <div class="form-grid">
             <label>
               <span>project name</span>
@@ -64,18 +69,34 @@
         </section>
 
         <section class="wizard-step-panel" data-step="1">
+          <div class="wizard-step-head">
+            <div class="wizard-step-title">Choose integrations</div>
+            <div class="wizard-step-desc">Select the providers to connect. You can also finish with a project only and add integrations later from the Integrations tab.</div>
+          </div>
           <div id="onboarding-provider-choices" class="provider-choice-grid"></div>
         </section>
 
         <section class="wizard-step-panel" data-step="2">
+          <div class="wizard-step-head">
+            <div class="wizard-step-title">Connect providers</div>
+            <div class="wizard-step-desc">Enter credentials and config. Use the catalog buttons to pick projects, spaces and parent pages instead of typing IDs by hand.</div>
+          </div>
           <div id="onboarding-connect-cards" class="wizard-connect-grid"></div>
         </section>
 
         <section class="wizard-step-panel" data-step="3">
+          <div class="wizard-step-head">
+            <div class="wizard-step-title">Review discovery</div>
+            <div class="wizard-step-desc">Each integration was validated against the provider. Check the resolved config and any warnings before activating.</div>
+          </div>
           <div id="onboarding-review" class="review-grid"></div>
         </section>
 
         <section class="wizard-step-panel" data-step="4">
+          <div class="wizard-step-head">
+            <div class="wizard-step-title">All set</div>
+            <div class="wizard-step-desc">Your project is created and integrations are connected. Use Done to jump into the project.</div>
+          </div>
           <div id="onboarding-activation" class="activation-list"></div>
         </section>
 
@@ -127,6 +148,12 @@
             <span>jira webhook secret</span>
             <input id="integration-jira-webhook-secret" type="password" autocomplete="off">
           </label>
+        </div>
+        <div class="catalog-panel">
+          <button type="button" class="secondary catalog-load" data-catalog="jira-projects" data-prefix="integration">Cargar proyectos</button>
+          <div id="integration-jira-catalog"></div>
+          <div id="integration-jira-status-catalog"></div>
+          <input id="integration-jira-status-map" type="hidden" value="">
         </div>
       </div>
       <div id="github-integration-fields" class="provider-fields" style="display:none">
@@ -210,6 +237,12 @@
             <span>parent decisions</span>
             <input id="integration-confluence-parent-decisions" type="text" placeholder="90 page id">
           </label>
+        </div>
+        <div class="catalog-panel">
+          <button type="button" class="secondary catalog-load" data-catalog="confluence-spaces" data-prefix="integration">Cargar espacios</button>
+          <button type="button" class="secondary catalog-load" data-catalog="confluence-pages" data-prefix="integration">Cargar páginas (parents)</button>
+          <div id="integration-confluence-catalog"></div>
+          <div id="integration-confluence-pages-catalog"></div>
         </div>
       </div>
       <button id="integration-add">Add Integration</button>

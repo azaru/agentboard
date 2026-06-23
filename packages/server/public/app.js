@@ -66,6 +66,8 @@ function setProjectSelectorMessage(message, disabled) {
   sel.appendChild(opt);
   sel.value = '';
   sel.disabled = disabled !== false;
+  var del = $('project-delete');
+  if (del) del.disabled = true;
 }
 
 async function init() {
@@ -104,6 +106,8 @@ function populateProjectSelector() {
     return;
   }
   sel.disabled = false;
+  var del = $('project-delete');
+  if (del) del.disabled = false;
   state.projects.forEach(function(project) {
     var projectKey = projectOptionValue(project);
     var opt = document.createElement('option');
@@ -130,6 +134,49 @@ function selectedProject() {
   return state.projects.find(function(project) {
     return projectOptionValue(project) === state.projectKey;
   }) || null;
+}
+
+function deleteSelectedProject() {
+  var project = selectedProject();
+  if (!project) return;
+  if ($('project-delete-confirm')) return;
+  var span = document.createElement('span');
+  span.id = 'project-delete-confirm';
+  span.className = 'project-delete-confirm';
+  span.innerHTML = '¿Borrar «' + esc(project.name || projectOptionValue(project)) +
+    '»? elimina tareas, runs, integraciones y memoria. ' +
+    '<button id="project-delete-yes" class="danger">Confirmar</button> ' +
+    '<button id="project-delete-no" class="secondary">Cancelar</button>';
+  $('project-area').appendChild(span);
+  $('project-delete-no').addEventListener('click', cancelDeleteProject);
+  $('project-delete-yes').addEventListener('click', function() { confirmDeleteProject(project); });
+}
+
+function cancelDeleteProject() {
+  var span = $('project-delete-confirm');
+  if (span) span.remove();
+}
+
+async function confirmDeleteProject(project) {
+  var yes = $('project-delete-yes');
+  if (yes) { yes.disabled = true; yes.textContent = 'Borrando…'; }
+  var res = await apiFetch('/v1/projects/' + encodeURIComponent(projectOptionValue(project)), { method: 'DELETE' });
+  if (!res) { cancelDeleteProject(); return; }
+  if (!res.ok) {
+    var span = $('project-delete-confirm');
+    if (span) {
+      span.innerHTML = '<span class="error-inline">' + esc(await errorText(res)) + '</span> ' +
+        '<button id="project-delete-no" class="secondary">Cerrar</button>';
+      $('project-delete-no').addEventListener('click', cancelDeleteProject);
+    }
+    return;
+  }
+  cancelDeleteProject();
+  if (projectOptionValue(project) === state.projectKey) {
+    state.projectKey = '';
+    localStorage.removeItem('ab_project');
+  }
+  await init();
 }
 
 // ── Tab routing ───────────────────────────────────────────────────────────────
@@ -233,11 +280,15 @@ function renderOnboarding() {
   });
   var steps = $('onboarding-steps');
   if (steps) {
+    var locked = state.onboarding.step === 4;
     steps.innerHTML = ONBOARDING_STEPS.map(function(label, index) {
+      var done = index < state.onboarding.step;
       return '<span class="wizard-step-dot' +
         (index === state.onboarding.step ? ' active' : '') +
-        (index < state.onboarding.step ? ' done' : '') +
-        '">' + esc(label) + '</span>';
+        (done ? ' done' : '') +
+        (done && !locked ? ' nav' : '') +
+        '" data-step="' + index + '">' +
+        '<span class="wizard-step-num">' + (index + 1) + '</span>' + esc(label) + '</span>';
     }).join('');
   }
   if (state.onboarding.step === 3) renderOnboardingReview();
@@ -256,6 +307,15 @@ function updateOnboardingActions() {
     state.onboarding.step === 3 ? 'Activate' :
     state.onboarding.step === 4 ? 'Done' :
     'Next';
+}
+
+// While discovery/activation are in flight both actions are locked and the
+// primary button shows progress; updateOnboardingActions() restores them.
+function setOnboardingBusy(label) {
+  var back = $('onboarding-back');
+  var next = $('onboarding-next');
+  if (next) { next.disabled = true; next.textContent = label; }
+  if (back) back.disabled = true;
 }
 
 function renderOnboardingProviders() {
@@ -278,30 +338,52 @@ function selectedOnboardingProviders() {
     .sort(function(a, b) { return providerSort(a) - providerSort(b); });
 }
 
+// Renders incrementally: existing cards (and anything already typed into them,
+// including catalog selections) are preserved. Only deselected providers are
+// removed and newly selected ones added, so toggling one provider never wipes
+// another provider's credentials.
 function renderOnboardingConnectCards() {
   var container = $('onboarding-connect-cards');
   if (!container) return;
   var providers = selectedOnboardingProviders();
+  var placeholder = container.querySelector('.empty-msg');
+  if (placeholder) placeholder.remove();
+  Array.prototype.slice.call(container.querySelectorAll('.wizard-provider-card')).forEach(function(card) {
+    if (providers.indexOf(card.dataset.provider) === -1) card.remove();
+  });
   if (providers.length === 0) {
-    container.innerHTML = '<div class="empty-msg">No integrations selected.</div>';
+    container.innerHTML = '<div class="empty-msg">No integrations selected — finish with a project only, or pick a provider in the previous step.</div>';
     return;
   }
-  container.innerHTML = providers.map(function(provider) {
-    return '<section class="wizard-provider-card" data-provider="' + esc(provider) + '">' +
-      '<div class="section-title">' + esc(providerLabel(provider)) + '</div>' +
-      onboardingProviderFields(provider) +
-    '</section>';
-  }).join('');
+  providers.forEach(function(provider) {
+    if (container.querySelector('.wizard-provider-card[data-provider="' + provider + '"]')) return;
+    var card = document.createElement('section');
+    card.className = 'wizard-provider-card';
+    card.dataset.provider = provider;
+    card.innerHTML = '<div class="section-title">' + esc(providerLabel(provider)) + '</div>' +
+      onboardingProviderFields(provider);
+    var before = null;
+    Array.prototype.slice.call(container.querySelectorAll('.wizard-provider-card')).forEach(function(existing) {
+      if (!before && providerSort(existing.dataset.provider) > providerSort(provider)) before = existing;
+    });
+    container.insertBefore(card, before);
+  });
 }
 
 function onboardingProviderFields(provider) {
   if (provider === 'jira') {
     return '<div class="form-grid compact">' +
-      fieldHtml('onboarding-jira-project', 'jira project key', 'text', 'AB') +
       fieldHtml('onboarding-jira-base-url', 'jira base url', 'url', 'https://yourorg.atlassian.net') +
       fieldHtml('onboarding-jira-email', 'jira email', 'email', 'agent@company.com') +
       fieldHtml('onboarding-jira-api-token', 'jira api token', 'password', '') +
       fieldHtml('onboarding-jira-webhook-secret', 'jira webhook secret', 'password', '') +
+      fieldHtml('onboarding-jira-project', 'jira project key', 'text', 'AB') +
+    '</div>' +
+    '<div class="catalog-panel">' +
+      '<button type="button" class="secondary catalog-load" data-catalog="jira-projects" data-prefix="onboarding">Cargar proyectos</button>' +
+      '<div id="onboarding-jira-catalog"></div>' +
+      '<div id="onboarding-jira-status-catalog"></div>' +
+      '<input id="onboarding-jira-status-map" type="hidden" value="">' +
     '</div>';
   }
   if (provider === 'github_prs') {
@@ -328,6 +410,12 @@ function onboardingProviderFields(provider) {
       fieldHtml('onboarding-confluence-parent-runbooks', 'parent runbooks', 'text', '20 page id') +
       fieldHtml('onboarding-confluence-parent-engineering', 'parent engineering', 'text', '80 page id') +
       fieldHtml('onboarding-confluence-parent-decisions', 'parent decisions', 'text', '90 page id') +
+    '</div>' +
+    '<div class="catalog-panel">' +
+      '<button type="button" class="secondary catalog-load" data-catalog="confluence-spaces" data-prefix="onboarding">Cargar espacios</button>' +
+      '<button type="button" class="secondary catalog-load" data-catalog="confluence-pages" data-prefix="onboarding">Cargar páginas (parents)</button>' +
+      '<div id="onboarding-confluence-catalog"></div>' +
+      '<div id="onboarding-confluence-pages-catalog"></div>' +
     '</div>';
   }
   return '<div class="empty-msg">Provider form unavailable.</div>';
@@ -350,17 +438,34 @@ async function onboardingNext() {
     renderOnboardingConnectCards();
     state.onboarding.step = 2;
   } else if (state.onboarding.step === 2) {
+    setOnboardingBusy('Discovering…');
     var discovered = await discoverOnboardingIntegrations();
-    if (!discovered) return;
+    if (!discovered) { updateOnboardingActions(); return; }
     state.onboarding.step = 3;
   } else if (state.onboarding.step === 3) {
+    setOnboardingBusy('Activating…');
     await activateOnboarding();
+    updateOnboardingActions();
     return;
   } else if (state.onboarding.step === 4) {
-    switchTab(selectedOnboardingProviders().indexOf('confluence') !== -1 ? 'memory' : 'tasks');
+    var goConfluence = selectedOnboardingProviders().indexOf('confluence') !== -1;
+    resetOnboarding();
+    switchTab(goConfluence ? 'memory' : 'tasks');
     return;
   }
   renderOnboarding();
+}
+
+function resetOnboarding() {
+  state.onboarding = {
+    step: 0,
+    project: null,
+    selectedProviders: {},
+    discoveries: {},
+    createdIntegrations: [],
+  };
+  if ($('project-name-input')) $('project-name-input').value = '';
+  if ($('onboarding-connect-cards')) $('onboarding-connect-cards').innerHTML = '';
 }
 
 function onboardingBack() {
@@ -431,6 +536,188 @@ async function discoverOnboardingIntegrations() {
     };
   }
   return true;
+}
+
+// ── Integration catalog (selectable discovery) ────────────────────────────────
+// Shared by the onboarding wizard (prefix 'onboarding') and the manual
+// integration form (prefix 'integration'). Selectors write into the existing
+// text inputs so collectors stay unchanged; only the jira status map is new.
+function catalogContext(prefix) {
+  if (prefix === 'integration') {
+    return {
+      prefix: 'integration',
+      errorId: 'integrations-error',
+      getProject: function() { return Promise.resolve(selectedProject()); }
+    };
+  }
+  return { prefix: 'onboarding', errorId: 'setup-error', getProject: ensureOnboardingProject };
+}
+
+function catalogCredentials(prefix, provider) {
+  var p = prefix + '-' + provider;
+  return compactObject({
+    baseUrl: $(p + '-base-url').value.trim(),
+    email: $(p + '-email').value.trim(),
+    apiToken: $(p + '-api-token').value.trim()
+  });
+}
+
+async function catalogFetch(ctx, provider, resource, params) {
+  var project = await ctx.getProject();
+  if (!project) { showError(ctx.errorId, 'selecciona o crea un proyecto primero'); return null; }
+  var credentials = catalogCredentials(ctx.prefix, provider);
+  var res = await apiFetch('/v1/projects/' + encodeURIComponent(project.id) + '/integrations/catalog', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      provider: provider,
+      resource: resource,
+      params: params || {},
+      credentials: Object.keys(credentials).length ? credentials : null
+    })
+  });
+  if (!res) return null;
+  if (!res.ok) { showError(ctx.errorId, await errorText(res)); return null; }
+  return await res.json();
+}
+
+function optionListHtml(options) {
+  return options.map(function(opt) {
+    return '<option value="' + esc(opt.value) + '">' + esc(opt.label) + '</option>';
+  }).join('');
+}
+
+async function handleCatalogLoad(kind, prefix) {
+  var ctx = catalogContext(prefix);
+  hideError(ctx.errorId);
+  if (kind === 'jira-projects') return loadJiraProjectsCatalog(ctx);
+  if (kind === 'confluence-spaces') return loadConfluenceSpacesCatalog(ctx);
+  if (kind === 'confluence-pages') return loadConfluencePagesCatalog(ctx);
+}
+
+async function loadJiraProjectsCatalog(ctx) {
+  var data = await catalogFetch(ctx, 'jira', 'projects');
+  if (!data) return;
+  var container = $(ctx.prefix + '-jira-catalog');
+  if (!data.options.length) { container.innerHTML = '<div class="empty-msg">No projects found.</div>'; return; }
+  container.innerHTML = '<label><span>proyecto (catálogo)</span><select class="catalog-project-select">' +
+    '<option value="">— elegir —</option>' + optionListHtml(data.options) + '</select></label>';
+  container.querySelector('.catalog-project-select').addEventListener('change', function() {
+    var key = this.value;
+    $(ctx.prefix + '-jira-project').value = key;
+    if (key) loadJiraStatusesCatalog(ctx, key);
+  });
+}
+
+async function loadJiraStatusesCatalog(ctx, projectKey) {
+  var project = await ctx.getProject();
+  if (!project) return;
+  var credentials = catalogCredentials(ctx.prefix, 'jira');
+  var discoverRes = await apiFetch('/v1/projects/' + encodeURIComponent(project.id) + '/integrations/discover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      provider: 'jira',
+      config: { projectKey: projectKey, statusMap: {} },
+      credentials: Object.keys(credentials).length ? credentials : null
+    })
+  });
+  if (!discoverRes || !discoverRes.ok) {
+    if (discoverRes) showError(ctx.errorId, await errorText(discoverRes));
+    return;
+  }
+  var discovery = await discoverRes.json();
+  var statuses = (discovery.config && discovery.config.availableStatuses) || [];
+  var suggested = (discovery.config && discovery.config.statusMap) || {};
+  var projectRes = await apiFetch('/v1/projects/' + encodeURIComponent(project.id));
+  var states = [];
+  if (projectRes && projectRes.ok) {
+    var detail = await projectRes.json();
+    states = Object.keys((detail.config && detail.config.states) || {});
+  }
+  renderJiraStatusCatalog(ctx, statuses, states, suggested);
+}
+
+function renderJiraStatusCatalog(ctx, statuses, states, suggested) {
+  var container = $(ctx.prefix + '-jira-status-catalog');
+  if (!statuses.length) { container.innerHTML = ''; updateJiraStatusMap(ctx); return; }
+  container.innerHTML = '<div class="catalog-subtitle">jira status → workflow state</div>' +
+    statuses.map(function(status) {
+      var current = suggested[status] || '';
+      var opts = '<option value="">(sin mapear)</option>' + states.map(function(st) {
+        return '<option value="' + esc(st) + '"' + (st === current ? ' selected' : '') + '>' + esc(st) + '</option>';
+      }).join('');
+      return '<label><span>' + esc(status) + '</span><select class="jira-status-select" data-status="' +
+        esc(status) + '">' + opts + '</select></label>';
+    }).join('');
+  Array.prototype.forEach.call(container.querySelectorAll('.jira-status-select'), function(sel) {
+    sel.addEventListener('change', function() { updateJiraStatusMap(ctx); });
+  });
+  updateJiraStatusMap(ctx);
+}
+
+function updateJiraStatusMap(ctx) {
+  var container = $(ctx.prefix + '-jira-status-catalog');
+  var map = {};
+  Array.prototype.forEach.call(container.querySelectorAll('.jira-status-select'), function(sel) {
+    if (sel.value) map[sel.dataset.status] = sel.value;
+  });
+  $(ctx.prefix + '-jira-status-map').value = JSON.stringify(map);
+}
+
+async function loadConfluenceSpacesCatalog(ctx) {
+  var data = await catalogFetch(ctx, 'confluence', 'spaces');
+  if (!data) return;
+  var container = $(ctx.prefix + '-confluence-catalog');
+  if (!data.options.length) { container.innerHTML = '<div class="empty-msg">No spaces found.</div>'; return; }
+  container.innerHTML = '<div class="catalog-subtitle">espacios</div>' + data.options.map(function(opt) {
+    return '<label class="catalog-check"><input type="checkbox" class="confluence-space-check" value="' +
+      esc(opt.value) + '"> ' + esc(opt.label) + '</label>';
+  }).join('');
+  Array.prototype.forEach.call(container.querySelectorAll('.confluence-space-check'), function(cb) {
+    cb.addEventListener('change', function() { applyConfluenceSpaceSelection(ctx); });
+  });
+}
+
+function applyConfluenceSpaceSelection(ctx) {
+  var container = $(ctx.prefix + '-confluence-catalog');
+  var selected = [];
+  Array.prototype.forEach.call(container.querySelectorAll('.confluence-space-check:checked'), function(cb) {
+    selected.push(cb.value);
+  });
+  $(ctx.prefix + '-confluence-spaces').value = selected.join(',');
+}
+
+async function loadConfluencePagesCatalog(ctx) {
+  var spaces = csvValues($(ctx.prefix + '-confluence-spaces').value.trim());
+  if (!spaces.length) { showError(ctx.errorId, 'carga o escribe al menos un space key primero'); return; }
+  var data = await catalogFetch(ctx, 'confluence', 'pages', { spaceKey: spaces[0] });
+  if (!data) return;
+  renderConfluenceParentSelectors(ctx, data.options);
+}
+
+function renderConfluenceParentSelectors(ctx, options) {
+  var container = $(ctx.prefix + '-confluence-pages-catalog');
+  if (!options.length) { container.innerHTML = '<div class="empty-msg">No pages found in space.</div>'; return; }
+  var parents = [
+    ['operating', 'parent operating model'],
+    ['business', 'parent business docs'],
+    ['runbooks', 'parent runbooks'],
+    ['engineering', 'parent engineering'],
+    ['decisions', 'parent decisions']
+  ];
+  container.innerHTML = '<div class="catalog-subtitle">publish parents (página por categoría)</div>' +
+    parents.map(function(pair) {
+      return '<label><span>' + esc(pair[1]) + '</span><select class="confluence-parent-select" data-target="' +
+        ctx.prefix + '-confluence-parent-' + pair[0] + '"><option value="">— elegir —</option>' +
+        optionListHtml(options) + '</select></label>';
+    }).join('');
+  Array.prototype.forEach.call(container.querySelectorAll('.confluence-parent-select'), function(sel) {
+    sel.addEventListener('change', function() {
+      var target = $(this.dataset.target);
+      if (target) target.value = this.value;
+    });
+  });
 }
 
 function renderOnboardingReview() {
@@ -513,9 +800,12 @@ async function activateOnboarding() {
   }
   state.onboarding.createdIntegrations = created;
   state.onboarding.step = 4;
-  renderOnboarding();
+  // Refresh the header project list, then land on the activation summary.
+  // init() returns to the Setup tab (the active tab during onboarding), so the
+  // user sees the result and navigates onward via the "Done" button.
   await init();
-  switchTab(providers.indexOf('confluence') !== -1 ? 'memory' : 'tasks');
+  state.onboarding.step = 4;
+  renderOnboarding();
 }
 
 function renderOnboardingActivation() {
@@ -719,9 +1009,20 @@ function buildJiraPayload(prefix, errorId) {
     webhookSecret: $(prefix + '-jira-webhook-secret').value.trim()
   });
   return {
-    config: { projectKey: projectKey, statusMap: {} },
+    config: { projectKey: projectKey, statusMap: readJiraStatusMap(prefix) },
     credentials: Object.keys(credentials).length ? credentials : undefined
   };
+}
+
+function readJiraStatusMap(prefix) {
+  var field = $(prefix + '-jira-status-map');
+  if (!field || !field.value) return {};
+  try {
+    var parsed = JSON.parse(field.value);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (e) {
+    return {};
+  }
 }
 
 function buildGithubPayload(prefix, errorId) {
@@ -1320,6 +1621,11 @@ async function loadMemoryEvidenceDetail(runId) {
 }
 
 document.addEventListener('click', function(e) {
+  var catalogBtn = e.target.closest('.catalog-load');
+  if (catalogBtn) {
+    handleCatalogLoad(catalogBtn.dataset.catalog, catalogBtn.dataset.prefix || 'onboarding');
+    return;
+  }
   var docRow = e.target.closest('.memory-doc-row');
   if (docRow) {
     loadMemoryDocDetail(docRow.dataset.doc);
@@ -1536,7 +1842,7 @@ function compactObject(input) {
 async function errorText(res) {
   try {
     var body = await res.json();
-    return (body.error && (body.error.message || body.error.code)) || ('Error ' + res.status);
+    return (body.error && (body.error.message || body.error.code)) || body.message || ('Error ' + res.status);
   } catch (e) {
     return 'Error ' + res.status;
   }
@@ -1550,8 +1856,22 @@ document.addEventListener('DOMContentLoaded', function() {
   $('token-save').addEventListener('click', saveToken);
   $('token-input').addEventListener('keydown', function(e) { if (e.key === 'Enter') saveToken(); });
   $('project-selector').addEventListener('change', onProjectChange);
+  $('project-delete').addEventListener('click', deleteSelectedProject);
   $('onboarding-back').addEventListener('click', onboardingBack);
   $('onboarding-next').addEventListener('click', onboardingNext);
+  $('onboarding-steps').addEventListener('click', function(e) {
+    var dot = e.target.closest('.wizard-step-dot');
+    if (!dot) return;
+    var index = Number(dot.dataset.step);
+    var next = $('onboarding-next');
+    // Only completed steps are navigable: never after activation (step 4) and
+    // never while discovery/activation is running (Next is disabled then).
+    if (isNaN(index) || state.onboarding.step === 4 || index >= state.onboarding.step) return;
+    if (next && next.disabled) return;
+    hideError('setup-error');
+    state.onboarding.step = index;
+    renderOnboarding();
+  });
   $('onboarding-provider-choices').addEventListener('change', function(e) {
     if (e.target && e.target.matches && e.target.matches('input[type="checkbox"]')) {
       state.onboarding.selectedProviders[e.target.value] = e.target.checked;

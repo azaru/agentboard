@@ -5,7 +5,7 @@ import { createPool, migrate, parseConfig,
   addComment, listComments, listRuns, createRun,
   startRun, finishRun, getProjectTask, getTaskByExternal, attachContext, getContext,
   applyProjectConfig, getProjectWorkflow,
-  createProject, createProjectIntegration, getProject, listProjectIntegrations,
+  createProject, createProjectIntegration, deleteProject, getProject, listProjectIntegrations,
   listEnabledProjectIntegrationsByProvider, listProjects, listProjectTemplates, updateProjectIntegration,
   getProjectIntegrationCredentials,
   createProjectWithIntegrations,
@@ -59,6 +59,7 @@ states:
     'provisioned-project',
     'scoped-keys-a',
     'scoped-keys-b',
+    'delete-cascade-project',
   ];
 
   beforeEach(async () => {
@@ -71,6 +72,33 @@ states:
     await pool.query(`DELETE FROM tasks WHERE project_id IN (SELECT id FROM projects WHERE slug = ANY($1))`, [TEST_SLUGS]);
     await pool.query(`DELETE FROM projects WHERE slug = ANY($1)`, [TEST_SLUGS]);
     await createProject(pool, { name: 'test-project', config: parseConfig(WORKFLOW_YAML).config! });
+  });
+
+  // ---- project deletion cascade (migration 016) ----
+  it('deleteProject cascades to tasks, runs and events', async () => {
+    const project = await createProject(pool, {
+      name: 'delete-cascade-project',
+      config: parseConfig(WORKFLOW_YAML).config!,
+    });
+    const task = await createTaskForProject(pool, project.id, {
+      title: 'doomed task',
+      actor: 'tester',
+    });
+    const run = await createRun(pool, { projectId: project.id, taskKey: task.key, workflow: 'implement' });
+    expect(run).not.toBeNull();
+
+    const deleted = await deleteProject(pool, project.slug);
+    expect(deleted).toBe(true);
+
+    expect(await getProject(pool, project.id)).toBeNull();
+    const tasksLeft = await pool.query('SELECT 1 FROM tasks WHERE project_id = $1', [project.id]);
+    const runsLeft = await pool.query('SELECT 1 FROM runs WHERE id = $1', [run!.id]);
+    const eventsLeft = await pool.query('SELECT 1 FROM events WHERE project_id = $1', [project.id]);
+    expect(tasksLeft.rowCount).toBe(0);
+    expect(runsLeft.rowCount).toBe(0);
+    expect(eventsLeft.rowCount).toBe(0);
+
+    expect(await deleteProject(pool, 'delete-cascade-project')).toBe(false);
   });
 
   // ---- migrate idempotency ----

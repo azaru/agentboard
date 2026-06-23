@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { SyncRuntime } from '@agentboard/core';
-import { flattenAdf, deriveDeliveryId, jiraAdapter, syncJiraIntegration } from './index.js';
+import { flattenAdf, deriveDeliveryId, discoverJiraConfig, jiraAdapter, syncJiraIntegration } from './index.js';
 
 describe('jira webhook capability', () => {
   it('exposes a server-registered webhook handler contract', () => {
@@ -9,6 +9,73 @@ describe('jira webhook capability', () => {
       path: '/v1/webhooks/jira',
     });
     expect(jiraAdapter.capabilities.webhooks?.handle).toBeTypeOf('function');
+  });
+});
+
+describe('jira discovery errors', () => {
+  it('returns validation errors for non-json provider responses', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<!doctype html><title>Login</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      }),
+    );
+
+    await expect(discoverJiraConfig(
+      { projectKey: 'SCRUM' },
+      { baseUrl: 'https://azaru.atlassian.net', email: 'agent@example.test', apiToken: 'token' },
+    )).rejects.toMatchObject({
+      name: 'ValidationError',
+      message: expect.stringContaining('jira project discovery returned invalid JSON'),
+    });
+
+    fetchMock.mockRestore();
+  });
+
+  it('normalizes a pasted /jira/ base url so the REST path is not nested under /jira', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    await discoverJiraConfig(
+      { projectKey: 'AB' },
+      { baseUrl: 'https://azaru.atlassian.net/jira/', email: 'agent@example.test', apiToken: 'token' },
+    );
+
+    const calledUrl = String(fetchMock.mock.calls[0]![0]);
+    expect(calledUrl).toBe('https://azaru.atlassian.net/rest/api/3/project/AB');
+    expect(calledUrl).not.toContain('/jira/rest');
+
+    fetchMock.mockRestore();
+  });
+});
+
+describe('jira catalog capability', () => {
+  it('lists projects as selectable options', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({
+        isLast: true,
+        total: 1,
+        values: [{ id: '10000', key: 'SCRUM', name: 'Team Astro' }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    );
+
+    const result = await jiraAdapter.capabilities.catalog!.listCatalog({
+      resource: 'projects',
+      credentials: { baseUrl: 'https://azaru.atlassian.net/jira/', email: 'a@b.test', apiToken: 'tok' },
+    });
+
+    expect(result).toEqual({
+      resource: 'projects',
+      options: [{ value: 'SCRUM', label: 'SCRUM — Team Astro', detail: '10000' }],
+    });
+    const calledUrl = String(fetchMock.mock.calls[0]![0]);
+    expect(calledUrl).toContain('https://azaru.atlassian.net/rest/api/3/project/search');
+
+    fetchMock.mockRestore();
   });
 });
 

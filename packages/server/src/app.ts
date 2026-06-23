@@ -17,6 +17,29 @@ export async function buildServer(opts: ServerOpts) {
   const { pool } = opts;
 
   const fastify = Fastify({ logger: false });
+  fastify.setErrorHandler((error, request, reply) => {
+    const message = error instanceof Error ? error.message : String(error);
+    const stack = error instanceof Error ? error.stack : undefined;
+    const statusCode =
+      typeof error === 'object' &&
+      error !== null &&
+      'statusCode' in error &&
+      typeof error.statusCode === 'number'
+        ? error.statusCode
+        : 500;
+    console.error('[agentboard] unhandled request error', {
+      method: request.method,
+      url: request.url,
+      message,
+      stack,
+    });
+    return reply.code(statusCode).send({
+      error: {
+        code: 'internal_error',
+        message: message || 'Internal Server Error',
+      },
+    });
+  });
   const {
     auth,
     getAuth,

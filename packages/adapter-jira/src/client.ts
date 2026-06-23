@@ -47,6 +47,19 @@ export function requiredJiraCredential(
   return value;
 }
 
+export function normalizeAtlassianBaseUrl(raw: string): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return raw.replace(/\/+$/, '');
+  }
+  if (url.hostname.toLowerCase().endsWith('.atlassian.net')) {
+    return url.origin;
+  }
+  return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
+}
+
 export function jiraBasicAuthHeader(email: string, token: string): string {
   return `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`;
 }
@@ -63,14 +76,22 @@ export async function fetchJiraJson(
       [`${label} discovery failed with HTTP ${response.status}`]
     );
   }
-  return response.json();
+  try {
+    return await response.json();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new ValidationError(
+      `${label} discovery returned invalid JSON: ${message}`,
+      [`${label} discovery returned invalid JSON`]
+    );
+  }
 }
 
 export async function fetchJiraIssues(
   credentials: Record<string, unknown> | null,
   projectKey: string
 ): Promise<JiraIssue[]> {
-  const baseUrl = requiredJiraCredential(credentials, 'baseUrl').replace(/\/+$/, '');
+  const baseUrl = normalizeAtlassianBaseUrl(requiredJiraCredential(credentials, 'baseUrl'));
   const email = requiredJiraCredential(credentials, 'email');
   const token = requiredJiraCredential(credentials, 'apiToken');
   const authHeader = jiraBasicAuthHeader(email, token);
@@ -128,6 +149,49 @@ export async function fetchJiraIssues(
   return issues;
 }
 
+export interface JiraProjectSummary {
+  id?: string;
+  key: string;
+  name?: string;
+}
+
+export async function listJiraProjects(
+  credentials: Record<string, unknown> | null
+): Promise<JiraProjectSummary[]> {
+  const baseUrl = normalizeAtlassianBaseUrl(requiredJiraCredential(credentials, 'baseUrl'));
+  const email = requiredJiraCredential(credentials, 'email');
+  const token = requiredJiraCredential(credentials, 'apiToken');
+  const authHeader = jiraBasicAuthHeader(email, token);
+
+  const projects: JiraProjectSummary[] = [];
+  let startAt = 0;
+  for (let page = 0; page < 100; page += 1) {
+    const params = new URLSearchParams({ maxResults: '50', startAt: String(startAt) });
+    const payload = await fetchJiraJson(
+      `${baseUrl}/rest/api/3/project/search?${params.toString()}`,
+      { headers: { Authorization: authHeader, Accept: 'application/json' } },
+      'jira projects'
+    ) as { values?: Array<Record<string, unknown>>; total?: number; isLast?: boolean };
+
+    const values = Array.isArray(payload.values) ? payload.values : [];
+    for (const value of values) {
+      const key = typeof value['key'] === 'string' ? value['key'] : undefined;
+      if (!key) continue;
+      projects.push({
+        key,
+        id: typeof value['id'] === 'string' ? value['id'] : undefined,
+        name: typeof value['name'] === 'string' ? value['name'] : undefined,
+      });
+    }
+
+    startAt += values.length;
+    const total = typeof payload.total === 'number' ? payload.total : projects.length;
+    if (payload.isLast === true || values.length === 0 || startAt >= total) break;
+  }
+
+  return projects;
+}
+
 export async function createJiraIssueComment(input: {
   baseUrl: string;
   email: string;
@@ -149,7 +213,7 @@ export async function createJiraIssueComment(input: {
   };
 
   const response = await fetch(
-    `${input.baseUrl.replace(/\/+$/, '')}/rest/api/3/issue/${input.issueKey}/comment`,
+    `${normalizeAtlassianBaseUrl(input.baseUrl)}/rest/api/3/issue/${input.issueKey}/comment`,
     {
       method: 'POST',
       headers: {

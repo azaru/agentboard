@@ -34,6 +34,19 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
+export function normalizeAtlassianBaseUrl(raw: string): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return raw.replace(/\/+$/, '');
+  }
+  if (url.hostname.toLowerCase().endsWith('.atlassian.net')) {
+    return url.origin;
+  }
+  return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
+}
+
 export function parseConfluenceCredentials(
   credentials: Record<string, unknown> | null | undefined
 ): ConfluenceCredentials {
@@ -46,7 +59,7 @@ export function parseConfluenceCredentials(
       ['confluence requires baseUrl, email, and apiToken']
     );
   }
-  return { baseUrl: baseUrl.replace(/\/+$/, ''), email, apiToken };
+  return { baseUrl: normalizeAtlassianBaseUrl(baseUrl), email, apiToken };
 }
 
 function authHeaders(credentials: ConfluenceCredentials): Record<string, string> {
@@ -80,7 +93,18 @@ export async function confluenceJson<T>(
   const response = await confluenceFetch(credentials, pathOrUrl, init);
   if (!response.ok) {
     const text = await response.text().catch(() => '');
-    throw new Error(`${label} failed with HTTP ${response.status}${text ? `: ${text}` : ''}`);
+    throw new ValidationError(
+      `${label} failed with HTTP ${response.status}${text ? `: ${text.slice(0, 500)}` : ''}`,
+      [`${label} failed with HTTP ${response.status}`]
+    );
   }
-  return response.json() as Promise<T>;
+  try {
+    return await response.json() as T;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new ValidationError(
+      `${label} returned invalid JSON: ${message}`,
+      [`${label} returned invalid JSON`]
+    );
+  }
 }

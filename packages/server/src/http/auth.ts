@@ -20,6 +20,7 @@ const ALLOWED: Record<string, Role[]> = {
   'adapter-providers:list': ['admin', 'worker', 'adapter'],
   'project-templates:list': ['admin', 'worker', 'adapter'],
   'projects:create': ['admin'],
+  'projects:delete': ['admin'],
   'projects:list': ['admin', 'worker', 'adapter'],
   'projects:get': ['admin', 'worker', 'adapter'],
   'projects:integrations:list': ['admin', 'worker', 'adapter'],

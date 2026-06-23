@@ -78,6 +78,15 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 24. Confluence Memory V2 usa jerarquia editorial explicita.
     La publicacion en Confluence no usa `publish.parentId` ni fallback generico. Cada proyecto configura padres explicitos en `publish.parents`: `operatingModel`, `businessDocs`, `runbooks`, `engineering` y `decisions`. ADR index y paginas ADR se publican bajo `publish.parents.decisions`; artifacts/specs tecnicos generados se publican bajo `publish.parents.engineering`. Si falta el parent requerido para una publicacion, se falla con `ValidationError`; no se publica en raiz ni en otro parent.
 
+25. La capability `catalog` lista opciones seleccionables sin conocer keys.
+    Complementa a `discover` (que valida/enriquece config ya conocida). `CatalogCapability.listCatalog({ resource, params, credentials })` devuelve `{ resource, options: [{ value, label, detail }] }`. Recursos vigentes: Jira `projects`; Confluence `spaces` y `pages` (parents). Igual que el resto de adapters (decision #16), el `fetch`/paginacion vive en `src/client.ts` y `src/index.ts` declara la capability y mapea payloads. La aplicacion entra por `listProjectIntegrationCatalog` (core) y la ruta `POST /v1/projects/:id/integrations/catalog` (permiso `projects:integrations:discover`). El `baseUrl` se normaliza con `normalizeAtlassianBaseUrl` antes de cualquier request.
+
+26. Borrar un project cascada a todo lo que cuelga de el.
+    `deleteProject` ejecuta `DELETE FROM projects` y la migracion `016` garantiza `on delete cascade` desde `projects` hacia `tasks` y desde `tasks` hacia `runs`/`context_docs`/`comments`, mas FK con cascade en `events.project_id`. La ruta `DELETE /v1/projects/:id` (permiso `projects:delete`, solo `admin`) es la unica puerta; la UI exige confirmacion explicita antes de invocarla.
+
+27. El wizard de Setup es el unico onboarding guiado y no tiene API propia.
+    El flujo `Project -> Integrations -> Connect -> Review -> Activate` reutiliza endpoints project-scoped existentes (`POST /v1/projects`, `/integrations/catalog`, `/integrations/discover`, `/integrations`, `/integrations/:id/sync`); no se crea ninguna ruta `onboarding`. Reglas de UX que el wizard debe preservar: el paso Connect se renderiza incrementalmente para no perder lo tecleado al alternar proveedores o navegar atras; discovery y activacion bloquean los botones mientras corren; la pantalla de Activate se muestra como resumen antes de saltar a Tasks/Memory; los pasos completados son navegables hacia atras salvo despues de activar.
+
 ## Deuda Activa
 
 - Extraer normalizers puros por evento si Jira/GitHub crecen mas; los clientes HTTP provider ya estan separados.

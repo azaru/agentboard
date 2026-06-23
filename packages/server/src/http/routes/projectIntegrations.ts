@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import {
   createProjectIntegrationSettings,
   discoverProjectIntegrationSettings,
+  listProjectIntegrationCatalog,
   listProjectIntegrationSettings,
   syncProjectIntegration,
   updateProjectIntegrationSettings,
@@ -83,6 +84,31 @@ export function registerProjectIntegrationRoutes(
         config: asRecord(body.config),
         credentials: parseCredentials(body, true),
         discoverCapabilityForProvider: provider => getAdapter(provider)?.capabilities.discover,
+      });
+    } catch (e) {
+      return mapError(e, reply);
+    }
+  });
+
+  app.post('/v1/projects/:id/integrations/catalog', { preHandler: auth('projects:integrations:discover') }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = req.body as {
+      provider?: unknown;
+      resource?: unknown;
+      params?: unknown;
+      credentials?: unknown;
+    };
+    if (typeof body?.provider !== 'string') return err(reply, 400, 'bad_request', 'provider is required');
+    if (typeof body?.resource !== 'string') return err(reply, 400, 'bad_request', 'resource is required');
+
+    try {
+      return await listProjectIntegrationCatalog(pool, {
+        projectId: id,
+        provider: body.provider,
+        resource: body.resource,
+        params: asRecord(body.params),
+        credentials: parseCredentials(body, true),
+        catalogCapabilityForProvider: provider => getAdapter(provider)?.capabilities.catalog,
       });
     } catch (e) {
       return mapError(e, reply);
