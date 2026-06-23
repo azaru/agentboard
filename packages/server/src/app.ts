@@ -44,12 +44,11 @@ export async function buildServer(opts: ServerOpts) {
     auth,
     getAuth,
     requireProjectAccess,
-    processPublishJobRefs,
     commentAdapters,
     processCommentMirrorJobRefs,
   });
 
-  registerEventRoutes(fastify, { pool, auth });
+  registerEventRoutes(fastify, { pool, auth, getAuth });
   await registerStaticUi(fastify);
 
   return fastify;

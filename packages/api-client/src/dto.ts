@@ -6,7 +6,7 @@ export interface ApiError {
 export interface PendingRun {
   id: string;
   taskId: string;
-  task: { key: string; projectId?: string };
+  task: { key: string; projectId: string };
   workflow: string;
   workflowConfig: unknown;
   agentProfileId?: string | null;
@@ -17,7 +17,7 @@ export interface PendingRun {
 export interface RunDetail {
   id: string;
   taskId: string;
-  task?: { key: string; projectId?: string };
+  task?: { key: string; projectId: string };
   workflow: string;
   dedupKey?: string | null;
   status: string;
@@ -123,6 +123,96 @@ export interface DocumentationEvidence {
   spaceKey: string;
   score: number;
   content: string;
+}
+
+export interface DocumentationDocument {
+  id: string;
+  projectId: string;
+  integrationId: string;
+  externalId: string;
+  spaceKey: string;
+  title: string;
+  url: string;
+  labels: string[];
+  versionNumber: number;
+  sourceUpdatedAt?: string | null;
+  bodyStorage: string;
+  bodyMarkdown: string;
+  metadata: Record<string, unknown>;
+  deletedAt?: string | null;
+  publishKey?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DesignDecision {
+  id: string;
+  projectId: string;
+  integrationId?: string | null;
+  externalId?: string | null;
+  key: string;
+  title: string;
+  status: 'proposed' | 'accepted' | 'superseded' | 'deprecated';
+  decisionType: 'product' | 'architecture' | 'workflow' | 'adapter' | 'security' | 'operations';
+  areaKeys: string[];
+  context: string;
+  decision: string;
+  consequences: string;
+  constraints: string;
+  supersedesKey?: string | null;
+  sourceLinks: string[];
+  confluencePublishKey?: string | null;
+  sourceUrl?: string | null;
+  sourceVersionNumber?: number | null;
+  sourceUpdatedAt?: string | null;
+  lastSyncedAt?: string | null;
+  contentHash?: string | null;
+  deletedAt?: string | null;
+  decidedAt?: string | null;
+  lastVerifiedAt?: string | null;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DocumentationSyncIssue {
+  id: string;
+  projectId: string;
+  integrationId: string;
+  externalId: string;
+  sourceType: 'documentation' | 'decision';
+  severity: 'warning' | 'error';
+  message: string;
+  details: Record<string, unknown>;
+  lastSeenAt: string;
+  resolvedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RunEvidenceSummary {
+  id: string;
+  projectId: string;
+  runId: string;
+  taskId: string;
+  sourceKeys: string[];
+  evidenceCount: number;
+  documentationCount: number;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface RunEvidenceSnapshot {
+  id: string;
+  projectId: string;
+  runId: string;
+  taskId: string;
+  sourceKeys: string[];
+  evidence: ContextEvidence[];
+  documentation: DocumentationEvidence[];
+  metadata: Record<string, unknown>;
+  createdAt: string;
 }
 
 export interface WorkItem {

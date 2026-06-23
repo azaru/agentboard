@@ -12,7 +12,7 @@ import { addComment } from '../comments.js';
 import { withTransaction } from '../db.js';
 import { NotFoundError } from '../errors.js';
 import { enqueueCommentMirrorJob } from '../commentMirrorJobs.js';
-import { getTask } from '../tasks.js';
+import { getProjectTask, type ProjectTaskRef } from '../tasks.js';
 
 export interface CommentMirrorPlanInput {
   task: Task;
@@ -49,18 +49,17 @@ export async function enqueueCommentMirrorJobsForComment(
 
 async function addTaskCommentInTransaction(
   tx: pg.PoolClient,
-  input: {
-    taskKey: string;
+  input: ProjectTaskRef & {
     author: string;
     body: string;
     externalId?: string;
     commentAdapters: CapabilityAdapter[];
   }
 ): Promise<AddTaskCommentResult> {
-  const task = await getTask(tx, input.taskKey);
-  if (!task) throw new NotFoundError(`Task '${input.taskKey}' not found`);
+  const task = await getProjectTask(tx, input);
+  if (!task) throw new NotFoundError(`Task '${input.taskKey}' not found in project '${input.projectId}'`);
 
-  const comment = await addComment(tx, input.taskKey, {
+  const comment = await addComment(tx, input, {
     author: input.author,
     body: input.body,
     externalId: input.externalId,
@@ -79,8 +78,7 @@ async function addTaskCommentInTransaction(
 
 export async function addTaskCommentAndQueueMirrors(
   db: Db,
-  input: {
-    taskKey: string;
+  input: ProjectTaskRef & {
     author: string;
     body: string;
     externalId?: string;

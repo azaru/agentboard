@@ -18,13 +18,14 @@ import {
 } from '../comments.js';
 import {
   claimNextProjectTask,
-  claimTask,
-  completeTask,
+  claimProjectTask,
+  completeProjectTask,
   createTaskForProject,
-  getTask,
+  getProjectTask,
   listProjectTasks,
   moveProjectTask,
-  releaseTask,
+  releaseProjectTask,
+  type ProjectTaskRef,
 } from '../tasks.js';
 import {
   createRun,
@@ -39,13 +40,13 @@ export interface TaskDetail {
 
 export async function getTaskDetail(
   db: Db,
-  input: { taskKey: string; runLimit?: number },
+  input: ProjectTaskRef & { runLimit?: number },
 ): Promise<TaskDetail> {
-  const task = await getTask(db, input.taskKey);
-  if (!task) throw new NotFoundError(`Task '${input.taskKey}' not found`);
+  const task = await getProjectTask(db, input);
+  if (!task) throw new NotFoundError(`Task '${input.taskKey}' not found in project '${input.projectId}'`);
   const [context, runs] = await Promise.all([
-    getContext(db, input.taskKey),
-    listRuns(db, { taskKey: input.taskKey, limit: input.runLimit ?? 5 }),
+    getContext(db, input),
+    listRuns(db, { taskKey: input.taskKey, projectId: input.projectId, limit: input.runLimit ?? 5 }),
   ]);
   return { task, context, runs };
 }
@@ -92,9 +93,9 @@ export async function listProjectTaskItems(
 
 export async function getTaskContextDocs(
   db: Db,
-  input: { taskKey: string },
+  input: ProjectTaskRef,
 ): Promise<ContextDoc[]> {
-  return getContext(db, input.taskKey);
+  return getContext(db, input);
 }
 
 export async function moveTaskInProject(
@@ -104,11 +105,11 @@ export async function moveTaskInProject(
   return moveProjectTask(db, input.projectId, input.taskKey, input.to, input.actor);
 }
 
-export async function claimTaskWork(
+export async function claimProjectTaskWork(
   db: Db,
-  input: { taskKey: string; worker: string; ttlSeconds?: number },
+  input: ProjectTaskRef & { worker: string; ttlSeconds?: number },
 ): Promise<Task> {
-  return claimTask(db, input.taskKey, input.worker, input.ttlSeconds);
+  return claimProjectTask(db, input, input.worker, input.ttlSeconds);
 }
 
 export async function claimNextTaskInProject(
@@ -118,37 +119,36 @@ export async function claimNextTaskInProject(
   return claimNextProjectTask(db, input.projectId, input.state, input.worker, input.ttlSeconds);
 }
 
-export async function releaseTaskWork(
+export async function releaseProjectTaskWork(
   db: Db,
-  input: { taskKey: string; worker: string },
+  input: ProjectTaskRef & { worker: string },
 ): Promise<Task> {
-  return releaseTask(db, input.taskKey, input.worker);
+  return releaseProjectTask(db, input, input.worker);
 }
 
-export async function completeTaskWork(
+export async function completeProjectTaskWork(
   db: Db,
-  input: { taskKey: string; actor: string; output?: unknown },
+  input: ProjectTaskRef & { actor: string; output?: unknown },
 ): Promise<Task> {
-  return completeTask(db, input.taskKey, input.actor, input.output);
+  return completeProjectTask(db, input, input.actor, input.output);
 }
 
 export async function listTaskComments(
   db: Db,
-  input: { taskKey: string },
+  input: ProjectTaskRef,
 ): Promise<Comment[]> {
-  return listComments(db, input.taskKey);
+  return listComments(db, input);
 }
 
 export async function attachTaskContextDoc(
   db: Db,
-  input: {
-    taskKey: string;
+  input: ProjectTaskRef & {
     name: string;
     content: string;
     createdBy: string;
   },
 ): Promise<ContextDoc> {
-  return attachContext(db, input.taskKey, {
+  return attachContext(db, input, {
     name: input.name,
     content: input.content,
     createdBy: input.createdBy,
@@ -157,14 +157,14 @@ export async function attachTaskContextDoc(
 
 export async function createTaskRun(
   db: Db,
-  input: {
-    taskKey: string;
+  input: ProjectTaskRef & {
     workflow: string;
     workflowConfig?: unknown;
     agentProfileKey?: string;
   },
 ): Promise<Run> {
   const run = await createRun(db, {
+    projectId: input.projectId,
     taskKey: input.taskKey,
     workflow: input.workflow,
     workflowConfig: input.workflowConfig,

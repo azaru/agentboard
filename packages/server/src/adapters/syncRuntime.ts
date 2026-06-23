@@ -3,13 +3,18 @@ import {
   alignExternalWorkItemState,
   deleteExternalWorkItem,
   listExternalWorkItems,
+  markMissingSyncedDesignDecisionsDeleted,
   markMissingDocumentationDeleted,
   moveExternalWorkItem,
+  recordDocumentationSyncIssue,
   recordExternalWorkEvent,
   recordIntegrationEvent,
+  resolveDocumentationSyncIssue,
+  resolveStaleDocumentationSyncIssues,
   restoreExternalWorkItem,
   updateDocumentationSyncState,
   upsertDocumentationDocument,
+  upsertSyncedDesignDecision,
   upsertExternalWorkItem,
   withTransaction,
   type Db,
@@ -31,10 +36,16 @@ export function createAdapterSyncRuntime(pool: Pool, db: Db = pool): SyncRuntime
     },
     documentation: {
       upsert: input => upsertDocumentationDocument(db, input),
+      upsertDecision: input => upsertSyncedDesignDecision(db, input),
       markMissingDeleted: (integrationId, activeExternalIds) =>
         markMissingDocumentationDeleted(db, integrationId, activeExternalIds),
+      markMissingDecisionsDeleted: (integrationId, activeExternalIds) =>
+        markMissingSyncedDesignDecisionsDeleted(db, integrationId, activeExternalIds),
       updateSyncState: (integrationId, input) =>
         updateDocumentationSyncState(db, integrationId, input),
+      recordIssue: input => recordDocumentationSyncIssue(db, input),
+      resolveIssue: input => resolveDocumentationSyncIssue(db, input),
+      resolveStaleIssues: input => resolveStaleDocumentationSyncIssues(db, input),
       recordEvent: input => recordIntegrationEvent(db, input),
     },
   };

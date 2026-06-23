@@ -260,7 +260,7 @@ describe.skipIf(!DB_URL)('jira adapter integration', () => {
     expect(json.state).toBe('in-progress');
 
     // The trigger policy should have fired because in-progress has on_enter.run_workflow: implement
-    const runs = await listRuns(pool, { taskKey: createdTask!.key });
+    const runs = await listRuns(pool, { projectId: createdTask!.projectId, taskKey: createdTask!.key });
     expect(runs.length).toBeGreaterThan(0);
     expect(runs[0]!.workflow).toBe('implement');
   });

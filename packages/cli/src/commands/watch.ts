@@ -1,6 +1,6 @@
 import type { Command } from 'commander';
 import { parseSseChunk } from '../sse.js';
-import type { Config } from '../client.js';
+import { requireProject, type Config } from '../client.js';
 
 export function registerWatch(program: Command, getConfig: () => Config): void {
   program
@@ -15,9 +15,11 @@ export function registerWatch(program: Command, getConfig: () => Config): void {
 
 async function runWatch(config: Config, state: string): Promise<void> {
   let lastId: string | undefined;
+  const project = requireProject(config);
 
   while (true) {
     const params = new URLSearchParams({ type: 'task.state_changed' });
+    params.set('project', project);
     // filtering by state would require server support; pass it and let server decide
     params.set('state', state);
     if (lastId !== undefined) params.set('since', lastId);

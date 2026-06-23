@@ -365,7 +365,7 @@ describe('executeRun()', () => {
       task: { key: 'SOFT-1' },
     };
 
-    await executeRun(api as never, config, runWithoutProject);
+    await executeRun(api as never, config, runWithoutProject as never);
 
     expect(api.releaseProjectTask).not.toHaveBeenCalled();
     expect(api.finishRun).toHaveBeenCalledWith(run.id, {

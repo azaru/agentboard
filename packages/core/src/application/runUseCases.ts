@@ -4,7 +4,11 @@ import { attachContext, getContext } from '../context.js';
 import { withTransaction } from '../db.js';
 import { NotFoundError } from '../errors.js';
 import { finishRun, getRun, listRuns, startRun } from '../runs.js';
-import { getTask } from '../tasks.js';
+import {
+  createRunContextEvidenceSnapshot,
+  getRunContextEvidenceSnapshot,
+} from '../runContextEvidenceSnapshots.js';
+import { getProjectTask } from '../tasks.js';
 import { enqueueCommentMirrorJobsForComment } from './commentMirroring.js';
 import { enqueueArtifactPublishJobs } from './publicationOutbox.js';
 import type {
@@ -22,6 +26,7 @@ import type {
   Task,
 } from '../types.js';
 import {
+  contextSourcesForWorkflow,
   documentationFromEvidence,
   gatherContextEvidence,
 } from './contextOrchestrator.js';
@@ -97,37 +102,57 @@ export async function getRunWorkItem(
 ): Promise<RunWorkItem> {
   const run = await getRun(db, input.runId);
   if (!run) throw new NotFoundError(`Run '${input.runId}' not found`);
+  const taskRef = { projectId: input.projectId, taskKey: input.taskKey };
   const [task, contextDocs, comments, runs] = await Promise.all([
-    getTask(db, input.taskKey),
-    getContext(db, input.taskKey),
-    listComments(db, input.taskKey),
-    listRuns(db, { taskKey: input.taskKey, limit: 20 }),
+    getProjectTask(db, taskRef),
+    getContext(db, taskRef),
+    listComments(db, taskRef),
+    listRuns(db, { taskKey: input.taskKey, projectId: input.projectId, limit: 20 }),
   ]);
-  if (!task) throw new NotFoundError(`Task '${input.taskKey}' not found`);
+  if (!task) throw new NotFoundError(`Task '${input.taskKey}' not found in project '${input.projectId}'`);
   const previousRuns = runs.filter(candidate => candidate.id !== run.id);
   const actionContext = await workflowActionContextForTask(db, task);
-  const contextEvidence = await gatherContextEvidence({
-    db,
-    projectId: input.projectId,
-    actor: input.actor,
-    task,
-    run,
-    workflowConfig: run.workflowConfig,
-    agentProfileSnapshot: run.agentProfileSnapshot,
-    contextDocs,
-    comments,
-    previousRuns,
-    contextAdapters: input.contextAdapters,
-    extraSources: contextPrepareSources(actionContext.onEnterActions),
-    decisionAreas: decisionCheckAreas(actionContext.onEnterActions),
-  });
-  await recordWorkItemActions(db, {
-    projectId: input.projectId,
-    task,
-    run,
-    actor: input.actor,
-    actions: actionContext.onEnterActions,
-  });
+  const snapshot = await getRunContextEvidenceSnapshot(db, run.id);
+  const contextEvidence = snapshot?.evidence ?? await gatherContextEvidence({
+      db,
+      projectId: input.projectId,
+      actor: input.actor,
+      task,
+      run,
+      workflowConfig: run.workflowConfig,
+      agentProfileSnapshot: run.agentProfileSnapshot,
+      contextDocs,
+      comments,
+      previousRuns,
+      contextAdapters: input.contextAdapters,
+      extraSources: contextPrepareSources(actionContext.onEnterActions),
+      decisionAreas: decisionCheckAreas(actionContext.onEnterActions),
+    });
+  const documentation = snapshot?.documentation ?? documentationFromEvidence(contextEvidence);
+  if (!snapshot) {
+    await createRunContextEvidenceSnapshot(db, {
+      projectId: input.projectId,
+      runId: run.id,
+      taskId: task.id,
+      sourceKeys: [...new Set([
+        ...contextSourcesForWorkflow(run.workflowConfig),
+        ...contextPrepareSources(actionContext.onEnterActions),
+      ])],
+      evidence: contextEvidence,
+      documentation,
+      metadata: {
+        workflow: run.workflow,
+        actor: input.actor,
+      },
+    });
+    await recordWorkItemActions(db, {
+      projectId: input.projectId,
+      task,
+      run,
+      actor: input.actor,
+      actions: actionContext.onEnterActions,
+    });
+  }
   return {
     run,
     task,
@@ -135,7 +160,7 @@ export async function getRunWorkItem(
     agentProfileSnapshot: run.agentProfileSnapshot,
     contextDocs,
     contextEvidence,
-    documentation: documentationFromEvidence(contextEvidence),
+    documentation,
     comments,
     conversation: comments,
     previousRuns,
@@ -163,8 +188,9 @@ export async function finishRunWorkItem(
   publishJobs: Array<{ provider: string; integrationId: string }>;
   commentMirrorJobs: CommentMirrorJob[];
 }> {
-  const task = await getTask(db, input.taskKey);
-  if (!task) throw new NotFoundError(`Task '${input.taskKey}' not found`);
+  const taskRef = { projectId: input.projectId, taskKey: input.taskKey };
+  const task = await getProjectTask(db, taskRef);
+  if (!task) throw new NotFoundError(`Task '${input.taskKey}' not found in project '${input.projectId}'`);
   const actionContext = await workflowActionContextForTask(db, task);
 
   return withTransaction(db, async (tx) => {
@@ -182,7 +208,7 @@ export async function finishRunWorkItem(
       artifactAdapters: input.artifactAdapters,
     });
     for (const artifact of input.artifacts) {
-      await attachContext(tx, input.taskKey, {
+      await attachContext(tx, taskRef, {
         name: artifact.name,
         content: artifact.content,
         createdBy: input.worker,
@@ -190,7 +216,7 @@ export async function finishRunWorkItem(
     }
     const commentMirrorJobs: CommentMirrorJob[] = [];
     for (const comment of input.comments) {
-      const added = await addComment(tx, input.taskKey, {
+      const added = await addComment(tx, taskRef, {
         author: input.worker,
         body: comment.body,
       });
@@ -211,6 +237,7 @@ export async function finishRunWorkItem(
         if (!artifactCapability?.planPublication) continue;
         const jobs = await enqueueArtifactPublishJobs(tx, {
           provider: adapter.provider,
+          projectId: input.projectId,
           taskKey: input.taskKey,
           runId: input.runId,
           artifacts: input.artifacts,

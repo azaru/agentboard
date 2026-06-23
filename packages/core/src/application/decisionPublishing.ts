@@ -35,35 +35,32 @@ function stringArray(value: unknown): string[] {
   return [];
 }
 
-function firstSpaceKey(config: Record<string, unknown>): string | undefined {
-  const spaces = config['spaces'];
-  if (!Array.isArray(spaces)) return stringArray(spaces)[0];
-  for (const item of spaces) {
-    if (typeof item === 'string' && item.trim()) return item.trim();
-    const record = asRecord(item);
-    if (typeof record['key'] === 'string' && record['key'].trim()) return record['key'].trim();
-  }
-  return undefined;
-}
-
 function publishConfig(integration: EnabledProjectIntegration): {
   spaceKey: string;
-  parentId?: string;
+  decisionsParentId: string;
   labels: string[];
 } {
   const config = asRecord(integration.config);
   const publish = asRecord(config['publish']);
+  const parents = asRecord(publish['parents']);
   const spaceKey = typeof publish['spaceKey'] === 'string' && publish['spaceKey'].trim()
     ? publish['spaceKey'].trim()
-    : firstSpaceKey(config);
+    : undefined;
   if (!spaceKey) {
     throw new ValidationError('Confluence publish spaceKey is required', ['Confluence publish spaceKey is required']);
   }
+  const decisionsParentId = typeof parents['decisions'] === 'string' && parents['decisions'].trim()
+    ? parents['decisions'].trim()
+    : undefined;
+  if (!decisionsParentId) {
+    throw new ValidationError(
+      'Confluence publish.parents.decisions is required',
+      ['Confluence publish.parents.decisions is required']
+    );
+  }
   return {
     spaceKey,
-    parentId: typeof publish['parentId'] === 'string' && publish['parentId'].trim()
-      ? publish['parentId'].trim()
-      : undefined,
+    decisionsParentId,
     labels: stringArray(publish['labels']),
   };
 }
@@ -162,7 +159,6 @@ export async function publishDesignDecision(
     }
     const config = publishConfig(integration);
     const indexDoc = await getDocumentationDocumentByPublishKey(tx, projectId, ADR_INDEX_PUBLISH_KEY);
-    const parentId = indexDoc?.externalId ?? config.parentId ?? null;
     const publishKey = decisionPublishKey(decision.key);
 
     await enqueueDocumentationPublishJob(tx, {
@@ -174,7 +170,7 @@ export async function publishDesignDecision(
       publishKey,
       title: `ADR - ${decision.key} - ${decision.title}`,
       spaceKey: indexDoc?.spaceKey ?? config.spaceKey,
-      parentId,
+      parentId: config.decisionsParentId,
       labels: [...new Set(['agentboard', 'current', 'adr', ...config.labels, ...decision.areaKeys])],
     });
 
@@ -188,7 +184,7 @@ export async function publishDesignDecision(
       publishKey: ADR_INDEX_PUBLISH_KEY,
       title: '90 - ADR / decisiones',
       spaceKey: indexDoc?.spaceKey ?? config.spaceKey,
-      parentId: config.parentId ?? null,
+      parentId: config.decisionsParentId,
       labels: [...new Set(['agentboard', 'current', 'adr', ...config.labels])],
     });
 

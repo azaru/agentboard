@@ -22,6 +22,10 @@ export type {
   ContextEvidence,
   ContextEvidenceKind,
   ContextEvidenceCacheEntry,
+  DocumentationSyncIssue,
+  DocumentationSyncIssueSeverity,
+  DocumentationSyncIssueSourceType,
+  RunContextEvidenceSnapshot,
   DesignDecision,
   DesignDecisionStatus,
   DesignDecisionType,
@@ -66,7 +70,7 @@ export type {
 export { capabilityNames, readStateMap } from './adapters.js';
 
 export type {
-  BoardConfig,
+  WorkflowConfig,
   StateConfig,
   WorkflowAction,
   JiraAdapterConfig,
@@ -109,14 +113,17 @@ export {
 
 export {
   createTaskForProject,
-  getTask,
+  getProjectTask,
   getTaskByExternal,
-  getTaskProjectScope,
   listProjectTasks,
   moveProjectTask,
+  claimProjectTask,
   claimNextProjectTask,
+  releaseProjectTask,
+  completeProjectTask,
   markTaskExternalDeleted,
   restoreTaskExternal,
+  type ProjectTaskRef,
 } from './tasks.js';
 
 export {
@@ -133,12 +140,17 @@ export {
 
 export {
   createDesignDecision,
+  DECISION_STATUSES,
+  DECISION_TYPES,
   getDesignDecision,
   listDesignDecisions,
+  markMissingSyncedDesignDecisionsDeleted,
   setDecisionConfluencePublishKey,
   updateDesignDecision,
+  upsertSyncedDesignDecision,
   type DesignDecisionInput,
   type DesignDecisionUpdate,
+  type SyncedDesignDecisionInput,
 } from './designDecisions.js';
 
 export {
@@ -226,10 +238,19 @@ export {
 } from './application/projectDocumentationQueries.js';
 
 export {
+  getProjectRunEvidence,
+  listProjectMemorySyncIssues,
+  listProjectRunEvidence,
+  type ProjectMemoryIssuesInput,
+  type ProjectRunEvidenceGetInput,
+  type ProjectRunEvidenceInput,
+} from './application/projectMemoryQueries.js';
+
+export {
   attachTaskContextDoc,
   claimNextTaskInProject,
-  claimTaskWork,
-  completeTaskWork,
+  claimProjectTaskWork,
+  completeProjectTaskWork,
   createProjectTask,
   createTaskRun,
   getTaskContextDocs,
@@ -237,7 +258,7 @@ export {
   listProjectTaskItems,
   listTaskComments,
   moveTaskInProject,
-  releaseTaskWork,
+  releaseProjectTaskWork,
   type TaskDetail,
 } from './application/taskOperations.js';
 
@@ -286,6 +307,21 @@ export {
   markCommentMirrorJobSucceeded,
   type CommentMirrorJobInput,
 } from './commentMirrorJobs.js';
+
+export {
+  listDocumentationSyncIssues,
+  recordDocumentationSyncIssue,
+  resolveDocumentationSyncIssue,
+  resolveStaleDocumentationSyncIssues,
+  type DocumentationSyncIssueInput,
+} from './documentationSyncIssues.js';
+
+export {
+  createRunContextEvidenceSnapshot,
+  getRunContextEvidenceSnapshot,
+  listRunContextEvidenceSnapshots,
+  type RunDocumentationEvidence,
+} from './runContextEvidenceSnapshots.js';
 
 export {
   claimDocumentationPublishJobs,

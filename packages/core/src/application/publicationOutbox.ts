@@ -14,6 +14,7 @@ export async function enqueueArtifactPublishJobs(
   db: Db,
   input: {
     provider: string;
+    projectId: string;
     taskKey: string;
     runId: string;
     artifacts: AdapterArtifact[];
@@ -32,8 +33,8 @@ export async function enqueueArtifactPublishJobs(
   }>(
     `SELECT id, title, project_id
      FROM tasks
-     WHERE key = $1`,
-    [input.taskKey]
+     WHERE project_id = $1 AND key = $2`,
+    [input.projectId, input.taskKey]
   );
   if (taskRes.rows.length === 0) return [];
   const taskRow = taskRes.rows[0]!;

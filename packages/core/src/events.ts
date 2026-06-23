@@ -1,4 +1,5 @@
 import type { Db, EventRow } from './types.js';
+import { ValidationError } from './errors.js';
 
 export async function appendEvent(
   db: Db,
@@ -38,8 +39,15 @@ export async function appendEvent(
 
 export async function listEvents(
   db: Db,
-  f: { sinceId?: string; taskId?: string; type?: string; limit?: number }
+  f: { sinceId?: string; taskId?: string; taskKey?: string; projectId?: string | null; type?: string; limit?: number }
 ): Promise<EventRow[]> {
+  if (f.taskKey !== undefined && !f.projectId) {
+    throw new ValidationError(
+      'projectId is required when filtering events by taskKey',
+      ['projectId is required when filtering events by taskKey']
+    );
+  }
+
   const conditions: string[] = [];
   const params: unknown[] = [];
   let idx = 1;
@@ -49,9 +57,17 @@ export async function listEvents(
     params.push(f.sinceId);
   }
   if (f.taskId !== undefined) {
-    // taskId in filter is the task UUID; but we also support looking up by task key
-    conditions.push(`task_id = (SELECT id FROM tasks WHERE key = $${idx++})`);
+    conditions.push(`task_id = $${idx++}`);
     params.push(f.taskId);
+  }
+  if (f.taskKey !== undefined) {
+    conditions.push(`project_id = $${idx++}`);
+    params.push(f.projectId);
+    conditions.push(`task_id IN (SELECT id FROM tasks WHERE project_id = $${idx++} AND key = $${idx++})`);
+    params.push(f.projectId, f.taskKey);
+  } else if (f.projectId) {
+    conditions.push(`project_id = $${idx++}`);
+    params.push(f.projectId);
   }
   if (f.type !== undefined) {
     conditions.push(`type = $${idx++}`);

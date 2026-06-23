@@ -3,15 +3,16 @@ import type { Pool } from 'pg';
 import {
   addTaskCommentAndQueueMirrors,
   attachTaskContextDoc,
-  claimTaskWork,
-  completeTaskWork,
+  claimProjectTaskWork,
+  completeProjectTaskWork,
   createTaskRun,
   getTaskContextDocs,
   getTaskDetail,
   listTaskComments,
-  releaseTaskWork,
+  releaseProjectTaskWork,
   type CapabilityAdapter,
   type CommentMirrorJob,
+  type ProjectTaskRef,
   type Task,
 } from '@agentboard/core';
 import { err, mapError } from '../errors.js';
@@ -22,21 +23,21 @@ const identityTaskPresenter: PresentTask = (task) => task;
 
 export async function sendTaskDetail(
   pool: Pool,
-  key: string,
+  ref: ProjectTaskRef,
   reply: FastifyReply,
   presentTask: PresentTask = identityTaskPresenter,
 ) {
   try {
-    const { task, context, runs } = await getTaskDetail(pool, { taskKey: key });
+    const { task, context, runs } = await getTaskDetail(pool, ref);
     return { ...presentTask(task), context, runs };
   } catch (e) {
     return mapError(e, reply);
   }
 }
 
-export async function sendTaskContext(pool: Pool, key: string, reply: FastifyReply) {
+export async function sendTaskContext(pool: Pool, ref: ProjectTaskRef, reply: FastifyReply) {
   try {
-    const docs = await getTaskContextDocs(pool, { taskKey: key });
+    const docs = await getTaskContextDocs(pool, ref);
     return { docs };
   } catch (e) {
     return mapError(e, reply);
@@ -45,15 +46,15 @@ export async function sendTaskContext(pool: Pool, key: string, reply: FastifyRep
 
 export async function sendClaimTask(
   pool: Pool,
-  key: string,
+  ref: ProjectTaskRef,
   body: { worker?: unknown; ttl_seconds?: unknown },
   reply: FastifyReply,
   presentTask: PresentTask = identityTaskPresenter,
 ) {
   if (typeof body?.worker !== 'string') return err(reply, 400, 'bad_request', 'worker is required');
   try {
-    const task = await claimTaskWork(pool, {
-      taskKey: key,
+    const task = await claimProjectTaskWork(pool, {
+      ...ref,
       worker: body.worker,
       ttlSeconds: typeof body.ttl_seconds === 'number' ? body.ttl_seconds : undefined,
     });
@@ -65,14 +66,14 @@ export async function sendClaimTask(
 
 export async function sendReleaseTask(
   pool: Pool,
-  key: string,
+  ref: ProjectTaskRef,
   body: { worker?: unknown },
   reply: FastifyReply,
   presentTask: PresentTask = identityTaskPresenter,
 ) {
   if (typeof body?.worker !== 'string') return err(reply, 400, 'bad_request', 'worker is required');
   try {
-    return presentTask(await releaseTaskWork(pool, { taskKey: key, worker: body.worker }));
+    return presentTask(await releaseProjectTaskWork(pool, { ...ref, worker: body.worker }));
   } catch (e) {
     return mapError(e, reply);
   }
@@ -80,7 +81,7 @@ export async function sendReleaseTask(
 
 export async function sendCompleteTask(
   pool: Pool,
-  key: string,
+  ref: ProjectTaskRef,
   body: { worker?: unknown; output?: unknown },
   defaultActor: string,
   reply: FastifyReply,
@@ -88,15 +89,15 @@ export async function sendCompleteTask(
 ) {
   const actor = typeof body?.worker === 'string' ? body.worker : defaultActor;
   try {
-    return presentTask(await completeTaskWork(pool, { taskKey: key, actor, output: body?.output }));
+    return presentTask(await completeProjectTaskWork(pool, { ...ref, actor, output: body?.output }));
   } catch (e) {
     return mapError(e, reply);
   }
 }
 
-export async function sendTaskComments(pool: Pool, key: string, reply: FastifyReply) {
+export async function sendTaskComments(pool: Pool, ref: ProjectTaskRef, reply: FastifyReply) {
   try {
-    return await listTaskComments(pool, { taskKey: key });
+    return await listTaskComments(pool, ref);
   } catch (e) {
     return mapError(e, reply);
   }
@@ -104,7 +105,7 @@ export async function sendTaskComments(pool: Pool, key: string, reply: FastifyRe
 
 export async function sendAddTaskComment(
   pool: Pool,
-  key: string,
+  ref: ProjectTaskRef,
   body: { author?: unknown; body?: unknown; external_id?: unknown },
   commentAdapters: CapabilityAdapter[],
   processCommentMirrorJobRefs: (refs: CommentMirrorJob[]) => Promise<void>,
@@ -115,7 +116,7 @@ export async function sendAddTaskComment(
   }
   try {
     const { comment, mirrorJobs } = await addTaskCommentAndQueueMirrors(pool, {
-      taskKey: key,
+      ...ref,
       author: body.author,
       body: body.body,
       externalId: typeof body.external_id === 'string' ? body.external_id : undefined,
@@ -132,7 +133,7 @@ export async function sendAddTaskComment(
 
 export async function sendAttachTaskContext(
   pool: Pool,
-  key: string,
+  ref: ProjectTaskRef,
   body: { name?: unknown; content?: unknown; created_by?: unknown },
   reply: FastifyReply,
 ) {
@@ -145,7 +146,7 @@ export async function sendAttachTaskContext(
   }
   try {
     const doc = await attachTaskContextDoc(pool, {
-      taskKey: key,
+      ...ref,
       name: body.name,
       content: body.content,
       createdBy: body.created_by,
@@ -158,14 +159,14 @@ export async function sendAttachTaskContext(
 
 export async function sendCreateTaskRun(
   pool: Pool,
-  key: string,
+  ref: ProjectTaskRef,
   body: { workflow?: unknown; agent_profile?: unknown; workflow_config?: unknown },
   reply: FastifyReply,
 ) {
   if (typeof body?.workflow !== 'string') return err(reply, 400, 'bad_request', 'workflow is required');
   try {
     const run = await createTaskRun(pool, {
-      taskKey: key,
+      ...ref,
       workflow: body.workflow,
       agentProfileKey: typeof body.agent_profile === 'string' ? body.agent_profile : undefined,
       workflowConfig: body.workflow_config,

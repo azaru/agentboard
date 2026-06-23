@@ -3,6 +3,7 @@ import type {
   ContextDoc,
   ContextEvidence,
   DesignDecision,
+  DocumentationSyncIssue,
   DocumentationDocument,
   DocumentationPublishJob,
   DocumentationSearchResult,
@@ -126,11 +127,51 @@ export interface ExternalWorkRuntime {
 
 export interface DocumentationSyncRuntime {
   upsert(input: DocumentationSyncDocumentInput): Promise<DocumentationDocument>;
+  upsertDecision(input: {
+    projectId: string;
+    integrationId: string;
+    externalId: string;
+    key: string;
+    title: string;
+    status: 'proposed' | 'accepted' | 'superseded' | 'deprecated';
+    decisionType: 'product' | 'architecture' | 'workflow' | 'adapter' | 'security' | 'operations';
+    areaKeys: string[];
+    context?: string;
+    decision?: string;
+    consequences?: string;
+    constraints?: string;
+    supersedesKey?: string | null;
+    sourceUrl?: string | null;
+    sourceVersionNumber?: number | null;
+    sourceUpdatedAt?: Date | string | null;
+    contentHash: string;
+    actor?: string;
+  }): Promise<DesignDecision>;
   markMissingDeleted(integrationId: string, activeExternalIds: string[]): Promise<number>;
+  markMissingDecisionsDeleted(integrationId: string, activeExternalIds: string[]): Promise<number>;
   updateSyncState(
     integrationId: string,
     input: { cursor?: string | null; lastSourceUpdatedAt?: Date | string | null; metadata?: Record<string, unknown> }
   ): Promise<void>;
+  recordIssue(input: {
+    projectId: string;
+    integrationId: string;
+    externalId: string;
+    sourceType: 'documentation' | 'decision';
+    severity: 'warning' | 'error';
+    message: string;
+    details?: Record<string, unknown>;
+  }): Promise<DocumentationSyncIssue>;
+  resolveIssue(input: {
+    integrationId: string;
+    externalId: string;
+    sourceType: 'documentation' | 'decision';
+  }): Promise<void>;
+  resolveStaleIssues(input: {
+    integrationId: string;
+    sourceType: 'documentation' | 'decision';
+    activeExternalIdsWithIssues: string[];
+  }): Promise<number>;
   recordEvent(input: {
     type: string;
     projectId?: string;

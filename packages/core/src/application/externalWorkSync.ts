@@ -7,7 +7,7 @@ import {
   getTaskByExternal,
   listTasks,
   markTaskExternalDeleted,
-  moveTask,
+  moveProjectTask,
   restoreTaskExternal,
 } from '../tasks.js';
 import { InvalidTransitionError } from '../errors.js';
@@ -127,7 +127,7 @@ export async function moveExternalWorkItem(
     return { task, action: existing ? 'unchanged' : 'created' };
   }
 
-  const moved = await moveTask(db, task.key, input.to, input.actor);
+  const moved = await moveProjectTask(db, input.scope.projectId, task.key, input.to, input.actor);
   return { task: moved, action: existing ? 'moved' : 'created' };
 }
 
@@ -146,7 +146,7 @@ export async function alignExternalWorkItemState(
   }
 
   try {
-    const moved = await moveTask(db, existing.key, input.to, input.actor);
+    const moved = await moveProjectTask(db, input.scope.projectId, existing.key, input.to, input.actor);
     return { task: moved, action: 'moved' };
   } catch (err: unknown) {
     if (!(err instanceof InvalidTransitionError)) throw err;
@@ -228,7 +228,7 @@ export async function addExternalComment(
   });
   if (!task) return { task: null, action: 'task_not_found' };
 
-  const comment = await addComment(db, task.key, {
+  const comment = await addComment(db, { projectId: input.scope.projectId, taskKey: task.key }, {
     author: input.author,
     body: input.body,
     externalId: input.externalCommentId,

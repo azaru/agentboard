@@ -49,7 +49,7 @@ async function apiFetch(path, opts) {
 
 // ── Init ─────────────────────────────────────────────────────────────────────
 function setProjectSelectorMessage(message, disabled) {
-  var sel = $('board-selector');
+  var sel = $('project-selector');
   if (!sel) return;
   sel.innerHTML = '';
   var opt = document.createElement('option');
@@ -85,7 +85,7 @@ function projectOptionValue(project) {
 }
 
 function populateProjectSelector() {
-  var sel = $('board-selector');
+  var sel = $('project-selector');
   sel.innerHTML = '';
   if (state.projects.length === 0) {
     setProjectSelectorMessage('no projects', true);
@@ -109,7 +109,7 @@ function populateProjectSelector() {
 }
 
 function onProjectChange() {
-  state.projectKey = $('board-selector').value;
+  state.projectKey = $('project-selector').value;
   localStorage.setItem('ab_project', state.projectKey);
   switchTab(state.activeTab);
 }
@@ -139,6 +139,7 @@ function switchTab(name) {
   if (name === 'setup') loadSetup();
   if (name === 'integrations') loadIntegrations();
   if (name === 'config') loadConfig();
+  if (name === 'memory') loadMemory();
 }
 
 // ── Setup tab ────────────────────────────────────────────────────────────────
@@ -349,7 +350,6 @@ function buildGithubIntegrationPayload() {
 function buildConfluenceIntegrationPayload() {
   var spaces = csvValues($('integration-confluence-spaces').value.trim());
   if (spaces.length === 0) { showError('integrations-error', 'space keys are required'); return null; }
-  var parentId = $('integration-confluence-parent-id').value.trim();
   var credentials = compactObject({
     baseUrl: $('integration-confluence-base-url').value.trim(),
     email: $('integration-confluence-email').value.trim(),
@@ -360,9 +360,19 @@ function buildConfluenceIntegrationPayload() {
     config: {
       spaces: spaces,
       labels: csvValues($('integration-confluence-labels').value.trim()),
+      decisionSync: {
+        enabled: $('integration-confluence-decision-sync').value === 'true',
+        labels: csvValues($('integration-confluence-decision-labels').value.trim())
+      },
       publish: compactObject({
         spaceKey: firstSpace,
-        parentId: parentId,
+        parents: compactObject({
+          operatingModel: $('integration-confluence-parent-operating').value.trim(),
+          businessDocs: $('integration-confluence-parent-business').value.trim(),
+          runbooks: $('integration-confluence-parent-runbooks').value.trim(),
+          engineering: $('integration-confluence-parent-engineering').value.trim(),
+          decisions: $('integration-confluence-parent-decisions').value.trim()
+        }),
         labels: ['agentboard'],
         artifacts: {
           'refined-spec.md': {
@@ -481,7 +491,7 @@ function stopRunsTimer() {
 
 async function loadRuns() {
   stopRunsTimer();
-  // GET /v1/runs supports: status, workflow, task — no board filter in API spec
+  // GET /v1/runs supports status, workflow, task, and project filters.
   var res = await apiFetch('/v1/runs');
   if (!res) return;
   if (!res.ok) { showError('runs-error', 'Error ' + res.status); return; }
@@ -544,7 +554,7 @@ function clearLeaseTimers() {
 async function loadTasks() {
   var project = selectedProject();
   if (!project) {
-    $('board-columns').innerHTML = '<div class="empty-msg">Select a project.</div>';
+    $('workflow-columns').innerHTML = '<div class="empty-msg">Select a project.</div>';
     return;
   }
   // Fetch project config (for state order), project tasks, and integrations in parallel.
@@ -558,7 +568,7 @@ async function loadTasks() {
   var integrationsRes = results[2];
   if (!projectRes || !tasksRes) return;
   if (!projectRes.ok || !tasksRes.ok) {
-    $('board-columns').innerHTML = '<div class="error-msg">Error loading tasks.</div>';
+    $('workflow-columns').innerHTML = '<div class="error-msg">Error loading tasks.</div>';
     return;
   }
   var projectDetail = await projectRes.json();
@@ -570,14 +580,14 @@ async function loadTasks() {
     integrations = Array.isArray(integrationsData) ? integrationsData : [];
     state.integrations[project.id] = integrations;
   }
-  renderBoard(projectDetail, tasks, integrations);
+  renderProjectTasks(projectDetail, tasks, integrations);
 }
 
-function renderBoard(board, tasks, integrations) {
+function renderProjectTasks(project, tasks, integrations) {
   clearLeaseTimers();
-  var container = $('board-columns');
+  var container = $('workflow-columns');
   container.innerHTML = '';
-  var config = board.config || {};
+  var config = project.config || {};
   var states = config.states || {};
   var stateNames = orderedStateNames(config, integrations || []);
   if (stateNames.length === 0) {
@@ -592,16 +602,16 @@ function renderBoard(board, tasks, integrations) {
   });
   stateNames.forEach(function(sname) {
     var col = document.createElement('div');
-    col.className = 'board-col';
+    col.className = 'workflow-col';
     var stateTasks = byState[sname] || [];
     col.innerHTML =
-      '<div class="board-col-header">' +
+      '<div class="workflow-col-header">' +
         '<span>' + esc(sname) + '</span>' +
-        '<span class="board-col-count">' + stateTasks.length + '</span>' +
+        '<span class="workflow-col-count">' + stateTasks.length + '</span>' +
       '</div>' +
-      '<div class="board-col-tasks"></div>';
+      '<div class="workflow-col-tasks"></div>';
     container.appendChild(col);
-    var colBody = col.querySelector('.board-col-tasks');
+    var colBody = col.querySelector('.workflow-col-tasks');
     if (stateTasks.length === 0) {
       var emp = document.createElement('div');
       emp.className = 'empty-msg';
@@ -712,6 +722,221 @@ function makeTaskCard(t) {
   return card;
 }
 
+// ── Memory tab ────────────────────────────────────────────────────────────────
+async function loadMemory() {
+  hideError('memory-error');
+  var project = selectedProject();
+  if (!project) {
+    setMemoryEmpty('Select a project.');
+    return;
+  }
+  var base = '/v1/projects/' + encodeURIComponent(project.id);
+  var docsQuery = $('memory-doc-search').value.trim();
+  var results = await Promise.all([
+    apiFetch(base + '/documentation?limit=20' + (docsQuery ? '&query=' + encodeURIComponent(docsQuery) : '')),
+    apiFetch(base + '/design-decisions?limit=50'),
+    apiFetch(base + '/run-evidence?limit=20'),
+    apiFetch(base + '/memory/sync-issues'),
+  ]);
+  if (results.some(function(res) { return !res; })) return;
+  if (results.some(function(res) { return !res.ok; })) {
+    showError('memory-error', 'Error loading memory data.');
+    return;
+  }
+  renderMemoryDocs(await results[0].json());
+  renderMemoryDecisions(await results[1].json());
+  renderMemoryEvidence(await results[2].json());
+  renderMemoryIssues(await results[3].json());
+}
+
+function setMemoryEmpty(message) {
+  $('memory-docs-tbody').innerHTML = '<tr><td colspan="4" class="empty-msg">' + esc(message) + '</td></tr>';
+  $('memory-decisions-tbody').innerHTML = '<tr><td colspan="5" class="empty-msg">' + esc(message) + '</td></tr>';
+  $('memory-evidence-tbody').innerHTML = '<tr><td colspan="4" class="empty-msg">' + esc(message) + '</td></tr>';
+  $('memory-issues-tbody').innerHTML = '<tr><td colspan="5" class="empty-msg">' + esc(message) + '</td></tr>';
+  $('memory-doc-detail').textContent = message;
+  $('memory-decision-detail').textContent = message;
+  $('memory-evidence-detail').textContent = message;
+}
+
+function renderMemoryDocs(docs) {
+  var rows = Array.isArray(docs) ? docs : [];
+  var tbody = $('memory-docs-tbody');
+  if (rows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="4" class="empty-msg">No synced docs.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(function(doc) {
+    return '<tr class="memory-doc-row" data-doc="' + esc(doc.id) + '">' +
+      '<td class="truncate">' + esc(doc.title) + '</td>' +
+      '<td class="mono-dim">' + esc(doc.spaceKey || '') + '</td>' +
+      '<td class="mono-dim">' + esc((doc.score || 0).toFixed ? doc.score.toFixed(2) : doc.score || 0) + '</td>' +
+      '<td class="truncate">' + memoryLink(doc.url, 'open') + '</td>' +
+    '</tr>';
+  }).join('');
+}
+
+function renderMemoryDecisions(decisions) {
+  var rows = Array.isArray(decisions) ? decisions : [];
+  var tbody = $('memory-decisions-tbody');
+  if (rows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" class="empty-msg">No synced decisions.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(function(decision) {
+    return '<tr class="memory-decision-row" data-key="' + esc(decision.key) + '">' +
+      '<td class="mono-dim">' + esc(decision.key) + '</td>' +
+      '<td>' + chip(decision.status) + '</td>' +
+      '<td class="mono-dim">' + esc(decision.decisionType || '') + '</td>' +
+      '<td class="truncate">' + esc((decision.areaKeys || []).join(', ')) + '</td>' +
+      '<td class="truncate">' + memoryLink(decision.sourceUrl || (decision.sourceLinks || [])[0], 'source') + '</td>' +
+    '</tr>';
+  }).join('');
+}
+
+function renderMemoryEvidence(snapshots) {
+  var rows = Array.isArray(snapshots) ? snapshots : [];
+  var tbody = $('memory-evidence-tbody');
+  if (rows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="4" class="empty-msg">No run evidence snapshots.</td></tr>';
+    $('memory-evidence-detail').textContent = 'No run evidence snapshots.';
+    return;
+  }
+  tbody.innerHTML = rows.map(function(snapshot) {
+    return '<tr class="memory-evidence-row" data-run="' + esc(snapshot.runId) + '">' +
+      '<td class="mono-dim">' + esc(shortId(snapshot.runId)) + '</td>' +
+      '<td class="truncate">' + esc((snapshot.sourceKeys || []).join(', ')) + '</td>' +
+      '<td class="mono-dim">' + esc(snapshot.evidenceCount || 0) + '</td>' +
+      '<td class="mono-dim">' + esc(fmtTime(snapshot.createdAt)) + '</td>' +
+    '</tr>';
+  }).join('');
+}
+
+function renderMemoryIssues(issues) {
+  var rows = Array.isArray(issues) ? issues : [];
+  var tbody = $('memory-issues-tbody');
+  if (rows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" class="empty-msg">No current sync issues.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(function(issue) {
+    return '<tr>' +
+      '<td class="mono-dim">' + esc(issue.sourceType) + '</td>' +
+      '<td>' + chip(issue.severity) + '</td>' +
+      '<td class="mono-dim">' + esc(shortId(issue.externalId)) + '</td>' +
+      '<td class="truncate">' + esc(issue.message) + '</td>' +
+      '<td class="mono-dim">' + esc(fmtTime(issue.lastSeenAt)) + '</td>' +
+    '</tr>';
+  }).join('');
+}
+
+function memoryLink(url, label) {
+  if (!url) return '';
+  return '<a href="' + esc(url) + '" target="_blank" rel="noreferrer">' + esc(label) + '</a>';
+}
+
+async function loadMemoryDocDetail(docId) {
+  var project = selectedProject();
+  if (!project) return;
+  var res = await apiFetch(
+    '/v1/projects/' + encodeURIComponent(project.id) + '/documentation/' + encodeURIComponent(docId)
+  );
+  if (!res) return;
+  if (!res.ok) {
+    $('memory-doc-detail').textContent = 'Error ' + res.status;
+    return;
+  }
+  var doc = await res.json();
+  $('memory-doc-detail').textContent = JSON.stringify({
+    title: doc.title,
+    url: doc.url,
+    labels: doc.labels,
+    spaceKey: doc.spaceKey,
+    versionNumber: doc.versionNumber,
+    sourceUpdatedAt: doc.sourceUpdatedAt,
+    metadata: doc.metadata,
+    bodyMarkdown: doc.bodyMarkdown,
+  }, null, 2);
+}
+
+async function loadMemoryDecisionDetail(key) {
+  var project = selectedProject();
+  if (!project) return;
+  var res = await apiFetch(
+    '/v1/projects/' + encodeURIComponent(project.id) + '/design-decisions/' + encodeURIComponent(key)
+  );
+  if (!res) return;
+  if (!res.ok) {
+    $('memory-decision-detail').textContent = 'Error ' + res.status;
+    return;
+  }
+  var decision = await res.json();
+  $('memory-decision-detail').textContent = JSON.stringify({
+    key: decision.key,
+    title: decision.title,
+    status: decision.status,
+    decisionType: decision.decisionType,
+    areaKeys: decision.areaKeys,
+    sourceUrl: decision.sourceUrl,
+    sourceVersionNumber: decision.sourceVersionNumber,
+    sourceUpdatedAt: decision.sourceUpdatedAt,
+    lastSyncedAt: decision.lastSyncedAt,
+    context: decision.context,
+    decision: decision.decision,
+    consequences: decision.consequences,
+    constraints: decision.constraints,
+  }, null, 2);
+}
+
+async function loadMemoryEvidenceDetail(runId) {
+  var project = selectedProject();
+  if (!project) return;
+  var res = await apiFetch(
+    '/v1/projects/' + encodeURIComponent(project.id) + '/run-evidence/' + encodeURIComponent(runId)
+  );
+  if (!res) return;
+  if (!res.ok) {
+    $('memory-evidence-detail').textContent = 'Error ' + res.status;
+    return;
+  }
+  var snapshot = await res.json();
+  var grouped = {};
+  (snapshot.evidence || []).forEach(function(item) {
+    var key = item.sourceKey || 'unknown';
+    if (!grouped[key]) grouped[key] = [];
+    grouped[key].push({
+      kind: item.kind,
+      title: item.title,
+      url: item.url,
+      score: item.score,
+      metadata: item.metadata,
+      content: item.content,
+    });
+  });
+  $('memory-evidence-detail').textContent = JSON.stringify({
+    runId: snapshot.runId,
+    createdAt: snapshot.createdAt,
+    sourceKeys: snapshot.sourceKeys,
+    grouped: grouped,
+  }, null, 2);
+}
+
+document.addEventListener('click', function(e) {
+  var docRow = e.target.closest('.memory-doc-row');
+  if (docRow) {
+    loadMemoryDocDetail(docRow.dataset.doc);
+    return;
+  }
+  var decisionRow = e.target.closest('.memory-decision-row');
+  if (decisionRow) {
+    loadMemoryDecisionDetail(decisionRow.dataset.key);
+    return;
+  }
+  var row = e.target.closest('.memory-evidence-row');
+  if (!row) return;
+  loadMemoryEvidenceDetail(row.dataset.run);
+});
+
 // ── Events tab ────────────────────────────────────────────────────────────────
 function stopEventStream() {
   if (state.eventsSource) { state.eventsSource.close(); state.eventsSource = null; }
@@ -731,7 +956,7 @@ async function loadEvents() {
   state.lastEventId = 0;
 
   // JSON backfill first: GET /v1/events?since=0
-  // API params: since, task, type — no board filter
+  // API params: since, task, type — no project filter
   var res = await apiFetch('/v1/events?since=0');
   if (!res) return;
   if (res.ok) {
@@ -926,10 +1151,14 @@ document.addEventListener('DOMContentLoaded', function() {
 
   $('token-save').addEventListener('click', saveToken);
   $('token-input').addEventListener('keydown', function(e) { if (e.key === 'Enter') saveToken(); });
-  $('board-selector').addEventListener('change', onProjectChange);
+  $('project-selector').addEventListener('change', onProjectChange);
   $('project-create').addEventListener('click', createProjectFromForm);
   $('integration-add').addEventListener('click', addIntegrationFromForm);
   $('integration-provider').addEventListener('change', updateIntegrationProviderFields);
+  $('memory-doc-search-button').addEventListener('click', loadMemory);
+  $('memory-doc-search').addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') loadMemory();
+  });
   $('integrations-list').addEventListener('click', function(e) {
     var row = e.target.closest('.integration-row');
     if (!row) return;

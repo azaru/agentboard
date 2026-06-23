@@ -16,11 +16,11 @@ import { registerProjectAgentProfileRoutes } from './projectAgentProfiles.js';
 import { registerProjectDesignDecisionRoutes } from './projectDesignDecisions.js';
 import { registerProjectDocumentationRoutes } from './projectDocumentation.js';
 import { registerProjectIntegrationRoutes } from './projectIntegrations.js';
+import { registerProjectMemoryRoutes } from './projectMemory.js';
 import { registerProjectTaskRoutes } from './projectTasks.js';
 import type {
   AuthPreHandlerFactory,
   GetAuth,
-  ProcessPublishJobRefs,
   RequireProjectAccess,
 } from './projectRouteTypes.js';
 
@@ -31,7 +31,6 @@ export function registerProjectRoutes(
     auth: AuthPreHandlerFactory;
     getAuth: GetAuth;
     requireProjectAccess: RequireProjectAccess;
-    processPublishJobRefs: ProcessPublishJobRefs;
     commentAdapters: CapabilityAdapter[];
     processCommentMirrorJobRefs: (refs: CommentMirrorJob[]) => Promise<void>;
   }
@@ -41,7 +40,6 @@ export function registerProjectRoutes(
     auth,
     getAuth,
     requireProjectAccess,
-    processPublishJobRefs,
     commentAdapters,
     processCommentMirrorJobRefs,
   } = input;
@@ -119,11 +117,11 @@ export function registerProjectRoutes(
   });
   registerProjectAgentProfileRoutes(app, { pool, auth, getAuth, requireProjectAccess });
   registerProjectDocumentationRoutes(app, { pool, auth, getAuth, requireProjectAccess });
+  registerProjectMemoryRoutes(app, { pool, auth, getAuth, requireProjectAccess });
   registerProjectDesignDecisionRoutes(app, {
     pool,
     auth,
     getAuth,
     requireProjectAccess,
-    processPublishJobRefs,
   });
 }

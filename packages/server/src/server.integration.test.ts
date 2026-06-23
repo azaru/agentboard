@@ -4,6 +4,8 @@ import {
   createPool,
   migrate,
   createApiKey,
+  publishDesignDecision,
+  upsertSyncedDesignDecision,
 } from '@agentboard/core';
 import type { Pool } from 'pg';
 
@@ -36,13 +38,14 @@ describe.skipIf(!DB_URL)('server integration', () => {
     adapterToken = adapter.token;
 
     // Clean up any leftover data from previous test runs that may conflict
-    const tasksOfProject = `SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.slug = 'api-saas-project'`;
-    await pool.query(`DELETE FROM runs WHERE task_id IN (${tasksOfProject})`);
-    await pool.query(`DELETE FROM comments WHERE task_id IN (${tasksOfProject})`);
-    await pool.query(`DELETE FROM context_docs WHERE task_id IN (${tasksOfProject})`);
-    await pool.query(`DELETE FROM events WHERE project_id IN (SELECT id FROM projects WHERE slug = 'api-saas-project')`);
-    await pool.query(`DELETE FROM tasks WHERE project_id IN (SELECT id FROM projects WHERE slug = 'api-saas-project')`);
-    await pool.query(`DELETE FROM projects WHERE slug = 'api-saas-project'`);
+    const testSlugs = ['api-saas-project', 'api-scoped-keys-a', 'api-scoped-keys-b', 'adr-missing-parent-project'];
+    const tasksOfProject = `SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.slug = ANY($1)`;
+    await pool.query(`DELETE FROM runs WHERE task_id IN (${tasksOfProject})`, [testSlugs]);
+    await pool.query(`DELETE FROM comments WHERE task_id IN (${tasksOfProject})`, [testSlugs]);
+    await pool.query(`DELETE FROM context_docs WHERE task_id IN (${tasksOfProject})`, [testSlugs]);
+    await pool.query(`DELETE FROM events WHERE project_id IN (SELECT id FROM projects WHERE slug = ANY($1))`, [testSlugs]);
+    await pool.query(`DELETE FROM tasks WHERE project_id IN (SELECT id FROM projects WHERE slug = ANY($1))`, [testSlugs]);
+    await pool.query(`DELETE FROM projects WHERE slug = ANY($1)`, [testSlugs]);
   });
 
   afterAll(async () => {
@@ -316,6 +319,232 @@ describe.skipIf(!DB_URL)('server integration', () => {
     expect(doneTask.boardId).toBeUndefined();
   });
 
+  it('project task routes disambiguate duplicate keys across projects', async () => {
+    const projectARes = await app.inject({
+      method: 'POST',
+      url: '/v1/projects',
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ name: 'API Scoped Keys A', templateKey: 'software-team' }),
+    });
+    expect(projectARes.statusCode).toBe(201);
+    const projectA = JSON.parse(projectARes.body).project;
+
+    const projectBRes = await app.inject({
+      method: 'POST',
+      url: '/v1/projects',
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ name: 'API Scoped Keys B', templateKey: 'software-team' }),
+    });
+    expect(projectBRes.statusCode).toBe(201);
+    const projectB = JSON.parse(projectBRes.body).project;
+
+    const scopedA = await createApiKey(pool, 'test-scoped-events-a', 'worker', { projectId: projectA.id });
+
+    const taskARes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectA.id}/tasks`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ title: 'Project A same key', state: 'review' }),
+    });
+    const taskBRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectB.id}/tasks`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ title: 'Project B same key', state: 'review' }),
+    });
+    const taskBOnlyRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectB.id}/tasks`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ title: 'Project B only key', state: 'review' }),
+    });
+    expect(taskARes.statusCode).toBe(201);
+    expect(taskBRes.statusCode).toBe(201);
+    const taskA = JSON.parse(taskARes.body);
+    const taskB = JSON.parse(taskBRes.body);
+    const taskBOnly = JSON.parse(taskBOnlyRes.body);
+    expect(taskA.key).toBe('1');
+    expect(taskB.key).toBe('1');
+    expect(taskBOnly.key).toBe('2');
+
+    const detailARes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectA.id}/tasks/1`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    const detailBRes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectB.id}/tasks/1`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(JSON.parse(detailARes.body).title).toBe('Project A same key');
+    expect(JSON.parse(detailBRes.body).title).toBe('Project B same key');
+
+    const wrongProjectRes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectA.id}/tasks/${taskBOnly.key}`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(wrongProjectRes.statusCode).toBe(404);
+
+    await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectA.id}/tasks/1/comments`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ author: 'alice', body: 'A comment' }),
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectB.id}/tasks/1/comments`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ author: 'bob', body: 'B comment' }),
+    });
+    const commentsARes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectA.id}/tasks/1/comments`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(JSON.parse(commentsARes.body).map((comment: { body: string }) => comment.body)).toEqual(['A comment']);
+
+    await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectA.id}/tasks/1/context`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ name: 'spec.md', content: 'A spec', created_by: 'alice' }),
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectB.id}/tasks/1/context`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ name: 'spec.md', content: 'B spec', created_by: 'bob' }),
+    });
+    const contextARes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectA.id}/tasks/1/context`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(JSON.parse(contextARes.body).docs[0].content).toBe('A spec');
+
+    const runARes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectA.id}/tasks/1/runs`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ workflow: 'implement' }),
+    });
+    const runBRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectB.id}/tasks/1/runs`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ workflow: 'implement' }),
+    });
+    const runA = JSON.parse(runARes.body);
+    const runB = JSON.parse(runBRes.body);
+    const scopedRunsRes = await app.inject({
+      method: 'GET',
+      url: '/v1/runs?task=1',
+      headers: { authorization: `Bearer ${scopedA.token}` },
+    });
+    const scopedRuns: Array<{ id: string; task: { projectId: string } }> = JSON.parse(scopedRunsRes.body);
+    expect(scopedRuns.some(run => run.id === runA.id)).toBe(true);
+    expect(scopedRuns.some(run => run.id === runB.id)).toBe(false);
+    expect(scopedRuns.every(run => run.task.projectId === projectA.id)).toBe(true);
+
+    const adminProjectRunsRes = await app.inject({
+      method: 'GET',
+      url: `/v1/runs?task=1&project=${projectB.id}`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(adminProjectRunsRes.statusCode).toBe(200);
+    const adminProjectRuns: Array<{ id: string; task: { projectId: string } }> = JSON.parse(adminProjectRunsRes.body);
+    expect(adminProjectRuns.some(run => run.id === runA.id)).toBe(false);
+    expect(adminProjectRuns.some(run => run.id === runB.id)).toBe(true);
+    expect(adminProjectRuns.every(run => run.task.projectId === projectB.id)).toBe(true);
+
+    const unscopedAdminRunsRes = await app.inject({
+      method: 'GET',
+      url: '/v1/runs?task=1',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(unscopedAdminRunsRes.statusCode).toBe(400);
+    expect(JSON.parse(unscopedAdminRunsRes.body).error.code).toBe('bad_request');
+
+    const claimARes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectA.id}/tasks/1/claim`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ worker: 'worker-a' }),
+    });
+    const claimBRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectB.id}/tasks/1/claim`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ worker: 'worker-b' }),
+    });
+    expect(JSON.parse(claimARes.body).claimedBy).toBe('worker-a');
+    expect(JSON.parse(claimBRes.body).claimedBy).toBe('worker-b');
+
+    const releaseARes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectA.id}/tasks/1/release`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ worker: 'worker-a' }),
+    });
+    expect(JSON.parse(releaseARes.body).claimedBy).toBeNull();
+
+    const doneBRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectB.id}/tasks/1/done`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ worker: 'worker-b', output: { ok: true } }),
+    });
+    expect(JSON.parse(doneBRes.body).state).toBe('done');
+
+    const scopedEventsRes = await app.inject({
+      method: 'GET',
+      url: '/v1/events',
+      headers: { authorization: `Bearer ${scopedA.token}` },
+    });
+    const scopedEvents: Array<{ projectId: string | null }> = JSON.parse(scopedEventsRes.body);
+    expect(scopedEvents.length).toBeGreaterThan(0);
+    expect(scopedEvents.every(event => event.projectId === projectA.id)).toBe(true);
+
+    const adminProjectTaskEventsRes = await app.inject({
+      method: 'GET',
+      url: `/v1/events?task=1&project=${projectB.id}`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(adminProjectTaskEventsRes.statusCode).toBe(200);
+    const adminProjectTaskEvents: Array<{ projectId: string | null; taskId: string | null }> =
+      JSON.parse(adminProjectTaskEventsRes.body);
+    expect(adminProjectTaskEvents.length).toBeGreaterThan(0);
+    expect(adminProjectTaskEvents.every(event => event.projectId === projectB.id)).toBe(true);
+    expect(adminProjectTaskEvents.every(event => event.taskId === taskB.id)).toBe(true);
+
+    const unscopedAdminEventsRes = await app.inject({
+      method: 'GET',
+      url: '/v1/events?task=1',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(unscopedAdminEventsRes.statusCode).toBe(400);
+    expect(JSON.parse(unscopedAdminEventsRes.body).error.code).toBe('bad_request');
+
+    const forbiddenEventsRes = await app.inject({
+      method: 'GET',
+      url: `/v1/events?project=${projectB.id}`,
+      headers: { authorization: `Bearer ${scopedA.token}` },
+    });
+    expect(forbiddenEventsRes.statusCode).toBe(403);
+
+    const adminProjectEventsRes = await app.inject({
+      method: 'GET',
+      url: `/v1/events?project=${projectB.id}`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    const adminProjectEvents: Array<{ projectId: string | null }> = JSON.parse(adminProjectEventsRes.body);
+    expect(adminProjectEvents.length).toBeGreaterThan(0);
+    expect(adminProjectEvents.every(event => event.projectId === projectB.id)).toBe(true);
+  });
+
   it('GET/PATCH project integrations works for Jira and GitHub PR adapters', async () => {
     const listRes = await app.inject({
       method: 'GET',
@@ -453,6 +682,7 @@ describe.skipIf(!DB_URL)('server integration', () => {
 
   it('syncs Confluence docs, adds them to work-items, and queues publication from artifacts', async () => {
     const calls: string[] = [];
+    const createdPages: Array<Record<string, unknown>> = [];
     let createdPageSeq = 0;
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
       const href = String(url);
@@ -465,7 +695,11 @@ describe.skipIf(!DB_URL)('server integration', () => {
       }
       if (href.includes('/wiki/api/v2/pages?')) {
         return new Response(JSON.stringify({
-          results: [{ id: 'page-1', title: 'Remote worker docs', version: { number: 2, createdAt: '2026-06-01T00:00:00.000Z' } }],
+          results: [
+            { id: 'page-1', title: 'Remote worker docs', version: { number: 2, createdAt: '2026-06-01T00:00:00.000Z' } },
+            { id: 'page-adr', title: 'Workers consume prepared context', version: { number: 4, createdAt: '2026-06-02T00:00:00.000Z' } },
+            { id: 'page-invalid-adr', title: 'Malformed ADR', version: { number: 1, createdAt: '2026-06-03T00:00:00.000Z' } },
+          ],
           _links: {},
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
@@ -480,7 +714,39 @@ describe.skipIf(!DB_URL)('server integration', () => {
           _links: { webui: '/wiki/spaces/ENG/pages/page-1' },
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
+      if (href.includes('/wiki/api/v2/pages/page-adr')) {
+        return new Response(JSON.stringify({
+          id: 'page-adr',
+          title: 'Workers consume prepared context',
+          spaceId: 'space-1',
+          version: { number: 4, createdAt: '2026-06-02T00:00:00.000Z' },
+          body: { storage: { value: [
+            '<p>Key: adr-worker-context</p>',
+            '<p>Status: accepted</p>',
+            '<p>Decision type: architecture</p>',
+            '<p>Areas: context, workers</p>',
+            '<h2>Context</h2><p>Workers need curated evidence without launching extra agents.</p>',
+            '<h2>Decision</h2><p>The server prepares contextEvidence before workers run.</p>',
+            '<h2>Consequences</h2><p>Workers consume evidence instead of crawling sources.</p>',
+            '<h2>Constraints</h2><p>No secrets in contextEvidence.</p>',
+          ].join('') } },
+          labels: { results: [{ name: 'agentboard-adr' }] },
+          _links: { webui: '/wiki/spaces/ENG/pages/page-adr' },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (href.includes('/wiki/api/v2/pages/page-invalid-adr')) {
+        return new Response(JSON.stringify({
+          id: 'page-invalid-adr',
+          title: 'Malformed ADR',
+          spaceId: 'space-1',
+          version: { number: 1, createdAt: '2026-06-03T00:00:00.000Z' },
+          body: { storage: { value: '<p>Status: accepted</p><p>Decision type: architecture</p><p>Areas: context</p>' } },
+          labels: { results: [{ name: 'agentboard' }, { name: 'agentboard-adr' }] },
+          _links: { webui: '/wiki/spaces/ENG/pages/page-invalid-adr' },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
       if (href.endsWith('/wiki/api/v2/pages') && init?.method === 'POST') {
+        createdPages.push(JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>);
         createdPageSeq++;
         return new Response(JSON.stringify({
           id: `published-${createdPageSeq}`,
@@ -504,8 +770,19 @@ describe.skipIf(!DB_URL)('server integration', () => {
         config: {
           spaces: ['ENG'],
           labels: ['agentboard'],
+          decisionSync: {
+            enabled: true,
+            labels: ['agentboard-adr'],
+          },
           publish: {
             spaceKey: 'ENG',
+            parents: {
+              operatingModel: 'parent-operating',
+              businessDocs: 'parent-business',
+              runbooks: 'parent-runbooks',
+              engineering: 'parent-engineering',
+              decisions: 'parent-decisions',
+            },
             labels: ['agentboard'],
             artifacts: {
               'refined-spec.md': {
@@ -536,8 +813,10 @@ describe.skipIf(!DB_URL)('server integration', () => {
     expect(syncRes.statusCode).toBe(200);
     const sync = JSON.parse(syncRes.body);
     expect(sync.provider).toBe('confluence');
-    expect(sync.scanned).toBe(1);
-    expect(sync.upserted).toBe(1);
+    expect(sync.scanned).toBe(3);
+    expect(sync.upserted).toBe(2);
+    expect(sync.decisionUpserted).toBe(1);
+    expect(sync.issues).toBe(1);
 
     const docsRes = await app.inject({
       method: 'GET',
@@ -547,6 +826,49 @@ describe.skipIf(!DB_URL)('server integration', () => {
     expect(docsRes.statusCode).toBe(200);
     const docs = JSON.parse(docsRes.body);
     expect(docs[0].title).toBe('Remote worker docs');
+
+    const decisionGetRes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectId}/design-decisions/adr-worker-context`,
+      headers: { authorization: `Bearer ${workerToken}` },
+    });
+    expect(decisionGetRes.statusCode).toBe(200);
+    const syncedDecision = JSON.parse(decisionGetRes.body);
+    expect(syncedDecision.sourceUrl).toContain('/wiki/spaces/ENG/pages/page-adr');
+    expect(syncedDecision.decision).toContain('server prepares contextEvidence');
+
+    const publishedDecision = await publishDesignDecision(pool, projectId, 'adr-worker-context', 'test-admin');
+    expect(publishedDecision.publishJobs).toEqual([{ provider: 'confluence', integrationId: integration.id }]);
+    const decisionJobs = await pool.query<{ artifact_name: string; parent_id: string }>(
+      `SELECT artifact_name, parent_id
+       FROM documentation_publish_jobs
+       WHERE integration_id = $1
+         AND artifact_name IN ('adr-index.md', 'adr-worker-context.md')
+       ORDER BY artifact_name`,
+      [integration.id]
+    );
+    expect(decisionJobs.rows).toEqual([
+      { artifact_name: 'adr-index.md', parent_id: 'parent-decisions' },
+      { artifact_name: 'adr-worker-context.md', parent_id: 'parent-decisions' },
+    ]);
+
+    const issuesRes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectId}/memory/sync-issues`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(issuesRes.statusCode).toBe(200);
+    const issues = JSON.parse(issuesRes.body);
+    expect(issues.some((issue: { externalId: string; message: string }) =>
+      issue.externalId === 'page-invalid-adr' && issue.message === 'Invalid ADR template'
+    )).toBe(true);
+
+    const workerIssuesRes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectId}/memory/sync-issues`,
+      headers: { authorization: `Bearer ${workerToken}` },
+    });
+    expect(workerIssuesRes.statusCode).toBe(403);
 
     const taskRes = await app.inject({
       method: 'POST',
@@ -592,6 +914,48 @@ describe.skipIf(!DB_URL)('server integration', () => {
       item.title === 'Remote worker docs'
     )).toBe(true);
 
+    const evidenceListRes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectId}/run-evidence`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(evidenceListRes.statusCode).toBe(200);
+    const evidenceSummaries = JSON.parse(evidenceListRes.body);
+    expect(evidenceSummaries.some((snapshot: { runId: string; evidenceCount: number }) =>
+      snapshot.runId === run.id && snapshot.evidenceCount > 0
+    )).toBe(true);
+
+    const evidenceDetailRes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectId}/run-evidence/${run.id}`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(evidenceDetailRes.statusCode).toBe(200);
+    const evidenceDetail = JSON.parse(evidenceDetailRes.body);
+    expect(evidenceDetail.evidence.some((item: { title: string }) => item.title === 'Remote worker docs')).toBe(true);
+
+    await pool.query(
+      `UPDATE documentation_documents
+       SET title = 'Changed docs after snapshot',
+           body_markdown = 'Changed after snapshot',
+           updated_at = now()
+       WHERE project_id = $1 AND external_id = 'page-1'`,
+      [projectId]
+    );
+    const secondWorkItemRes = await app.inject({
+      method: 'GET',
+      url: `/v1/runs/${run.id}/work-item`,
+      headers: { authorization: `Bearer ${workerToken}` },
+    });
+    expect(secondWorkItemRes.statusCode).toBe(200);
+    const secondWorkItem = JSON.parse(secondWorkItemRes.body);
+    expect(secondWorkItem.documentation.some((doc: { title: string; content: string }) =>
+      doc.title === 'Remote worker docs' && doc.content.includes('Workers consume work-item payloads')
+    )).toBe(true);
+    expect(secondWorkItem.documentation.some((doc: { title: string }) =>
+      doc.title === 'Changed docs after snapshot'
+    )).toBe(false);
+
     const startRes = await app.inject({
       method: 'POST',
       url: `/v1/runs/${run.id}/start`,
@@ -625,6 +989,9 @@ describe.skipIf(!DB_URL)('server integration', () => {
     expect(['pending', 'running', 'succeeded']).toContain(jobRes.rows[0]?.status);
     expect(fetchMock).toHaveBeenCalled();
     expect(calls.some(call => call.includes('/wiki/api/v2/pages'))).toBe(true);
+    expect(createdPages.some(page =>
+      page['title'] === `${taskKey} refined spec` && page['parentId'] === 'parent-engineering'
+    )).toBe(true);
 
     const decisionRes = await app.inject({
       method: 'POST',
@@ -643,16 +1010,67 @@ describe.skipIf(!DB_URL)('server integration', () => {
         source_links: ['packages/core/src/application/contextOrchestrator.ts'],
       }),
     });
-    expect(decisionRes.statusCode).toBe(201);
+    expect(decisionRes.statusCode).toBe(404);
 
     const publishDecisionRes = await app.inject({
       method: 'POST',
       url: `/v1/projects/${projectId}/design-decisions/adr-context-orchestrator/publish`,
       headers: { authorization: `Bearer ${adminToken}` },
     });
-    expect(publishDecisionRes.statusCode).toBe(200);
-    expect(JSON.parse(publishDecisionRes.body).confluencePublishKey)
-      .toBe('docs:agentboard:adr:adr-context-orchestrator');
+    expect(publishDecisionRes.statusCode).toBe(404);
+  });
+
+  it('fails ADR publication explicitly when decisions parent is not configured', async () => {
+    const projectRes = await app.inject({
+      method: 'POST',
+      url: '/v1/projects',
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        name: 'ADR Missing Parent Project',
+        templateKey: 'software-team',
+      }),
+    });
+    expect(projectRes.statusCode).toBe(201);
+    const project = JSON.parse(projectRes.body).project;
+
+    const integrationRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${project.id}/integrations`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        provider: 'confluence',
+        name: 'confluence-missing-decisions-parent',
+        config: {
+          spaces: ['ENG'],
+          publish: {
+            spaceKey: 'ENG',
+            parents: {
+              engineering: 'parent-engineering',
+            },
+          },
+        },
+      }),
+    });
+    expect(integrationRes.statusCode).toBe(201);
+    const integration = JSON.parse(integrationRes.body);
+
+    await upsertSyncedDesignDecision(pool, {
+      projectId: project.id,
+      integrationId: integration.id,
+      externalId: 'adr-missing-parent-source',
+      key: 'adr-missing-parent',
+      title: 'Missing parent must fail',
+      status: 'accepted',
+      decisionType: 'architecture',
+      areaKeys: ['memory'],
+      decision: 'Publication must fail without the decisions parent.',
+      contentHash: 'adr-missing-parent-v1',
+      actor: 'test-sync',
+    });
+
+    await expect(
+      publishDesignDecision(pool, project.id, 'adr-missing-parent', 'test-admin')
+    ).rejects.toThrow('Confluence publish.parents.decisions is required');
   });
 
   it('worker cannot POST /v1/projects', async () => {
@@ -750,7 +1168,7 @@ describe.skipIf(!DB_URL)('server integration', () => {
 
     const runsRes = await app.inject({
       method: 'GET',
-      url: `/v1/runs?task=${key}`,
+      url: `/v1/runs?task=${key}&project=${projectId}`,
       headers: { authorization: `Bearer ${workerToken}` },
     });
     const listedRun = JSON.parse(runsRes.body).find((r: { id: string }) => r.id === run.id);
@@ -938,22 +1356,25 @@ describe.skipIf(!DB_URL)('server integration', () => {
   });
 
   it('adds accepted design decisions to work-item evidence and warns for uncovered areas', async () => {
-    const decisionRes = await app.inject({
-      method: 'POST',
-      url: `/v1/projects/${projectId}/design-decisions`,
-      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
-      payload: JSON.stringify({
-        key: 'adr-worker-context',
-        title: 'Workers consume prepared context',
-        status: 'accepted',
-        decision_type: 'architecture',
-        area_keys: ['context'],
-        context: 'Workers should not launch other workers for context collection.',
-        decision: 'Server-side contextEvidence is prepared before execution.',
-        consequences: 'Workers read project decisions from work-item evidence.',
-      }),
+    await upsertSyncedDesignDecision(pool, {
+      projectId,
+      integrationId,
+      externalId: 'adr-worker-context-evidence-source',
+      key: 'adr-worker-context-evidence',
+      title: 'Workers consume prepared context',
+      status: 'accepted',
+      decisionType: 'architecture',
+      areaKeys: ['evidence-test'],
+      context: 'Workers should not launch other workers for context collection.',
+      decision: 'Server-side contextEvidence is prepared before execution.',
+      consequences: 'Workers read project decisions from work-item evidence.',
+      constraints: '',
+      sourceUrl: 'https://docs.example.test/adr-worker-context',
+      sourceVersionNumber: 1,
+      sourceUpdatedAt: '2026-06-01T00:00:00.000Z',
+      contentHash: 'adr-worker-context-evidence-v1',
+      actor: 'test-sync',
     });
-    expect(decisionRes.statusCode).toBe(201);
 
     const taskRes = await app.inject({
       method: 'POST',
@@ -974,7 +1395,7 @@ describe.skipIf(!DB_URL)('server integration', () => {
         workflow: 'clarify',
         workflow_config: {
           context_sources: ['project.decisions'],
-          decision_areas: ['context', 'missing-area'],
+          decision_areas: ['evidence-test', 'missing-area'],
           decision_limit: 5,
         },
       }),
@@ -995,7 +1416,7 @@ describe.skipIf(!DB_URL)('server integration', () => {
       metadata?: { key?: string };
       content: string;
     }) => item.kind === 'decision' && item.sourceKey === 'project.decisions');
-    expect(decision?.metadata?.key).toBe('adr-worker-context');
+    expect(decision?.metadata?.key).toBe('adr-worker-context-evidence');
     expect(decision?.content).toContain('Server-side contextEvidence');
 
     const eventsRes = await app.inject({
@@ -1029,7 +1450,7 @@ describe.skipIf(!DB_URL)('server integration', () => {
 
     const runsRes = await app.inject({
       method: 'GET',
-      url: `/v1/runs?task=${taskKey}`,
+      url: `/v1/runs?task=${taskKey}&project=${projectId}`,
       headers: { authorization: `Bearer ${adminToken}` },
     });
     const run = JSON.parse(runsRes.body).find((candidate: { workflow: string }) =>
@@ -1192,7 +1613,7 @@ describe.skipIf(!DB_URL)('server integration', () => {
 
     const runsRes = await app.inject({
       method: 'GET',
-      url: `/v1/runs?task=${tKey}`,
+      url: `/v1/runs?task=${tKey}&project=${projectId}`,
       headers: { authorization: `Bearer ${workerToken}` },
     });
     expect(runsRes.statusCode).toBe(200);

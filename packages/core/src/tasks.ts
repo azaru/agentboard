@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import type { Db, Task } from './types.js';
-import type { BoardConfig } from './config.js';
+import type { WorkflowConfig } from './config.js';
 import { NotFoundError, ConflictError, InvalidTransitionError, ValidationError } from './errors.js';
 import { appendEvent } from './events.js';
 import { allowedTransitions } from './config.js';
@@ -24,6 +24,11 @@ type TaskRow = {
   updated_at: Date;
 };
 
+export interface ProjectTaskRef {
+  projectId: string;
+  taskKey: string;
+}
+
 function rowToTask(row: TaskRow): Task {
   return {
     id: row.id,
@@ -42,24 +47,45 @@ function rowToTask(row: TaskRow): Task {
   };
 }
 
+function taskNotFoundMessage(value: ProjectTaskRef): string {
+  return `Task '${value.taskKey}' not found in project '${value.projectId}'`;
+}
+
+async function queryProjectTaskRows(
+  db: Db,
+  lookup: ProjectTaskRef,
+  suffix = ''
+): Promise<TaskRow[]> {
+  const res = await db.query<TaskRow>(
+    `SELECT * FROM tasks WHERE project_id = $1 AND key = $2 ${suffix}`,
+    [lookup.projectId, lookup.taskKey]
+  );
+  return res.rows;
+}
+
+async function queryProjectTaskRow(
+  db: Db,
+  lookup: ProjectTaskRef,
+  suffix = ''
+): Promise<TaskRow | null> {
+  const rows = await queryProjectTaskRows(db, lookup, suffix);
+  return rows[0] ?? null;
+}
+
 // Allocate next task key within a transaction
-async function allocateKey(tx: pg.PoolClient, projectId: string, projectSlug: string): Promise<string> {
+async function allocateKey(tx: pg.PoolClient, projectId: string): Promise<string> {
   const res = await tx.query<{ next_task_seq: number }>(
     `UPDATE project_workflow SET next_task_seq = next_task_seq + 1, updated_at = now()
      WHERE project_id = $1 RETURNING next_task_seq`,
     [projectId]
   );
   const seq = res.rows[0]!.next_task_seq;
-  // prefix = project slug uppercased, alphanumerics only. The full slug keeps keys
-  // unique across projects (tasks.key is globally unique); see project-scoped key
-  // uniqueness in the remaining debt.
-  const prefix = projectSlug.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  return `${prefix}-${seq}`;
+  return String(seq);
 }
 
 async function doCreateTask(
   tx: pg.PoolClient,
-  project: { id: string; slug: string; config: BoardConfig },
+  project: { id: string; slug: string; config: WorkflowConfig },
   t: {
     title: string;
     description?: string;
@@ -76,7 +102,7 @@ async function doCreateTask(
       [`State '${initialState}' is not declared in project config`]
     );
   }
-  const key = await allocateKey(tx, project.id, project.slug);
+  const key = await allocateKey(tx, project.id);
 
   const taskRes = await tx.query<TaskRow>(
     `INSERT INTO tasks (project_id, key, title, description, state, external_provider, external_id)
@@ -124,13 +150,9 @@ export async function createTaskForProject(
   return createInTransaction(db as pg.PoolClient);
 }
 
-export async function getTask(db: Db, key: string): Promise<Task | null> {
-  const res = await db.query<TaskRow>(
-    'SELECT * FROM tasks WHERE key = $1',
-    [key]
-  );
-  if (res.rows.length === 0) return null;
-  return rowToTask(res.rows[0]!);
+export async function getProjectTask(db: Db, ref: ProjectTaskRef): Promise<Task | null> {
+  const row = await queryProjectTaskRow(db, ref);
+  return row ? rowToTask(row) : null;
 }
 
 export interface ExternalTaskScope {
@@ -247,8 +269,8 @@ export async function listProjectTasks(
 async function projectConfig(
   tx: pg.PoolClient,
   projectId: string
-): Promise<BoardConfig> {
-  const res = await tx.query<{ config: BoardConfig }>(
+): Promise<WorkflowConfig> {
+  const res = await tx.query<{ config: WorkflowConfig }>(
     'SELECT config FROM project_workflow WHERE project_id = $1',
     [projectId]
   );
@@ -258,16 +280,13 @@ async function projectConfig(
 
 async function doMoveTask(
   tx: pg.PoolClient,
-  key: string,
+  lookup: ProjectTaskRef,
   to: string,
   actor: string
 ): Promise<Task> {
-  const taskRes = await tx.query<TaskRow>(
-    'SELECT * FROM tasks WHERE key = $1 FOR UPDATE',
-    [key]
-  );
-  if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);
-  const task = rowToTask(taskRes.rows[0]!);
+  const taskRow = await queryProjectTaskRow(tx, lookup, 'FOR UPDATE');
+  if (!taskRow) throw new NotFoundError(taskNotFoundMessage(lookup));
+  const task = rowToTask(taskRow);
 
   const config = await projectConfig(tx, task.projectId);
 
@@ -304,18 +323,6 @@ async function doMoveTask(
   return movedTask;
 }
 
-export async function moveTask(
-  db: Db,
-  key: string,
-  to: string,
-  actor: string
-): Promise<Task> {
-  if ('totalCount' in db) {
-    return withTransaction(db as pg.Pool, (tx) => doMoveTask(tx, key, to, actor));
-  }
-  return doMoveTask(db as pg.PoolClient, key, to, actor);
-}
-
 export async function moveProjectTask(
   db: Db,
   projectIdOrSlug: string,
@@ -326,11 +333,7 @@ export async function moveProjectTask(
   const moveInTransaction = async (tx: pg.PoolClient): Promise<Task> => {
     const project = await getProject(tx, projectIdOrSlug);
     if (!project) throw new NotFoundError(`Project '${projectIdOrSlug}' not found`);
-    const task = await getTask(tx, key);
-    if (!task || task.projectId !== project.id) {
-      throw new NotFoundError(`Task '${key}' not found in project '${projectIdOrSlug}'`);
-    }
-    return doMoveTask(tx, key, to, actor);
+    return doMoveTask(tx, { projectId: project.id, taskKey: key }, to, actor);
   };
   if ('totalCount' in db) {
     return withTransaction(db as pg.Pool, moveInTransaction);
@@ -338,39 +341,34 @@ export async function moveProjectTask(
   return moveInTransaction(db as pg.PoolClient);
 }
 
-export async function claimTask(
+export async function claimProjectTask(
   db: Db,
-  key: string,
+  lookup: ProjectTaskRef,
   worker: string,
   ttlSeconds?: number
 ): Promise<Task> {
   const ttl = ttlSeconds ?? 3600;
+  const key = lookup.taskKey;
 
   // Check task exists first (for a clear NotFoundError)
-  const existsRes = await db.query<{ id: string }>(
-    `SELECT id FROM tasks WHERE key = $1`,
-    [key]
-  );
-  if (existsRes.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);
+  const existing = await queryProjectTaskRow(db, lookup);
+  if (!existing) throw new NotFoundError(taskNotFoundMessage(lookup));
 
   // Atomic single-statement claim: only succeeds if unclaimed, already ours, or lease expired
   const updated = await db.query<TaskRow>(
     `UPDATE tasks
      SET claimed_by = $1, lease_expires_at = now() + ($2::int * interval '1 second'), updated_at = now()
-     WHERE key = $3
+     WHERE project_id = $3
+       AND key = $4
        AND external_deleted_at IS NULL
        AND (claimed_by IS NULL OR claimed_by = $1 OR lease_expires_at < now())
      RETURNING *`,
-    [worker, ttl, key]
+    [worker, ttl, lookup.projectId, lookup.taskKey]
   );
 
   if (updated.rows.length === 0) {
     // Row exists but claim condition failed — someone else holds the lease
-    const cur = await db.query<{ claimed_by: string }>(
-      `SELECT claimed_by FROM tasks WHERE key = $1`,
-      [key]
-    );
-    throw new ConflictError(`Task '${key}' is already claimed by '${cur.rows[0]?.claimed_by ?? 'unknown'}'`);
+    throw new ConflictError(`Task '${key}' is already claimed by '${existing.claimed_by ?? 'unknown'}'`);
   }
 
   const claimed = rowToTask(updated.rows[0]!);
@@ -437,25 +435,24 @@ export async function claimNextProjectTask(
   return claimNext(db, project.id, state, worker, ttlSeconds);
 }
 
-export async function releaseTask(
+export async function releaseProjectTask(
   db: Db,
-  key: string,
+  lookup: ProjectTaskRef,
   worker: string
 ): Promise<Task> {
+  const key = lookup.taskKey;
   // First confirm the task exists (for a clear NotFoundError)
-  const existsRes = await db.query<{ id: string }>(
-    `SELECT id FROM tasks WHERE key = $1`,
-    [key]
-  );
-  if (existsRes.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);
+  const existing = await queryProjectTaskRow(db, lookup);
+  if (!existing) throw new NotFoundError(taskNotFoundMessage(lookup));
 
   const res = await db.query<TaskRow>(
     `UPDATE tasks
      SET claimed_by = NULL, lease_expires_at = NULL, updated_at = now()
-     WHERE key = $1
-       AND (claimed_by = $2 OR claimed_by IS NULL)
+     WHERE project_id = $1
+       AND key = $2
+       AND (claimed_by = $3 OR claimed_by IS NULL)
      RETURNING *`,
-    [key, worker]
+    [lookup.projectId, lookup.taskKey, worker]
   );
   if (res.rows.length === 0) throw new ConflictError(`Task '${key}' is not claimed by '${worker}'`);
   const task = rowToTask(res.rows[0]!);
@@ -473,21 +470,18 @@ export async function releaseTask(
 
 async function doCompleteTask(
   tx: pg.PoolClient,
-  key: string,
+  lookup: ProjectTaskRef,
   actor: string,
   output?: unknown
 ): Promise<Task> {
-  const taskRes = await tx.query<{ id: string; project_id: string; state: string }>(
-    'SELECT id, project_id, state FROM tasks WHERE key = $1 FOR UPDATE',
-    [key]
-  );
-  if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);
-  const { id: taskId, project_id: projectId } = taskRes.rows[0]!;
+  const taskRow = await queryProjectTaskRow(tx, lookup, 'FOR UPDATE');
+  if (!taskRow) throw new NotFoundError(taskNotFoundMessage(lookup));
+  const { id: taskId, project_id: projectId } = taskRow;
 
   const config = await projectConfig(tx, projectId);
   const doneState = config.doneState;
 
-  const from = taskRes.rows[0]!.state;
+  const from = taskRow.state;
 
   // Validate transition to done_state
   const allowed = allowedTransitions(config, from);
@@ -519,16 +513,16 @@ async function doCompleteTask(
   return task;
 }
 
-export async function completeTask(
+export async function completeProjectTask(
   db: Db,
-  key: string,
+  lookup: ProjectTaskRef,
   actor: string,
   output?: unknown
 ): Promise<Task> {
   if ('totalCount' in db) {
-    return withTransaction(db as pg.Pool, (tx) => doCompleteTask(tx, key, actor, output));
+    return withTransaction(db as pg.Pool, (tx) => doCompleteTask(tx, lookup, actor, output));
   }
-  return doCompleteTask(db as pg.PoolClient, key, actor, output);
+  return doCompleteTask(db as pg.PoolClient, lookup, actor, output);
 }
 
 export async function markTaskExternalDeleted(
@@ -594,18 +588,4 @@ export async function restoreTaskExternal(
     payload: { provider, externalId },
   });
   return task;
-}
-
-// Resolve the owning project for a task key, used by the server to authorize
-// project-scoped access without embedding schema SQL in the HTTP layer.
-export async function getTaskProjectScope(
-  db: Db,
-  key: string
-): Promise<{ projectId: string } | null> {
-  const res = await db.query<{ project_id: string }>(
-    `SELECT project_id FROM tasks WHERE key = $1`,
-    [key]
-  );
-  if (res.rows.length === 0) return null;
-  return { projectId: res.rows[0]!.project_id };
 }

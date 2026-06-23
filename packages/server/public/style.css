@@ -58,19 +58,19 @@ html, body {
   white-space: nowrap;
 }
 
-#board-area {
+#project-area {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 260px;
 }
 
-#board-area label {
+#project-area label {
   color: var(--text-dim);
   font-size: 11px;
 }
 
-#board-selector {
+#project-selector {
   background: var(--bg3);
   border: 1px solid var(--border);
   color: var(--text);
@@ -81,8 +81,8 @@ html, body {
   min-width: 190px;
 }
 
-#board-selector:focus { outline: 1px solid var(--accent); }
-#board-selector:disabled { color: var(--text-dim); opacity: 0.8; }
+#project-selector:focus { outline: 1px solid var(--accent); }
+#project-selector:disabled { color: var(--text-dim); opacity: 0.8; }
 
 #token-area {
   display: flex;
@@ -315,6 +315,8 @@ tr:hover td { background: var(--bg2); }
 .mono-dim { color: var(--text-dim); }
 .truncate { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .err-text { color: var(--status-failed-fg); }
+a { color: var(--status-running-fg); text-decoration: none; }
+a:hover { text-decoration: underline; }
 
 /* ── Run detail ── */
 .run-row { cursor: pointer; }
@@ -333,21 +335,65 @@ tr:hover td { background: var(--bg2); }
   color: var(--text);
 }
 
-/* ── Tasks / Queues board ── */
+/* ── Memory ── */
+.memory-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr);
+  gap: 14px;
+}
+
+.memory-layout section {
+  min-width: 0;
+}
+
+.memory-tools {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.memory-tools input {
+  min-width: 220px;
+}
+
+.memory-detail {
+  margin-top: 8px;
+  min-height: 220px;
+  max-height: 460px;
+  overflow: auto;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px;
+  color: var(--text);
+  font-size: 10px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.memory-doc-row,
+.memory-decision-row,
+.memory-evidence-row { cursor: pointer; }
+
+@media (max-width: 900px) {
+  .memory-layout { grid-template-columns: 1fr; }
+}
+
+/* ── Tasks / Queues workflow ── */
 #tasks-panel {
   overflow-x: auto;
   overflow-y: auto;
   padding: 10px 12px;
 }
 
-#board-columns {
+#workflow-columns {
   display: flex;
   gap: 10px;
   min-height: 200px;
   align-items: flex-start;
 }
 
-.board-col {
+.workflow-col {
   background: var(--bg2);
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -357,7 +403,7 @@ tr:hover td { background: var(--bg2); }
   flex-direction: column;
 }
 
-.board-col-header {
+.workflow-col-header {
   padding: 6px 8px;
   border-bottom: 1px solid var(--border);
   font-size: 10px;
@@ -370,7 +416,7 @@ tr:hover td { background: var(--bg2); }
   align-items: center;
 }
 
-.board-col-count {
+.workflow-col-count {
   background: var(--bg3);
   border-radius: 8px;
   padding: 0 5px;
@@ -378,7 +424,7 @@ tr:hover td { background: var(--bg2); }
   font-size: 9px;
 }
 
-.board-col-tasks {
+.workflow-col-tasks {
   padding: 6px;
   display: flex;
   flex-direction: column;

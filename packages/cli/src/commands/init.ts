@@ -19,8 +19,8 @@ const SOFTWARE_TEAM_YAML = `# AgentBoard — software-team template
 
 # ── Top-level keys ────────────────────────────────────────────────────────────
 
-# name: project template identifier. Used as the project slug/default key prefix
-# (software-team → SOFT-1, SOFT-2 …). Kebab-case.
+# name: project template identifier.
+# New task keys are short decimal strings scoped to the project (1, 2, ...).
 name: software-team
 
 # initial_state: every new mirrored task (created via API, CLI, or integration webhook) lands here.

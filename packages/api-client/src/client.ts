@@ -4,11 +4,17 @@ import type {
   Comment,
   ContextDoc,
   ContextResponse,
+  DesignDecision,
+  DocumentationDocument,
+  DocumentationEvidence,
+  DocumentationSyncIssue,
   FinishRunPayload,
   ListTasksFilter,
   PendingRun,
   ProjectTaskDetail,
   ProjectSummary,
+  RunEvidenceSnapshot,
+  RunEvidenceSummary,
   RunDetail,
   WorkItem,
 } from './dto.js';
@@ -308,6 +314,126 @@ export class AgentBoardApiClient {
     return body;
   }
 
+  async searchProjectDocumentation(
+    projectIdOrSlug: string,
+    input: { query?: string; limit?: number } = {},
+  ): Promise<DocumentationEvidence[]> {
+    const { status, body } = await this.request<DocumentationEvidence[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectIdOrSlug)}/documentation${memoryQuery(input)}`,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to search documentation for project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async getProjectDocumentation(
+    projectIdOrSlug: string,
+    documentId: string,
+  ): Promise<DocumentationDocument> {
+    const { status, body } = await this.request<DocumentationDocument>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectIdOrSlug)}/documentation/${encodeURIComponent(documentId)}`,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to get documentation ${documentId} for project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async listProjectDesignDecisions(
+    projectIdOrSlug: string,
+    input: { query?: string; area?: string; status?: DesignDecision['status']; limit?: number } = {},
+  ): Promise<DesignDecision[]> {
+    const { status, body } = await this.request<DesignDecision[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectIdOrSlug)}/design-decisions${designDecisionQuery(input)}`,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to list design decisions for project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async getProjectDesignDecision(projectIdOrSlug: string, key: string): Promise<DesignDecision> {
+    const { status, body } = await this.request<DesignDecision>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectIdOrSlug)}/design-decisions/${encodeURIComponent(key)}`,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to get design decision ${key} for project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async listProjectMemorySyncIssues(
+    projectIdOrSlug: string,
+    input: { includeResolved?: boolean; limit?: number } = {},
+  ): Promise<DocumentationSyncIssue[]> {
+    const { status, body } = await this.request<DocumentationSyncIssue[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectIdOrSlug)}/memory/sync-issues${syncIssuesQuery(input)}`,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to list memory sync issues for project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async listProjectRunEvidence(
+    projectIdOrSlug: string,
+    input: { limit?: number } = {},
+  ): Promise<RunEvidenceSummary[]> {
+    const { status, body } = await this.request<RunEvidenceSummary[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectIdOrSlug)}/run-evidence${memoryQuery(input)}`,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to list run evidence for project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async getProjectRunEvidence(projectIdOrSlug: string, runId: string): Promise<RunEvidenceSnapshot> {
+    const { status, body } = await this.request<RunEvidenceSnapshot>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectIdOrSlug)}/run-evidence/${encodeURIComponent(runId)}`,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to get run evidence ${runId} for project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
   async getWorkItem(runId: string): Promise<WorkItem> {
     const { status, body } = await this.request<WorkItem>(
       'GET',
@@ -403,6 +529,34 @@ function taskListParams(filter: ListTasksFilter): URLSearchParams {
   if (filter.state) params.set('state', filter.state);
   if (filter.claimedBy) params.set('claimed', filter.claimedBy);
   return params;
+}
+
+function memoryQuery(input: { query?: string; limit?: number }): string {
+  const params = new URLSearchParams();
+  if (input.query) params.set('query', input.query);
+  if (input.limit !== undefined) params.set('limit', String(input.limit));
+  return searchParamsQuery(params);
+}
+
+function designDecisionQuery(input: {
+  query?: string;
+  area?: string;
+  status?: string;
+  limit?: number;
+}): string {
+  const params = new URLSearchParams();
+  if (input.query) params.set('query', input.query);
+  if (input.area) params.set('area', input.area);
+  if (input.status) params.set('status', input.status);
+  if (input.limit !== undefined) params.set('limit', String(input.limit));
+  return searchParamsQuery(params);
+}
+
+function syncIssuesQuery(input: { includeResolved?: boolean; limit?: number }): string {
+  const params = new URLSearchParams();
+  if (input.includeResolved) params.set('include_resolved', 'true');
+  if (input.limit !== undefined) params.set('limit', String(input.limit));
+  return searchParamsQuery(params);
 }
 
 function searchParamsQuery(params: URLSearchParams): string {

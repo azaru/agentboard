@@ -45,7 +45,10 @@ describe('confluence publication planning', () => {
         config: {
           publish: {
             spaceKey: 'ENG',
-            parentId: '123',
+            parents: {
+              engineering: 'engineering-parent',
+              decisions: 'decisions-parent',
+            },
             labels: ['agentboard'],
             artifacts: {
               'refined-spec.md': {
@@ -68,9 +71,41 @@ describe('confluence publication planning', () => {
       publishKey: 'task:AB-42:refined',
       title: 'AB-42: Refine checkout',
       spaceKey: 'ENG',
-      parentId: '123',
+      parentId: 'engineering-parent',
       labels: ['agentboard', 'spec'],
     });
+  });
+
+  it('fails artifact publication planning when engineering parent is missing', () => {
+    expect(() => planConfluencePublication({
+      task: {
+        taskId: 'task-id',
+        taskKey: 'AB-42',
+        taskTitle: 'Refine checkout',
+        projectId: 'project-id',
+      },
+      integration: {
+        config: {
+          publish: {
+            spaceKey: 'ENG',
+            parents: {
+              decisions: 'decisions-parent',
+            },
+            artifacts: {
+              'refined-spec.md': {
+                titleTemplate: '{taskKey}: {taskTitle}',
+                publishKeyTemplate: 'task:{taskKey}:refined',
+              },
+            },
+          },
+        },
+      },
+      artifact: {
+        name: 'refined-spec.md',
+        content: '# Spec',
+      },
+      runId: 'run-id',
+    })).toThrow('Confluence publish.parents.engineering is required');
   });
 });
 
@@ -172,6 +207,141 @@ describe('confluence sync capability', () => {
       expect(runtime.documentation.recordEvent).toHaveBeenCalledWith(expect.objectContaining({
         type: 'documentation.synced',
       }));
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('syncs valid ADRs and records invalid ADR sync issues', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const href = String(url);
+      if (href.includes('/wiki/api/v2/spaces')) {
+        return new Response(JSON.stringify({
+          results: [{ id: 'space-1', key: 'ENG', name: 'Engineering' }],
+          _links: {},
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (href.includes('/wiki/api/v2/pages?')) {
+        return new Response(JSON.stringify({
+          results: [
+            { id: 'adr-1', title: 'ADR valid', version: { number: 3, createdAt: '2026-06-01T00:00:00.000Z' } },
+            { id: 'adr-bad', title: 'ADR invalid', version: { number: 1, createdAt: '2026-06-01T00:00:00.000Z' } },
+          ],
+          _links: {},
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (href.includes('/wiki/api/v2/pages/adr-1')) {
+        return new Response(JSON.stringify({
+          id: 'adr-1',
+          title: 'ADR valid',
+          version: { number: 3, createdAt: '2026-06-01T00:00:00.000Z' },
+          body: { storage: { value: [
+            '<p>Key: adr-valid</p>',
+            '<p>Status: accepted</p>',
+            '<p>Decision type: architecture</p>',
+            '<p>Areas: memory, confluence</p>',
+            '<h2>Context</h2><p>Need canonical decisions.</p>',
+            '<h2>Decision</h2><p>Sync ADRs from Confluence.</p>',
+          ].join('') } },
+          labels: { results: [{ name: 'agentboard-adr' }] },
+          _links: { webui: '/wiki/spaces/ENG/pages/adr-1' },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (href.includes('/wiki/api/v2/pages/adr-bad')) {
+        return new Response(JSON.stringify({
+          id: 'adr-bad',
+          title: 'ADR invalid',
+          version: { number: 1, createdAt: '2026-06-01T00:00:00.000Z' },
+          body: { storage: { value: '<p>Status: accepted</p>' } },
+          labels: { results: [{ name: 'agentboard-adr' }] },
+          _links: { webui: '/wiki/spaces/ENG/pages/adr-bad' },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ error: href }), { status: 404, headers: { 'content-type': 'application/json' } });
+    });
+    const runtime = {
+      transaction: vi.fn(),
+      workItems: {
+        upsert: vi.fn(),
+        move: vi.fn(),
+        alignState: vi.fn(),
+        restore: vi.fn(),
+        delete: vi.fn(),
+        list: vi.fn(),
+        recordEvent: vi.fn(),
+      },
+      documentation: {
+        upsert: vi.fn(async input => input),
+        upsertDecision: vi.fn(async input => input),
+        markMissingDeleted: vi.fn(async () => 0),
+        markMissingDecisionsDeleted: vi.fn(async () => 0),
+        updateSyncState: vi.fn(),
+        recordIssue: vi.fn(async input => input),
+        resolveIssue: vi.fn(),
+        resolveStaleIssues: vi.fn(async () => 0),
+        recordEvent: vi.fn(),
+      },
+    } as unknown as SyncRuntime & {
+      documentation: {
+        upsertDecision: ReturnType<typeof vi.fn>;
+        markMissingDecisionsDeleted: ReturnType<typeof vi.fn>;
+        recordIssue: ReturnType<typeof vi.fn>;
+        resolveIssue: ReturnType<typeof vi.fn>;
+        resolveStaleIssues: ReturnType<typeof vi.fn>;
+      };
+    };
+
+    try {
+      const result = await syncConfluenceIntegration(runtime, {
+        id: 'confluence-1',
+        provider: 'confluence',
+        name: 'Confluence',
+        projectId: 'project-1',
+        config: {
+          spaces: ['ENG'],
+          labels: ['agentboard'],
+          decisionSync: { enabled: true, labels: ['agentboard-adr'] },
+        },
+        credentialsRef: null,
+        hasCredentials: true,
+        enabled: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        project: {
+          id: 'project-1',
+          slug: 'project',
+          name: 'Project',
+          organizationId: 'org-1',
+          config: {
+            name: 'project',
+            initialState: 'todo',
+            doneState: 'done',
+            states: { todo: {}, done: {} },
+          },
+        },
+      } as never, {
+        baseUrl: 'https://confluence.example.test',
+        email: 'bot@example.test',
+        apiToken: 'token',
+      }, 'tester');
+
+      expect(result.decisionUpserted).toBe(1);
+      expect(result.decisionSkipped).toBe(1);
+      expect(result.issues).toBe(1);
+      expect(runtime.documentation.upsertDecision).toHaveBeenCalledWith(expect.objectContaining({
+        externalId: 'adr-1',
+        key: 'adr-valid',
+        status: 'accepted',
+        decisionType: 'architecture',
+        areaKeys: ['memory', 'confluence'],
+      }));
+      expect(runtime.documentation.recordIssue).toHaveBeenCalledWith(expect.objectContaining({
+        externalId: 'adr-bad',
+        sourceType: 'decision',
+        severity: 'error',
+        message: 'Invalid ADR template',
+      }));
+      expect(runtime.documentation.markMissingDecisionsDeleted).toHaveBeenCalledWith('confluence-1', ['adr-1']);
     } finally {
       fetchMock.mockRestore();
     }

@@ -1,9 +1,10 @@
 import type pg from 'pg';
 import type { AgentProfileSnapshot, Db, Run, RunStatus, Task } from './types.js';
-import { NotFoundError, ConflictError } from './errors.js';
+import { NotFoundError, ConflictError, ValidationError } from './errors.js';
 import { appendEvent } from './events.js';
 import { withTransaction } from './db.js';
 import { resolveAgentProfileForTask } from './agentProfiles.js';
+import type { ProjectTaskRef } from './tasks.js';
 
 type RunRow = {
   id: string;
@@ -30,7 +31,7 @@ export type PendingRunAgentProfile = {
 };
 
 export type CreatePendingRunInput = {
-  taskKey?: string;
+  taskRef?: ProjectTaskRef;
   task?: PendingRunTask;
   workflow: string;
   workflowConfig?: unknown;
@@ -62,19 +63,22 @@ function rowToRun(row: RunRow): Run {
 
 async function getPendingRunTask(db: Db, input: CreatePendingRunInput): Promise<PendingRunTask> {
   if (input.task) return input.task;
-  if (!input.taskKey) throw new NotFoundError('Task key is required');
-
-  const taskRes = await db.query<{ id: string; project_id: string; key: string }>(
-    'SELECT id, project_id, key FROM tasks WHERE key = $1',
-    [input.taskKey]
-  );
-  if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${input.taskKey}' not found`);
-  const task = taskRes.rows[0]!;
-  return {
-    id: task.id,
-    projectId: task.project_id,
-    key: task.key,
-  };
+  if (input.taskRef) {
+    const taskRes = await db.query<{ id: string; project_id: string; key: string }>(
+      'SELECT id, project_id, key FROM tasks WHERE project_id = $1 AND key = $2',
+      [input.taskRef.projectId, input.taskRef.taskKey]
+    );
+    if (taskRes.rows.length === 0) {
+      throw new NotFoundError(`Task '${input.taskRef.taskKey}' not found in project '${input.taskRef.projectId}'`);
+    }
+    const task = taskRes.rows[0]!;
+    return {
+      id: task.id,
+      projectId: task.project_id,
+      key: task.key,
+    };
+  }
+  throw new NotFoundError('Task project scope is required');
 }
 
 async function resolvePendingRunAgentProfile(
@@ -151,6 +155,7 @@ export async function createRun(
   db: Db,
   r: {
     taskKey: string;
+    projectId: string;
     workflow: string;
     workflowConfig?: unknown;
     agentProfileKey?: string;
@@ -158,7 +163,14 @@ export async function createRun(
     actor?: string;
   }
 ): Promise<Run | null> {
-  return createPendingRun(db, r);
+  return createPendingRun(db, {
+    taskRef: { projectId: r.projectId, taskKey: r.taskKey },
+    workflow: r.workflow,
+    workflowConfig: r.workflowConfig,
+    agentProfileKey: r.agentProfileKey,
+    dedupKey: r.dedupKey,
+    actor: r.actor,
+  });
 }
 
 export async function getRun(db: Db, id: string): Promise<Run | null> {
@@ -181,6 +193,13 @@ export async function listRuns(
     limit?: number;
   }
 ): Promise<Run[]> {
+  if (f.taskKey !== undefined && !f.projectId) {
+    throw new ValidationError(
+      'projectId is required when filtering runs by taskKey',
+      ['projectId is required when filtering runs by taskKey']
+    );
+  }
+
   const conditions: string[] = [];
   const params: unknown[] = [];
   let idx = 1;
@@ -194,10 +213,11 @@ export async function listRuns(
     params.push(f.workflow);
   }
   if (f.taskKey !== undefined) {
-    conditions.push(`r.task_id = (SELECT id FROM tasks WHERE key = $${idx++})`);
+    conditions.push(`t.project_id = $${idx++}`);
+    params.push(f.projectId);
+    conditions.push(`t.key = $${idx++}`);
     params.push(f.taskKey);
-  }
-  if (f.projectId) {
+  } else if (f.projectId) {
     conditions.push(`t.project_id = $${idx++}`);
     params.push(f.projectId);
   }

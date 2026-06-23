@@ -3,7 +3,6 @@ import type { Pool } from 'pg';
 import {
   claimNextTaskInProject,
   createProjectTask,
-  getTask,
   getProject,
   listProjectTaskItems,
   moveTaskInProject,
@@ -107,16 +106,14 @@ export function registerProjectTaskRoutes(
     const { id, key } = req.params as { id: string; key: string };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
-    if (!(await requireProjectTask(pool, project, key, reply))) return;
-    return sendTaskDetail(pool, key, reply, task => toProjectTaskDto(project, task));
+    return sendTaskDetail(pool, { projectId: project.id, taskKey: key }, reply, task => toProjectTaskDto(project, task));
   });
 
   app.get('/v1/projects/:id/tasks/:key/context', { preHandler: auth('projects:tasks:context:get') }, async (req, reply) => {
     const { id, key } = req.params as { id: string; key: string };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
-    if (!(await requireProjectTask(pool, project, key, reply))) return;
-    return sendTaskContext(pool, key, reply);
+    return sendTaskContext(pool, { projectId: project.id, taskKey: key }, reply);
   });
 
   app.post('/v1/projects/:id/tasks/:key/move', { preHandler: auth('projects:tasks:move') }, async (req, reply) => {
@@ -140,8 +137,7 @@ export function registerProjectTaskRoutes(
     const b = req.body as { worker?: unknown; ttl_seconds?: unknown };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
-    if (!(await requireProjectTask(pool, project, key, reply))) return;
-    return sendClaimTask(pool, key, b, reply, task => toProjectTaskDto(project, task));
+    return sendClaimTask(pool, { projectId: project.id, taskKey: key }, b, reply, task => toProjectTaskDto(project, task));
   });
 
   app.post('/v1/projects/:id/tasks/:key/release', { preHandler: auth('projects:tasks:release') }, async (req, reply) => {
@@ -149,8 +145,7 @@ export function registerProjectTaskRoutes(
     const b = req.body as { worker?: unknown };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
-    if (!(await requireProjectTask(pool, project, key, reply))) return;
-    return sendReleaseTask(pool, key, b, reply, task => toProjectTaskDto(project, task));
+    return sendReleaseTask(pool, { projectId: project.id, taskKey: key }, b, reply, task => toProjectTaskDto(project, task));
   });
 
   app.post('/v1/projects/:id/tasks/:key/done', { preHandler: auth('projects:tasks:done') }, async (req, reply) => {
@@ -158,16 +153,14 @@ export function registerProjectTaskRoutes(
     const b = req.body as { worker?: unknown; output?: unknown };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
-    if (!(await requireProjectTask(pool, project, key, reply))) return;
-    return sendCompleteTask(pool, key, b, getAuth(req).name, reply, task => toProjectTaskDto(project, task));
+    return sendCompleteTask(pool, { projectId: project.id, taskKey: key }, b, getAuth(req).name, reply, task => toProjectTaskDto(project, task));
   });
 
   app.get('/v1/projects/:id/tasks/:key/comments', { preHandler: auth('projects:tasks:comments:list') }, async (req, reply) => {
     const { id, key } = req.params as { id: string; key: string };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
-    if (!(await requireProjectTask(pool, project, key, reply))) return;
-    return sendTaskComments(pool, key, reply);
+    return sendTaskComments(pool, { projectId: project.id, taskKey: key }, reply);
   });
 
   app.post('/v1/projects/:id/tasks/:key/comments', { preHandler: auth('projects:tasks:comments:post') }, async (req, reply) => {
@@ -175,8 +168,7 @@ export function registerProjectTaskRoutes(
     const b = req.body as { author?: unknown; body?: unknown; external_id?: unknown };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
-    if (!(await requireProjectTask(pool, project, key, reply))) return;
-    return sendAddTaskComment(pool, key, b, commentAdapters, processCommentMirrorJobRefs, reply);
+    return sendAddTaskComment(pool, { projectId: project.id, taskKey: key }, b, commentAdapters, processCommentMirrorJobRefs, reply);
   });
 
   app.post('/v1/projects/:id/tasks/:key/context', { preHandler: auth('projects:tasks:context:post') }, async (req, reply) => {
@@ -184,8 +176,7 @@ export function registerProjectTaskRoutes(
     const b = req.body as { name?: unknown; content?: unknown; created_by?: unknown };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
-    if (!(await requireProjectTask(pool, project, key, reply))) return;
-    return sendAttachTaskContext(pool, key, b, reply);
+    return sendAttachTaskContext(pool, { projectId: project.id, taskKey: key }, b, reply);
   });
 
   app.post('/v1/projects/:id/tasks/:key/runs', { preHandler: auth('projects:tasks:runs:post') }, async (req, reply) => {
@@ -193,8 +184,7 @@ export function registerProjectTaskRoutes(
     const b = req.body as { workflow?: unknown; agent_profile?: unknown; workflow_config?: unknown };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
-    if (!(await requireProjectTask(pool, project, key, reply))) return;
-    return sendCreateTaskRun(pool, key, b, reply);
+    return sendCreateTaskRun(pool, { projectId: project.id, taskKey: key }, b, reply);
   });
 
   app.post('/v1/projects/:id/tasks/claim-next', { preHandler: auth('projects:tasks:claim-next') }, async (req, reply) => {
@@ -233,18 +223,4 @@ export function registerProjectTaskRoutes(
     if (!requireProjectAccess(getAuth(req), project.id, reply)) return null;
     return project;
   }
-}
-
-async function requireProjectTask(
-  pool: Pool,
-  project: { id: string },
-  key: string,
-  reply: FastifyReply,
-): Promise<boolean> {
-  const task = await getTask(pool, key);
-  if (!task || task.projectId !== project.id) {
-    err(reply, 404, 'not_found', `Task '${key}' not found in project '${project.id}'`);
-    return false;
-  }
-  return true;
 }

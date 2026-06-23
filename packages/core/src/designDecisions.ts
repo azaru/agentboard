@@ -7,12 +7,14 @@ import type {
 import { NotFoundError, ValidationError } from './errors.js';
 import { appendEvent } from './events.js';
 
-const DECISION_STATUSES: DesignDecisionStatus[] = ['proposed', 'accepted', 'superseded', 'deprecated'];
-const DECISION_TYPES: DesignDecisionType[] = ['product', 'architecture', 'workflow', 'adapter', 'security', 'operations'];
+export const DECISION_STATUSES: DesignDecisionStatus[] = ['proposed', 'accepted', 'superseded', 'deprecated'];
+export const DECISION_TYPES: DesignDecisionType[] = ['product', 'architecture', 'workflow', 'adapter', 'security', 'operations'];
 
 type DesignDecisionRow = {
   id: string;
   project_id: string;
+  integration_id: string | null;
+  external_id: string | null;
   key: string;
   title: string;
   status: string;
@@ -25,6 +27,12 @@ type DesignDecisionRow = {
   supersedes_key: string | null;
   source_links: unknown;
   confluence_publish_key: string | null;
+  source_url: string | null;
+  source_version_number: number | null;
+  source_updated_at: Date | null;
+  last_synced_at: Date | null;
+  content_hash: string | null;
+  deleted_at: Date | null;
   decided_at: Date | null;
   last_verified_at: Date | null;
   created_by: string;
@@ -69,6 +77,27 @@ export interface DesignDecisionUpdate {
   actor?: string;
 }
 
+export interface SyncedDesignDecisionInput {
+  projectId: string;
+  integrationId: string;
+  externalId: string;
+  key: string;
+  title: string;
+  status: DesignDecisionStatus;
+  decisionType: DesignDecisionType;
+  areaKeys: string[];
+  context?: string;
+  decision?: string;
+  consequences?: string;
+  constraints?: string;
+  supersedesKey?: string | null;
+  sourceUrl?: string | null;
+  sourceVersionNumber?: number | null;
+  sourceUpdatedAt?: Date | string | null;
+  contentHash: string;
+  actor?: string;
+}
+
 function stringArray(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
@@ -95,6 +124,8 @@ function rowToDecision(row: DesignDecisionRow): DesignDecision {
   return {
     id: row.id,
     projectId: row.project_id,
+    integrationId: row.integration_id,
+    externalId: row.external_id,
     key: row.key,
     title: row.title,
     status: row.status as DesignDecisionStatus,
@@ -107,6 +138,12 @@ function rowToDecision(row: DesignDecisionRow): DesignDecision {
     supersedesKey: row.supersedes_key,
     sourceLinks: stringArray(row.source_links),
     confluencePublishKey: row.confluence_publish_key,
+    sourceUrl: row.source_url,
+    sourceVersionNumber: row.source_version_number,
+    sourceUpdatedAt: row.source_updated_at,
+    lastSyncedAt: row.last_synced_at,
+    contentHash: row.content_hash,
+    deletedAt: row.deleted_at,
     decidedAt: row.decided_at,
     lastVerifiedAt: row.last_verified_at,
     createdBy: row.created_by,
@@ -173,6 +210,108 @@ export async function createDesignDecision(
   return decision;
 }
 
+export async function upsertSyncedDesignDecision(
+  db: Db,
+  input: SyncedDesignDecisionInput
+): Promise<DesignDecision> {
+  if (!input.externalId.trim()) throw new ValidationError('externalId is required', ['externalId is required']);
+  if (!input.key.trim()) throw new ValidationError('key is required', ['key is required']);
+  if (!input.title.trim()) throw new ValidationError('title is required', ['title is required']);
+  validateStatus(input.status);
+  validateType(input.decisionType);
+
+  const actor = input.actor ?? 'confluence-sync';
+  const sourceLinks = input.sourceUrl ? [input.sourceUrl] : [];
+  const res = await db.query<DesignDecisionRow>(
+    `INSERT INTO design_decisions (
+       project_id, integration_id, external_id, key, title, status, decision_type,
+       area_keys, context, decision, consequences, constraints, supersedes_key,
+       source_links, source_url, source_version_number, source_updated_at,
+       last_synced_at, content_hash, deleted_at, decided_at, last_verified_at,
+       created_by, updated_by
+     )
+     VALUES (
+       $1, $2, $3, $4, $5, $6, $7,
+       $8, $9, $10, $11, $12, $13,
+       $14, $15, $16, $17,
+       now(), $18, NULL, $19, now(),
+       $20, $20
+     )
+     ON CONFLICT (integration_id, external_id)
+       WHERE integration_id IS NOT NULL AND external_id IS NOT NULL
+     DO UPDATE
+       SET project_id = EXCLUDED.project_id,
+           key = EXCLUDED.key,
+           title = EXCLUDED.title,
+           status = EXCLUDED.status,
+           decision_type = EXCLUDED.decision_type,
+           area_keys = EXCLUDED.area_keys,
+           context = EXCLUDED.context,
+           decision = EXCLUDED.decision,
+           consequences = EXCLUDED.consequences,
+           constraints = EXCLUDED.constraints,
+           supersedes_key = EXCLUDED.supersedes_key,
+           source_links = EXCLUDED.source_links,
+           source_url = EXCLUDED.source_url,
+           source_version_number = EXCLUDED.source_version_number,
+           source_updated_at = EXCLUDED.source_updated_at,
+           last_synced_at = now(),
+           content_hash = EXCLUDED.content_hash,
+           deleted_at = NULL,
+           decided_at = CASE
+             WHEN EXCLUDED.status = 'accepted' AND design_decisions.decided_at IS NULL THEN EXCLUDED.decided_at
+             ELSE design_decisions.decided_at
+           END,
+           last_verified_at = now(),
+           updated_by = EXCLUDED.updated_by,
+           updated_at = now()
+     RETURNING *`,
+    [
+      input.projectId,
+      input.integrationId,
+      input.externalId,
+      input.key.trim(),
+      input.title.trim(),
+      input.status,
+      input.decisionType,
+      JSON.stringify(normalizeStringArray(input.areaKeys)),
+      input.context ?? '',
+      input.decision ?? '',
+      input.consequences ?? '',
+      input.constraints ?? '',
+      input.supersedesKey ?? null,
+      JSON.stringify(sourceLinks),
+      input.sourceUrl ?? null,
+      input.sourceVersionNumber ?? null,
+      input.sourceUpdatedAt ?? null,
+      input.contentHash,
+      input.status === 'accepted' ? (input.sourceUpdatedAt ?? new Date()) : null,
+      actor,
+    ]
+  );
+  return rowToDecision(res.rows[0]!);
+}
+
+export async function markMissingSyncedDesignDecisionsDeleted(
+  db: Db,
+  integrationId: string,
+  activeExternalIds: string[]
+): Promise<number> {
+  const res = await db.query<{ id: string }>(
+    `UPDATE design_decisions
+     SET deleted_at = now(),
+         last_synced_at = now(),
+         updated_at = now()
+     WHERE integration_id = $1
+       AND external_id IS NOT NULL
+       AND deleted_at IS NULL
+       AND NOT (external_id = ANY($2::text[]))
+     RETURNING id`,
+    [integrationId, activeExternalIds]
+  );
+  return res.rowCount ?? 0;
+}
+
 export async function listDesignDecisions(
   db: Db,
   projectIdOrSlug: string,
@@ -180,7 +319,7 @@ export async function listDesignDecisions(
 ): Promise<DesignDecision[]> {
   const projectId = await getProjectId(db, projectIdOrSlug);
   if (filter.status) validateStatus(filter.status);
-  const conditions = ['project_id = $1'];
+  const conditions = ['project_id = $1', 'deleted_at IS NULL'];
   const params: unknown[] = [projectId];
   let idx = 2;
 
@@ -216,6 +355,7 @@ export async function listDesignDecisions(
     `SELECT *
      FROM design_decisions
      WHERE project_id = $1
+       AND deleted_at IS NULL
        AND ($2::text IS NULL OR status = $2)
        AND ($3::text IS NULL OR area_keys ? $3)
        AND (
@@ -245,7 +385,7 @@ export async function getDesignDecision(
 ): Promise<DesignDecision | null> {
   const projectId = await getProjectId(db, projectIdOrSlug);
   const res = await db.query<DesignDecisionRow>(
-    'SELECT * FROM design_decisions WHERE project_id = $1 AND key = $2',
+    'SELECT * FROM design_decisions WHERE project_id = $1 AND key = $2 AND deleted_at IS NULL',
     [projectId, key]
   );
   return res.rows[0] ? rowToDecision(res.rows[0]) : null;

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import {
   finishRunWorkItem,
+  getProject,
   getRunById,
   getRunWorkItem,
   listRunItems,
@@ -57,14 +58,16 @@ export function registerRunRoutes(
     processPublishJobRefs,
   } = input;
 
-  app.get('/v1/runs', { preHandler: auth('runs:list') }, async (req) => {
+  app.get('/v1/runs', { preHandler: auth('runs:list') }, async (req, reply) => {
     const identity = getAuth(req);
-    const q = req.query as { status?: string; workflow?: string; task?: string };
+    const q = req.query as { status?: string; workflow?: string; task?: string; project?: string };
+    const projectId = await resolveRunProjectFilter(pool, identity, q.project, q.task, reply);
+    if (projectId === false) return;
     return listRunItems(pool, {
       status: q.status as RunStatus | undefined,
       workflow: q.workflow,
       taskKey: q.task,
-      projectId: identity.role === 'admin' ? null : identity.projectId,
+      projectId,
       capabilities: identity.role === 'worker' ? identity.capabilities : null,
     });
   });
@@ -183,4 +186,42 @@ export function registerRunRoutes(
       return mapError(e, reply);
     }
   });
+}
+
+async function resolveRunProjectFilter(
+  pool: Pool,
+  identity: AuthInfo,
+  projectIdOrSlug: string | undefined,
+  taskKey: string | undefined,
+  reply: FastifyReply,
+): Promise<string | null | false> {
+  if (identity.projectId) {
+    if (projectIdOrSlug) {
+      const requested = await getProject(pool, projectIdOrSlug);
+      if (!requested) {
+        err(reply, 404, 'not_found', `Project '${projectIdOrSlug}' not found`);
+        return false;
+      }
+      if (requested.id !== identity.projectId) {
+        err(reply, 403, 'forbidden', 'Token is not scoped to this project');
+        return false;
+      }
+    }
+    return identity.projectId;
+  }
+
+  if (!projectIdOrSlug) {
+    if (taskKey) {
+      err(reply, 400, 'bad_request', 'project is required when filtering runs by task');
+      return false;
+    }
+    return null;
+  }
+
+  const project = await getProject(pool, projectIdOrSlug);
+  if (!project) {
+    err(reply, 404, 'not_found', `Project '${projectIdOrSlug}' not found`);
+    return false;
+  }
+  return project.id;
 }

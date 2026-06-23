@@ -11,7 +11,7 @@ import { createPendingRun } from './runs.js';
  * If the state has onEnter.runWorkflow, inserts a pending run with dedup key.
  * Unique-violation (dedup hit) → swallow and return null.
  *
- * Config is stored in DB as camelCase (BoardConfig format).
+ * Config is stored in DB as camelCase (WorkflowConfig format).
  */
 export async function onStateEntered(
   tx: pg.PoolClient,

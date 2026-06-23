@@ -12,9 +12,9 @@
   <!-- Header -->
   <div id="header">
     <h1>AgentBoard</h1>
-    <div id="board-area">
-      <label for="board-selector">project</label>
-      <select id="board-selector" disabled>
+    <div id="project-area">
+      <label for="project-selector">project</label>
+      <select id="project-selector" disabled>
         <option value="">enter token to load projects</option>
       </select>
     </div>
@@ -36,6 +36,7 @@
     <div class="tab" data-tab="integrations">Integrations</div>
     <div class="tab active" data-tab="runs">Runs</div>
     <div class="tab" data-tab="tasks">Queues / Tasks</div>
+    <div class="tab" data-tab="memory">Memory</div>
     <div class="tab" data-tab="events">Events</div>
     <div class="tab" data-tab="config">Workflow</div>
   </div>
@@ -153,8 +154,35 @@
             <input id="integration-confluence-labels" type="text" placeholder="agentboard,dogfood">
           </label>
           <label>
-            <span>publish parent id</span>
-            <input id="integration-confluence-parent-id" type="text" placeholder="optional page id">
+            <span>adr sync</span>
+            <select id="integration-confluence-decision-sync">
+              <option value="true">true</option>
+              <option value="false">false</option>
+            </select>
+          </label>
+          <label>
+            <span>adr labels</span>
+            <input id="integration-confluence-decision-labels" type="text" placeholder="agentboard-adr">
+          </label>
+          <label>
+            <span>parent operating model</span>
+            <input id="integration-confluence-parent-operating" type="text" placeholder="00 page id">
+          </label>
+          <label>
+            <span>parent business docs</span>
+            <input id="integration-confluence-parent-business" type="text" placeholder="10 page id">
+          </label>
+          <label>
+            <span>parent runbooks</span>
+            <input id="integration-confluence-parent-runbooks" type="text" placeholder="20 page id">
+          </label>
+          <label>
+            <span>parent engineering</span>
+            <input id="integration-confluence-parent-engineering" type="text" placeholder="80 page id">
+          </label>
+          <label>
+            <span>parent decisions</span>
+            <input id="integration-confluence-parent-decisions" type="text" placeholder="90 page id">
           </label>
         </div>
       </div>
@@ -185,8 +213,50 @@
 
     <!-- Tasks / Queues -->
     <div id="tasks-panel" class="panel">
-      <div id="board-columns">
+      <div id="workflow-columns">
         <div class="empty-msg">Loading…</div>
+      </div>
+    </div>
+
+    <!-- Memory -->
+    <div id="memory-panel" class="panel">
+      <div id="memory-error" style="display:none"></div>
+      <div class="memory-layout">
+        <section>
+          <div class="section-title">Docs</div>
+          <div class="memory-tools">
+            <input id="memory-doc-search" type="text" placeholder="search docs">
+            <button id="memory-doc-search-button">Search</button>
+          </div>
+          <table>
+            <thead><tr><th>Title</th><th>Space</th><th>Score</th><th>Source</th></tr></thead>
+            <tbody id="memory-docs-tbody"><tr><td colspan="4" class="empty-msg">Loading…</td></tr></tbody>
+          </table>
+          <pre id="memory-doc-detail" class="memory-detail">Select a doc row.</pre>
+        </section>
+        <section>
+          <div class="section-title">Decisions</div>
+          <table>
+            <thead><tr><th>Key</th><th>Status</th><th>Type</th><th>Areas</th><th>Source</th></tr></thead>
+            <tbody id="memory-decisions-tbody"><tr><td colspan="5" class="empty-msg">Loading…</td></tr></tbody>
+          </table>
+          <pre id="memory-decision-detail" class="memory-detail">Select a decision row.</pre>
+        </section>
+        <section>
+          <div class="section-title">Run Evidence</div>
+          <table>
+            <thead><tr><th>Run</th><th>Sources</th><th>Evidence</th><th>Created</th></tr></thead>
+            <tbody id="memory-evidence-tbody"><tr><td colspan="4" class="empty-msg">Loading…</td></tr></tbody>
+          </table>
+          <pre id="memory-evidence-detail" class="memory-detail">Select a run evidence row.</pre>
+        </section>
+        <section>
+          <div class="section-title">Sync Health</div>
+          <table>
+            <thead><tr><th>Type</th><th>Severity</th><th>Page</th><th>Message</th><th>Last Seen</th></tr></thead>
+            <tbody id="memory-issues-tbody"><tr><td colspan="5" class="empty-msg">Loading…</td></tr></tbody>
+          </table>
+        </section>
       </div>
     </div>
 

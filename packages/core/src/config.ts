@@ -64,7 +64,7 @@ const AdaptersSchema = z.object({
   jira: JiraAdapterConfigSchema.optional(),
 }).strict();
 
-const BoardDslSchema = z.object({
+const WorkflowDslSchema = z.object({
   name: z.string(),
   initial_state: z.string(),
   done_state: z.string(),
@@ -74,7 +74,7 @@ const BoardDslSchema = z.object({
 
 // ---- TypeScript types (camelCase) ----
 
-export interface BoardConfig {
+export interface WorkflowConfig {
   name: string;
   initialState: string;
   doneState: string;
@@ -117,7 +117,7 @@ export interface ValidationResult {
   valid: boolean;
   errors: string[];
   warnings: string[];
-  config?: BoardConfig;
+  config?: WorkflowConfig;
 }
 
 // ---- Conversion helpers ----
@@ -148,13 +148,13 @@ function convertStateConfig(raw: z.infer<typeof StateConfigSchema>): StateConfig
   return result;
 }
 
-function convertDslToConfig(raw: z.infer<typeof BoardDslSchema>): BoardConfig {
+function convertDslToConfig(raw: z.infer<typeof WorkflowDslSchema>): WorkflowConfig {
   const states: Record<string, StateConfig> = {};
   for (const [id, state] of Object.entries(raw.states)) {
     states[id] = convertStateConfig(state);
   }
 
-  const config: BoardConfig = {
+  const config: WorkflowConfig = {
     name: raw.name,
     initialState: raw.initial_state,
     doneState: raw.done_state,
@@ -176,7 +176,7 @@ function convertDslToConfig(raw: z.infer<typeof BoardDslSchema>): BoardConfig {
 
 // ---- Graph reachability ----
 
-function reachableFrom(config: BoardConfig, startState: string): Set<string> {
+function reachableFrom(config: WorkflowConfig, startState: string): Set<string> {
   const visited = new Set<string>();
   const queue = [startState];
   while (queue.length > 0) {
@@ -191,13 +191,13 @@ function reachableFrom(config: BoardConfig, startState: string): Set<string> {
   return visited;
 }
 
-function hasAnyOpenState(config: BoardConfig): boolean {
+function hasAnyOpenState(config: WorkflowConfig): boolean {
   return Object.values(config.states).some(
     s => !s.exit?.to && (!s.transitions || s.transitions.length === 0)
   );
 }
 
-function hasPathToDone(config: BoardConfig): boolean {
+function hasPathToDone(config: WorkflowConfig): boolean {
   // If the initial_state itself is open (no declared transitions/exit), it acts
   // as a general queue entry point and can reach any state, including done.
   const initialState = config.states[config.initialState];
@@ -226,7 +226,7 @@ export function parseConfig(yamlSource: string): ValidationResult {
   }
 
   // 2. Schema validation
-  const parsed = BoardDslSchema.safeParse(raw);
+  const parsed = WorkflowDslSchema.safeParse(raw);
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
       errors.push(`Schema error at ${issue.path.join('.')}: ${issue.message}`);
@@ -330,7 +330,7 @@ export function parseConfig(yamlSource: string): ValidationResult {
 
 // ---- allowedTransitions ----
 
-export function allowedTransitions(config: BoardConfig, fromState: string): string[] | 'any' {
+export function allowedTransitions(config: WorkflowConfig, fromState: string): string[] | 'any' {
   const state = config.states[fromState];
   if (!state) return 'any';
 

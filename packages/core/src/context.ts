@@ -1,6 +1,7 @@
 import type { Db, ContextDoc } from './types.js';
 import { ConflictError, NotFoundError } from './errors.js';
 import { appendEvent } from './events.js';
+import { getProjectTask, type ProjectTaskRef } from './tasks.js';
 
 const VERSION_INSERT_ATTEMPTS = 5;
 
@@ -22,15 +23,11 @@ function rowToContextDoc(row: {
 
 export async function attachContext(
   db: Db,
-  taskKey: string,
+  taskLookup: ProjectTaskRef,
   doc: { name: string; content: string; createdBy: string }
 ): Promise<ContextDoc> {
-  const taskRes = await db.query<{ id: string; project_id: string }>(
-    'SELECT id, project_id FROM tasks WHERE key = $1',
-    [taskKey]
-  );
-  if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${taskKey}' not found`);
-  const task = taskRes.rows[0]!;
+  const task = await getProjectTask(db, taskLookup);
+  if (!task) throw new NotFoundError(taskNotFoundMessage(taskLookup));
 
   for (let attempt = 0; attempt < VERSION_INSERT_ATTEMPTS; attempt++) {
     const versionRes = await db.query<{ max: number | null }>(
@@ -51,7 +48,7 @@ export async function attachContext(
 
       await appendEvent(db, {
         type: 'context.attached',
-        projectId: task.project_id,
+        projectId: task.projectId,
         taskId: task.id,
         actor: doc.createdBy,
         payload: { name: doc.name, version: nextVersion },
@@ -66,13 +63,9 @@ export async function attachContext(
   throw new ConflictError(`Could not attach context '${doc.name}' after concurrent version conflicts`);
 }
 
-export async function getContext(db: Db, taskKey: string): Promise<ContextDoc[]> {
-  const taskRes = await db.query<{ id: string }>(
-    'SELECT id FROM tasks WHERE key = $1',
-    [taskKey]
-  );
-  if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${taskKey}' not found`);
-  const taskId = taskRes.rows[0]!.id;
+export async function getContext(db: Db, taskLookup: ProjectTaskRef): Promise<ContextDoc[]> {
+  const task = await getProjectTask(db, taskLookup);
+  if (!task) throw new NotFoundError(taskNotFoundMessage(taskLookup));
 
   // Latest version per name
   const res = await db.query<{
@@ -82,10 +75,14 @@ export async function getContext(db: Db, taskKey: string): Promise<ContextDoc[]>
      FROM context_docs
      WHERE task_id = $1
      ORDER BY name, version DESC`,
-    [taskId]
+    [task.id]
   );
 
   return res.rows.map(rowToContextDoc);
+}
+
+function taskNotFoundMessage(taskLookup: ProjectTaskRef): string {
+  return `Task '${taskLookup.taskKey}' not found in project '${taskLookup.projectId}'`;
 }
 
 function isUniqueViolation(err: unknown): boolean {

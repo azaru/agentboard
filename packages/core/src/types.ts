@@ -14,7 +14,7 @@ export interface ProjectTemplate {
   key: string;
   name: string;
   description: string;
-  defaultConfig: import('./config.js').BoardConfig;
+  defaultConfig: import('./config.js').WorkflowConfig;
 }
 
 export interface Project {
@@ -23,7 +23,7 @@ export interface Project {
   name: string;
   slug: string;
   templateKey: string | null;
-  config: import('./config.js').BoardConfig;
+  config: import('./config.js').WorkflowConfig;
   configYaml: string;
   createdAt: Date;
   updatedAt: Date;
@@ -78,7 +78,7 @@ export interface EnabledProjectIntegration extends ProjectIntegration {
     slug: string;
     name: string;
     organizationId: string;
-    config: import('./config.js').BoardConfig;
+    config: import('./config.js').WorkflowConfig;
   };
 }
 
@@ -102,7 +102,7 @@ export interface Run {
   id: string;
   taskId: string;
   /** Joined from tasks table when available (listRuns). */
-  task?: { key: string; projectId?: string };
+  task?: { key: string; projectId: string };
   workflow: string;
   dedupKey: string | null;
   status: RunStatus;
@@ -252,6 +252,8 @@ export type DesignDecisionType = 'product' | 'architecture' | 'workflow' | 'adap
 export interface DesignDecision {
   id: string;
   projectId: string;
+  integrationId: string | null;
+  externalId: string | null;
   key: string;
   title: string;
   status: DesignDecisionStatus;
@@ -264,6 +266,12 @@ export interface DesignDecision {
   supersedesKey: string | null;
   sourceLinks: string[];
   confluencePublishKey: string | null;
+  sourceUrl: string | null;
+  sourceVersionNumber: number | null;
+  sourceUpdatedAt: Date | null;
+  lastSyncedAt: Date | null;
+  contentHash: string | null;
+  deletedAt: Date | null;
   decidedAt: Date | null;
   lastVerifiedAt: Date | null;
   createdBy: string;
@@ -285,6 +293,43 @@ export interface ContextEvidenceCacheEntry {
   metadata: Record<string, unknown>;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export type DocumentationSyncIssueSourceType = 'documentation' | 'decision';
+export type DocumentationSyncIssueSeverity = 'warning' | 'error';
+
+export interface DocumentationSyncIssue {
+  id: string;
+  projectId: string;
+  integrationId: string;
+  externalId: string;
+  sourceType: DocumentationSyncIssueSourceType;
+  severity: DocumentationSyncIssueSeverity;
+  message: string;
+  details: Record<string, unknown>;
+  lastSeenAt: Date;
+  resolvedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface RunContextEvidenceSnapshot {
+  id: string;
+  projectId: string;
+  runId: string;
+  taskId: string;
+  sourceKeys: string[];
+  evidence: ContextEvidence[];
+  documentation: Array<{
+    id: string;
+    title: string;
+    url: string;
+    spaceKey: string;
+    score: number;
+    content: string;
+  }>;
+  metadata: Record<string, unknown>;
+  createdAt: Date;
 }
 
 export type WorkflowActionStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped';

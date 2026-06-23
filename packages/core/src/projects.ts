@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import type { BoardConfig } from './config.js';
+import type { WorkflowConfig } from './config.js';
 import type {
   Db,
   Organization,
@@ -16,7 +16,7 @@ import { ensureDefaultAgentProfiles } from './agentProfiles.js';
 
 const DEFAULT_ORG_SLUG = 'default';
 
-const SOFTWARE_TEAM_TEMPLATE_CONFIG: BoardConfig = {
+const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
   name: 'software-team',
   initialState: 'intake',
   doneState: 'done',
@@ -114,8 +114,8 @@ const PROJECT_TEMPLATES: ProjectTemplate[] = [
   },
 ];
 
-function cloneConfig(config: BoardConfig): BoardConfig {
-  return JSON.parse(JSON.stringify(config)) as BoardConfig;
+function cloneConfig(config: WorkflowConfig): WorkflowConfig {
+  return JSON.parse(JSON.stringify(config)) as WorkflowConfig;
 }
 
 function slugify(value: string): string {
@@ -169,7 +169,7 @@ function rowToProject(row: {
     name: row.name,
     slug: row.slug,
     templateKey: row.template_key,
-    config: row.config as BoardConfig,
+    config: row.config as WorkflowConfig,
     configYaml: row.config_yaml,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -225,7 +225,7 @@ function rowToEnabledIntegration(row: {
       slug: row.project_slug,
       name: row.project_name,
       organizationId: row.organization_id,
-      config: row.project_config as BoardConfig,
+      config: row.project_config as WorkflowConfig,
     },
   };
 }
@@ -267,7 +267,7 @@ export async function createProject(
     slug?: string;
     organizationId?: string;
     templateKey?: string;
-    config?: BoardConfig;
+    config?: WorkflowConfig;
   }
 ): Promise<Project> {
   const doCreate = async (tx: pg.PoolClient): Promise<Project> => {

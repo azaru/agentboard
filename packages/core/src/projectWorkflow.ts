@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import type { Db } from './types.js';
-import type { BoardConfig } from './config.js';
+import type { WorkflowConfig } from './config.js';
 import { parseConfig } from './config.js';
 import { ValidationError, MigrationNeededError, NotFoundError } from './errors.js';
 import { appendEvent } from './events.js';
@@ -9,7 +9,7 @@ import { getProject } from './projects.js';
 
 export interface ProjectWorkflow {
   projectId: string;
-  config: BoardConfig;
+  config: WorkflowConfig;
   configYaml: string;
   nextTaskSeq: number;
 }
@@ -22,7 +22,7 @@ function rowToWorkflow(row: {
 }): ProjectWorkflow {
   return {
     projectId: row.project_id,
-    config: row.config as BoardConfig,
+    config: row.config as WorkflowConfig,
     configYaml: row.config_yaml,
     nextTaskSeq: row.next_task_seq,
   };
@@ -48,7 +48,7 @@ export async function getProjectWorkflow(
 }
 
 // Re-apply a workflow definition to a project, migrating tasks out of any state
-// that the new config removes. Replaces the board-era applyBoardConfig.
+// that the new config removes.
 export async function applyProjectConfig(
   db: Db,
   projectIdOrSlug: string,

@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { createPool, migrate, parseConfig,
   createTaskForProject, listProjectTasks, moveProjectTask, claimNextProjectTask,
-  addComment, listRuns, createRun,
-  startRun, finishRun, getTask, getTaskByExternal, attachContext,
+  claimProjectTask, releaseProjectTask, completeProjectTask,
+  addComment, listComments, listRuns, createRun,
+  startRun, finishRun, getProjectTask, getTaskByExternal, attachContext, getContext,
   applyProjectConfig, getProjectWorkflow,
   createProject, createProjectIntegration, getProject, listProjectIntegrations,
   listEnabledProjectIntegrationsByProvider, listProjects, listProjectTemplates, updateProjectIntegration,
@@ -10,16 +11,19 @@ import { createPool, migrate, parseConfig,
   createProjectWithIntegrations,
   createDesignDecision, getDesignDecision, listDesignDecisions, updateDesignDecision,
   ConflictError, NotFoundError, ValidationError } from './index.js';
-import { claimTask, moveTask, releaseTask } from './tasks.js';
 import type pg from 'pg';
 
 const DB_URL = process.env['DATABASE_URL'];
+const taskRef = (task: { projectId: string; key: string }) => ({
+  projectId: task.projectId,
+  taskKey: task.key,
+});
 
 describe.skipIf(!DB_URL)('core integration tests', () => {
   let pool: pg.Pool;
 
-  const BOARD_YAML = `
-name: test-board
+  const WORKFLOW_YAML = `
+name: test-project
 initial_state: backlog
 done_state: done
 
@@ -48,7 +52,14 @@ states:
     await pool.end();
   });
 
-  const TEST_SLUGS = ['test-board', 'saas-project', 'saas-apply-project', 'provisioned-project'];
+  const TEST_SLUGS = [
+    'test-project',
+    'saas-project',
+    'saas-apply-project',
+    'provisioned-project',
+    'scoped-keys-a',
+    'scoped-keys-b',
+  ];
 
   beforeEach(async () => {
     // Clean up test data before each test (tasks reference projects without cascade)
@@ -59,7 +70,7 @@ states:
     await pool.query(`DELETE FROM events WHERE project_id IN (SELECT id FROM projects WHERE slug = ANY($1))`, [TEST_SLUGS]);
     await pool.query(`DELETE FROM tasks WHERE project_id IN (SELECT id FROM projects WHERE slug = ANY($1))`, [TEST_SLUGS]);
     await pool.query(`DELETE FROM projects WHERE slug = ANY($1)`, [TEST_SLUGS]);
-    await createProject(pool, { name: 'test-board', config: parseConfig(BOARD_YAML).config! });
+    await createProject(pool, { name: 'test-project', config: parseConfig(WORKFLOW_YAML).config! });
   });
 
   // ---- migrate idempotency ----
@@ -80,9 +91,9 @@ states:
 
   it('beforeEach provisions the internal project workflow', async () => {
     const projects = await listProjects(pool);
-    const project = projects.find(p => p.slug === 'test-board');
+    const project = projects.find(p => p.slug === 'test-project');
     expect(project).toBeDefined();
-    expect(project!.name).toBe('test-board');
+    expect(project!.name).toBe('test-project');
     expect(project!.config.initialState).toBe('backlog');
   });
 
@@ -211,18 +222,100 @@ states:
     });
 
     const projectATasks = await listProjectTasks(pool, projectA.id);
-    expect(projectATasks.map(task => task.key)).toEqual([taskA.key]);
-    expect(projectATasks.map(task => task.key)).not.toContain(taskB.key);
+    expect(projectATasks.map(task => task.id)).toEqual([taskA.id]);
+    expect(projectATasks.map(task => task.id)).not.toContain(taskB.id);
 
     const moved = await moveProjectTask(pool, projectA.id, taskA.key, 'clarify-business', 'tester');
     expect(moved.state).toBe('clarify-business');
     await expect(
-      moveProjectTask(pool, projectB.id, taskA.key, 'clarify-business', 'tester')
+      moveProjectTask(pool, projectB.id, 'missing-task-key', 'clarify-business', 'tester')
     ).rejects.toBeInstanceOf(NotFoundError);
 
     const claimed = await claimNextProjectTask(pool, projectB.slug, 'intake', 'worker-a');
     expect(claimed?.key).toBe(taskB.key);
     expect(claimed?.claimedBy).toBe('worker-a');
+  });
+
+  it('allocates duplicate project-local task keys and scopes operations by project', async () => {
+    const projectA = await createProject(pool, {
+      name: 'Scoped Keys A',
+      config: parseConfig(WORKFLOW_YAML).config!,
+    });
+    const projectB = await createProject(pool, {
+      name: 'Scoped Keys B',
+      config: parseConfig(WORKFLOW_YAML).config!,
+    });
+
+    const taskA = await createTaskForProject(pool, projectA.id, {
+      title: 'Project A duplicate key',
+      state: 'backlog',
+      actor: 'tester',
+    });
+    const taskB = await createTaskForProject(pool, projectB.id, {
+      title: 'Project B duplicate key',
+      state: 'backlog',
+      actor: 'tester',
+    });
+
+    expect(taskA.key).toBe('1');
+    expect(taskB.key).toBe('1');
+    expect((await getProjectTask(pool, { projectId: projectA.id, taskKey: '1' }))?.id).toBe(taskA.id);
+    expect((await getProjectTask(pool, { projectId: projectB.id, taskKey: '1' }))?.id).toBe(taskB.id);
+
+    await addComment(pool, { projectId: projectA.id, taskKey: '1' }, {
+      author: 'alice',
+      body: 'A comment',
+    });
+    await addComment(pool, { projectId: projectB.id, taskKey: '1' }, {
+      author: 'bob',
+      body: 'B comment',
+    });
+    expect((await listComments(pool, { projectId: projectA.id, taskKey: '1' })).map(comment => comment.body))
+      .toEqual(['A comment']);
+    expect((await listComments(pool, { projectId: projectB.id, taskKey: '1' })).map(comment => comment.body))
+      .toEqual(['B comment']);
+
+    await attachContext(pool, { projectId: projectA.id, taskKey: '1' }, {
+      name: 'notes.md',
+      content: 'A notes',
+      createdBy: 'alice',
+    });
+    await attachContext(pool, { projectId: projectB.id, taskKey: '1' }, {
+      name: 'notes.md',
+      content: 'B notes',
+      createdBy: 'bob',
+    });
+    expect((await getContext(pool, { projectId: projectA.id, taskKey: '1' }))[0]!.content).toBe('A notes');
+    expect((await getContext(pool, { projectId: projectB.id, taskKey: '1' }))[0]!.content).toBe('B notes');
+
+    const runA = await createRun(pool, {
+      projectId: projectA.id,
+      taskKey: '1',
+      workflow: 'implement',
+    });
+    const runB = await createRun(pool, {
+      projectId: projectB.id,
+      taskKey: '1',
+      workflow: 'implement',
+    });
+    expect(runA).not.toBeNull();
+    expect(runB).not.toBeNull();
+    expect((await listRuns(pool, { projectId: projectA.id, taskKey: '1' })).map(run => run.id))
+      .toEqual([runA!.id]);
+    expect((await listRuns(pool, { projectId: projectB.id, taskKey: '1' })).map(run => run.id))
+      .toEqual([runB!.id]);
+
+    const claimedA = await claimProjectTask(pool, { projectId: projectA.id, taskKey: '1' }, 'worker-a');
+    const claimedB = await claimProjectTask(pool, { projectId: projectB.id, taskKey: '1' }, 'worker-b');
+    expect(claimedA.claimedBy).toBe('worker-a');
+    expect(claimedB.claimedBy).toBe('worker-b');
+
+    const releasedA = await releaseProjectTask(pool, { projectId: projectA.id, taskKey: '1' }, 'worker-a');
+    expect(releasedA.claimedBy).toBeNull();
+
+    const doneB = await completeProjectTask(pool, { projectId: projectB.id, taskKey: '1' }, 'worker-b');
+    expect(doneB.state).toBe('done');
+    expect((await getProjectTask(pool, { projectId: projectA.id, taskKey: '1' }))?.state).toBe('backlog');
   });
 
   it('allows the same provider external id in different projects', async () => {
@@ -313,13 +406,13 @@ states:
 
   // ---- createTask fires trigger run exactly once on state with on_enter.run_workflow ----
   it('createTask into a state with on_enter fires trigger exactly once', async () => {
-    const task = await createTaskForProject(pool, 'test-board', {
+    const task = await createTaskForProject(pool, 'test-project', {
       title: 'Test task',
       state: 'in-progress', // has on_enter.run_workflow: implement
     });
     expect(task.state).toBe('in-progress');
 
-    const runs = await listRuns(pool, { taskKey: task.key });
+    const runs = await listRuns(pool, taskRef(task));
     expect(runs).toHaveLength(1);
     expect(runs[0]!.workflow).toBe('implement');
     expect(runs[0]!.status).toBe('pending');
@@ -327,15 +420,15 @@ states:
   });
 
   it('createTask rejects an undeclared explicit state', async () => {
-    await expect(createTaskForProject(pool, 'test-board', {
+    await expect(createTaskForProject(pool, 'test-project', {
       title: 'Invalid state task',
       state: 'not-declared',
     })).rejects.toBeInstanceOf(ValidationError);
   });
 
   it('createTask with default initial state still works and fires initial-state trigger', async () => {
-    await applyProjectConfig(pool, 'test-board', `
-name: test-board
+    await applyProjectConfig(pool, 'test-project', `
+name: test-project
 initial_state: in-progress
 done_state: done
 
@@ -347,36 +440,36 @@ states:
   done: {}
 `);
 
-    const task = await createTaskForProject(pool, 'test-board', {
+    const task = await createTaskForProject(pool, 'test-project', {
       title: 'Default trigger task',
     });
 
     expect(task.state).toBe('in-progress');
-    const runs = await listRuns(pool, { taskKey: task.key });
+    const runs = await listRuns(pool, taskRef(task));
     expect(runs).toHaveLength(1);
     expect(runs[0]!.workflow).toBe('implement');
   });
 
-  // ---- moveTask fires trigger run with different dedup key per state change ----
-  it('moveTask twice via two state changes produces distinct dedup keys', async () => {
-    const task = await createTaskForProject(pool, 'test-board', { title: 'Move test', state: 'backlog' });
+  // ---- moveProjectTask fires trigger run with different dedup key per state change ----
+  it('moveProjectTask twice via two state changes produces distinct dedup keys', async () => {
+    const task = await createTaskForProject(pool, 'test-project', { title: 'Move test', state: 'backlog' });
     // No trigger on backlog (no on_enter.run_workflow)
-    const runsAfterCreate = await listRuns(pool, { taskKey: task.key });
+    const runsAfterCreate = await listRuns(pool, taskRef(task));
     expect(runsAfterCreate).toHaveLength(0);
 
     // Move to in-progress (has on_enter.run_workflow: implement)
-    const moved1 = await moveTask(pool, task.key, 'in-progress', 'tester');
+    const moved1 = await moveProjectTask(pool, task.projectId, task.key, 'in-progress', 'tester');
     expect(moved1.state).toBe('in-progress');
 
-    const runsAfterMove1 = await listRuns(pool, { taskKey: task.key });
+    const runsAfterMove1 = await listRuns(pool, taskRef(task));
     expect(runsAfterMove1).toHaveLength(1);
     const dedupKey1 = runsAfterMove1[0]!.dedupKey!;
 
     // Move back to backlog, then in-progress again → new event id → new dedup key
-    await moveTask(pool, task.key, 'backlog', 'tester');
-    await moveTask(pool, task.key, 'in-progress', 'tester');
+    await moveProjectTask(pool, task.projectId, task.key, 'backlog', 'tester');
+    await moveProjectTask(pool, task.projectId, task.key, 'in-progress', 'tester');
 
-    const runsAfterMove2 = await listRuns(pool, { taskKey: task.key });
+    const runsAfterMove2 = await listRuns(pool, taskRef(task));
     expect(runsAfterMove2).toHaveLength(2);
     const dedupKey2 = runsAfterMove2.find(r => r.dedupKey !== dedupKey1)!.dedupKey!;
     expect(dedupKey1).not.toBe(dedupKey2);
@@ -384,10 +477,11 @@ states:
 
   // ---- Replaying the SAME dedup key → null (no duplicate run) ----
   it('createRun with duplicate dedup key returns null', async () => {
-    const task = await createTaskForProject(pool, 'test-board', { title: 'Dedup test', state: 'backlog' });
+    const task = await createTaskForProject(pool, 'test-project', { title: 'Dedup test', state: 'backlog' });
     const dedupKey = `${task.id}:event-123:implement`;
 
     const run1 = await createRun(pool, {
+      projectId: task.projectId,
       taskKey: task.key,
       workflow: 'implement',
       dedupKey,
@@ -395,6 +489,7 @@ states:
     expect(run1).not.toBeNull();
 
     const run2 = await createRun(pool, {
+      projectId: task.projectId,
       taskKey: task.key,
       workflow: 'implement',
       dedupKey, // same key
@@ -405,15 +500,16 @@ states:
   // ---- onStateEntered trigger replays are deduped ----
   it('trigger policy dedup: moving to the same state via a replayed event fires run only once', async () => {
     // Simulate: create a run manually with the same dedup key that policy would use
-    const task = await createTaskForProject(pool, 'test-board', { title: 'Policy dedup', state: 'backlog' });
+    const task = await createTaskForProject(pool, 'test-project', { title: 'Policy dedup', state: 'backlog' });
     // Move to in-progress (fires trigger, creates run with dedupKey = task.id:event.id:implement)
-    await moveTask(pool, task.key, 'in-progress', 'tester');
-    const runsBefore = await listRuns(pool, { taskKey: task.key });
+    await moveProjectTask(pool, task.projectId, task.key, 'in-progress', 'tester');
+    const runsBefore = await listRuns(pool, taskRef(task));
     expect(runsBefore).toHaveLength(1);
     const existingDedupKey = runsBefore[0]!.dedupKey!;
 
     // Attempt to manually create a run with the same dedup key → should return null
     const dupRun = await createRun(pool, {
+      projectId: task.projectId,
       taskKey: task.key,
       workflow: 'implement',
       dedupKey: existingDedupKey,
@@ -421,20 +517,20 @@ states:
     expect(dupRun).toBeNull();
 
     // Only 1 run total
-    const runsAfter = await listRuns(pool, { taskKey: task.key });
+    const runsAfter = await listRuns(pool, taskRef(task));
     expect(runsAfter).toHaveLength(1);
   });
 
   // ---- claimNext concurrency: two parallel claims get different tasks ----
   it('claimNext concurrent: two workers get different tasks', async () => {
     // Create two tasks in backlog (no trigger)
-    await createTaskForProject(pool, 'test-board', { title: 'Task A', state: 'backlog' });
-    await createTaskForProject(pool, 'test-board', { title: 'Task B', state: 'backlog' });
+    await createTaskForProject(pool, 'test-project', { title: 'Task A', state: 'backlog' });
+    await createTaskForProject(pool, 'test-project', { title: 'Task B', state: 'backlog' });
 
     // Two concurrent claim attempts
     const [claimed1, claimed2] = await Promise.all([
-      claimNextProjectTask(pool, 'test-board', 'backlog', 'worker-1', 3600),
-      claimNextProjectTask(pool, 'test-board', 'backlog', 'worker-2', 3600),
+      claimNextProjectTask(pool, 'test-project', 'backlog', 'worker-1', 3600),
+      claimNextProjectTask(pool, 'test-project', 'backlog', 'worker-2', 3600),
     ]);
 
     expect(claimed1).not.toBeNull();
@@ -447,16 +543,16 @@ states:
 
   // ---- claimNext returns null on empty queue ----
   it('claimNext returns null when queue is empty', async () => {
-    const result = await claimNextProjectTask(pool, 'test-board', 'backlog', 'worker-1');
+    const result = await claimNextProjectTask(pool, 'test-project', 'backlog', 'worker-1');
     expect(result).toBeNull();
   });
 
   // ---- Lease expiry reclaim ----
   it('expired lease allows reclaim by another worker', async () => {
-    await createTaskForProject(pool, 'test-board', { title: 'Lease test', state: 'backlog' });
+    await createTaskForProject(pool, 'test-project', { title: 'Lease test', state: 'backlog' });
 
     // Claim with 1 second TTL
-    const claimed = await claimNextProjectTask(pool, 'test-board', 'backlog', 'worker-1', 1);
+    const claimed = await claimNextProjectTask(pool, 'test-project', 'backlog', 'worker-1', 1);
     expect(claimed).not.toBeNull();
 
     // Manually expire the lease
@@ -466,7 +562,7 @@ states:
     );
 
     // Another worker can claim it
-    const reclaimed = await claimNextProjectTask(pool, 'test-board', 'backlog', 'worker-2', 3600);
+    const reclaimed = await claimNextProjectTask(pool, 'test-project', 'backlog', 'worker-2', 3600);
     expect(reclaimed).not.toBeNull();
     expect(reclaimed!.id).toBe(claimed!.id);
     expect(reclaimed!.claimedBy).toBe('worker-2');
@@ -474,11 +570,12 @@ states:
 
   // ---- waiting_on_human resume on comment ----
   it('adding a comment on a task with waiting_on_human run creates a new run', async () => {
-    // Need a board with on_enter.run_workflow to have a run to put in waiting_on_human
-    const task = await createTaskForProject(pool, 'test-board', { title: 'WOH task', state: 'backlog' });
+    // Need a workflow with on_enter.run_workflow to have a run to put in waiting_on_human
+    const task = await createTaskForProject(pool, 'test-project', { title: 'WOH task', state: 'backlog' });
 
     // Create a run manually and set it to waiting_on_human
     const run = await createRun(pool, {
+      projectId: task.projectId,
       taskKey: task.key,
       workflow: 'implement',
     });
@@ -491,12 +588,12 @@ states:
     );
 
     // Add a comment → should resume (create new run)
-    await addComment(pool, task.key, {
+    await addComment(pool, taskRef(task), {
       author: 'human-user',
       body: 'Here is my answer',
     });
 
-    const runs = await listRuns(pool, { taskKey: task.key });
+    const runs = await listRuns(pool, taskRef(task));
     expect(runs).toHaveLength(2);
     const resumeRun = runs.find(r => r.id !== run!.id);
     expect(resumeRun).toBeDefined();
@@ -506,25 +603,25 @@ states:
     expect((resumeRun!.workflowConfig as Record<string, unknown>)?.['resume_from']).toBe(run!.id);
   });
 
-  // ---- releaseTask ownership: non-owner cannot release another worker's lease ----
-  it('releaseTask throws ConflictError when caller does not own the lease', async () => {
-    await createTaskForProject(pool, 'test-board', { title: 'Ownership test', state: 'backlog' });
-    const claimed = await claimNextProjectTask(pool, 'test-board', 'backlog', 'worker-a', 3600);
+  // ---- releaseProjectTask ownership: non-owner cannot release another worker's lease ----
+  it('releaseProjectTask throws ConflictError when caller does not own the lease', async () => {
+    await createTaskForProject(pool, 'test-project', { title: 'Ownership test', state: 'backlog' });
+    const claimed = await claimNextProjectTask(pool, 'test-project', 'backlog', 'worker-a', 3600);
     expect(claimed).not.toBeNull();
 
-    await expect(releaseTask(pool, claimed!.key, 'worker-b')).rejects.toBeInstanceOf(ConflictError);
+    await expect(releaseProjectTask(pool, taskRef(claimed!), 'worker-b')).rejects.toBeInstanceOf(ConflictError);
 
     // Original owner can still release
-    await expect(releaseTask(pool, claimed!.key, 'worker-a')).resolves.toBeDefined();
+    await expect(releaseProjectTask(pool, taskRef(claimed!), 'worker-a')).resolves.toBeDefined();
   });
 
-  // ---- claimTask is atomic: concurrent claims by two workers → only one succeeds ----
-  it('claimTask: concurrent claims — second caller gets ConflictError', async () => {
-    const task = await createTaskForProject(pool, 'test-board', { title: 'Atomic claim', state: 'backlog' });
+  // ---- claimProjectTask is atomic: concurrent claims by two workers -> only one succeeds ----
+  it('claimProjectTask: concurrent claims - second caller gets ConflictError', async () => {
+    const task = await createTaskForProject(pool, 'test-project', { title: 'Atomic claim', state: 'backlog' });
 
     const [r1, r2] = await Promise.allSettled([
-      claimTask(pool, task.key, 'worker-x', 3600),
-      claimTask(pool, task.key, 'worker-y', 3600),
+      claimProjectTask(pool, taskRef(task), 'worker-x', 3600),
+      claimProjectTask(pool, taskRef(task), 'worker-y', 3600),
     ]);
 
     const successes = [r1, r2].filter((r) => r.status === 'fulfilled');
@@ -536,16 +633,16 @@ states:
 
   // ---- waiting_on_human dedup ----
   it('adding comment twice with the same external_id is deduped (null on second)', async () => {
-    const task = await createTaskForProject(pool, 'test-board', { title: 'Dedup comment', state: 'backlog' });
+    const task = await createTaskForProject(pool, 'test-project', { title: 'Dedup comment', state: 'backlog' });
 
-    const c1 = await addComment(pool, task.key, {
+    const c1 = await addComment(pool, taskRef(task), {
       author: 'user',
       body: 'First',
       externalId: 'jira-comment-1',
     });
     expect(c1).not.toBeNull();
 
-    const c2 = await addComment(pool, task.key, {
+    const c2 = await addComment(pool, taskRef(task), {
       author: 'user',
       body: 'First',
       externalId: 'jira-comment-1', // same external id
@@ -554,12 +651,12 @@ states:
   });
 
   it('applyProjectConfig with partial migrate map fails without moving tasks or config', async () => {
-    const waiting = await createTaskForProject(pool, 'test-board', { title: 'Waiting orphan', state: 'waiting' });
-    const progress = await createTaskForProject(pool, 'test-board', { title: 'Progress orphan', state: 'in-progress' });
-    const beforeBoard = await getProjectWorkflow(pool, 'test-board');
+    const waiting = await createTaskForProject(pool, 'test-project', { title: 'Waiting orphan', state: 'waiting' });
+    const progress = await createTaskForProject(pool, 'test-project', { title: 'Progress orphan', state: 'in-progress' });
+    const beforeWorkflow = await getProjectWorkflow(pool, 'test-project');
 
     const newYaml = `
-name: test-board
+name: test-project
 initial_state: backlog
 done_state: done
 
@@ -572,19 +669,19 @@ states:
 `;
 
     await expect(
-      applyProjectConfig(pool, 'test-board', newYaml, { waiting: 'backlog' })
+      applyProjectConfig(pool, 'test-project', newYaml, { waiting: 'backlog' })
     ).rejects.toBeInstanceOf(ValidationError);
 
-    const afterBoard = await getProjectWorkflow(pool, 'test-board');
-    expect(afterBoard!.config.states).toHaveProperty('waiting');
-    expect(afterBoard!.configYaml).toBe(beforeBoard!.configYaml);
-    expect((await getTask(pool, waiting.key))!.state).toBe('waiting');
-    expect((await getTask(pool, progress.key))!.state).toBe('in-progress');
+    const afterWorkflow = await getProjectWorkflow(pool, 'test-project');
+    expect(afterWorkflow!.config.states).toHaveProperty('waiting');
+    expect(afterWorkflow!.configYaml).toBe(beforeWorkflow!.configYaml);
+    expect((await getProjectTask(pool, taskRef(waiting)))!.state).toBe('waiting');
+    expect((await getProjectTask(pool, taskRef(progress)))!.state).toBe('in-progress');
   });
 
   it('applyProjectConfig rejects unknown migrate source states', async () => {
     const newYaml = `
-name: test-board
+name: test-project
 initial_state: backlog
 done_state: done
 
@@ -595,17 +692,17 @@ states:
 `;
 
     await expect(
-      applyProjectConfig(pool, 'test-board', newYaml, { not_present: 'backlog' })
+      applyProjectConfig(pool, 'test-project', newYaml, { not_present: 'backlog' })
     ).rejects.toBeInstanceOf(ValidationError);
   });
 
   it('applyProjectConfig with full migrate map moves orphaned tasks without firing triggers', async () => {
-    const waiting = await createTaskForProject(pool, 'test-board', { title: 'Waiting orphan', state: 'waiting' });
-    const progress = await createTaskForProject(pool, 'test-board', { title: 'Progress orphan', state: 'in-progress' });
-    const runsBefore = await listRuns(pool, { taskKey: progress.key });
+    const waiting = await createTaskForProject(pool, 'test-project', { title: 'Waiting orphan', state: 'waiting' });
+    const progress = await createTaskForProject(pool, 'test-project', { title: 'Progress orphan', state: 'in-progress' });
+    const runsBefore = await listRuns(pool, taskRef(progress));
 
     const newYaml = `
-name: test-board
+name: test-project
 initial_state: backlog
 done_state: done
 
@@ -619,19 +716,23 @@ states:
   done: {}
 `;
 
-    await applyProjectConfig(pool, 'test-board', newYaml, {
+    await applyProjectConfig(pool, 'test-project', newYaml, {
       waiting: 'backlog',
       'in-progress': 'review',
     });
 
-    expect((await getTask(pool, waiting.key))!.state).toBe('backlog');
-    expect((await getTask(pool, progress.key))!.state).toBe('review');
-    expect(await listRuns(pool, { taskKey: progress.key })).toHaveLength(runsBefore.length);
+    expect((await getProjectTask(pool, taskRef(waiting)))!.state).toBe('backlog');
+    expect((await getProjectTask(pool, taskRef(progress)))!.state).toBe('review');
+    expect(await listRuns(pool, taskRef(progress))).toHaveLength(runsBefore.length);
   });
 
   it('finishRun rejects pending, terminal, and wrong-worker finishes', async () => {
-    const task = await createTaskForProject(pool, 'test-board', { title: 'Finish conflicts', state: 'backlog' });
-    const pendingRun = await createRun(pool, { taskKey: task.key, workflow: 'implement' });
+    const task = await createTaskForProject(pool, 'test-project', { title: 'Finish conflicts', state: 'backlog' });
+    const pendingRun = await createRun(pool, {
+      projectId: task.projectId,
+      taskKey: task.key,
+      workflow: 'implement',
+    });
     expect(pendingRun).not.toBeNull();
 
     await expect(
@@ -652,16 +753,24 @@ states:
   });
 
   it('waiting_on_human releases the task lease only when the finishing worker still owns it', async () => {
-    const sameOwnerTask = await createTaskForProject(pool, 'test-board', { title: 'WOH same owner', state: 'backlog' });
-    await claimTask(pool, sameOwnerTask.key, 'worker-a', 3600);
-    const sameOwnerRun = await createRun(pool, { taskKey: sameOwnerTask.key, workflow: 'implement' });
+    const sameOwnerTask = await createTaskForProject(pool, 'test-project', { title: 'WOH same owner', state: 'backlog' });
+    await claimProjectTask(pool, taskRef(sameOwnerTask), 'worker-a', 3600);
+    const sameOwnerRun = await createRun(pool, {
+      projectId: sameOwnerTask.projectId,
+      taskKey: sameOwnerTask.key,
+      workflow: 'implement',
+    });
     await startRun(pool, sameOwnerRun!.id, 'worker-a');
     await finishRun(pool, sameOwnerRun!.id, { worker: 'worker-a', status: 'waiting_on_human' });
-    expect((await getTask(pool, sameOwnerTask.key))!.claimedBy).toBeNull();
+    expect((await getProjectTask(pool, taskRef(sameOwnerTask)))!.claimedBy).toBeNull();
 
-    const changedOwnerTask = await createTaskForProject(pool, 'test-board', { title: 'WOH changed owner', state: 'backlog' });
-    await claimTask(pool, changedOwnerTask.key, 'worker-a', 3600);
-    const changedOwnerRun = await createRun(pool, { taskKey: changedOwnerTask.key, workflow: 'implement' });
+    const changedOwnerTask = await createTaskForProject(pool, 'test-project', { title: 'WOH changed owner', state: 'backlog' });
+    await claimProjectTask(pool, taskRef(changedOwnerTask), 'worker-a', 3600);
+    const changedOwnerRun = await createRun(pool, {
+      projectId: changedOwnerTask.projectId,
+      taskKey: changedOwnerTask.key,
+      workflow: 'implement',
+    });
     await startRun(pool, changedOwnerRun!.id, 'worker-a');
     await pool.query(
       `UPDATE tasks SET claimed_by = 'worker-b', lease_expires_at = now() + interval '1 hour' WHERE id = $1`,
@@ -669,15 +778,15 @@ states:
     );
 
     await finishRun(pool, changedOwnerRun!.id, { worker: 'worker-a', status: 'waiting_on_human' });
-    expect((await getTask(pool, changedOwnerTask.key))!.claimedBy).toBe('worker-b');
+    expect((await getProjectTask(pool, taskRef(changedOwnerTask)))!.claimedBy).toBe('worker-b');
   });
 
   it('concurrent same-name context attachments both succeed with sequential versions', async () => {
-    const task = await createTaskForProject(pool, 'test-board', { title: 'Context race', state: 'backlog' });
+    const task = await createTaskForProject(pool, 'test-project', { title: 'Context race', state: 'backlog' });
 
     const docs = await Promise.all([
-      attachContext(pool, task.key, { name: 'notes.md', content: 'first', createdBy: 'agent-a' }),
-      attachContext(pool, task.key, { name: 'notes.md', content: 'second', createdBy: 'agent-b' }),
+      attachContext(pool, taskRef(task), { name: 'notes.md', content: 'first', createdBy: 'agent-a' }),
+      attachContext(pool, taskRef(task), { name: 'notes.md', content: 'second', createdBy: 'agent-b' }),
     ]);
 
     expect(docs.map((doc) => doc.version).sort((a, b) => a - b)).toEqual([1, 2]);

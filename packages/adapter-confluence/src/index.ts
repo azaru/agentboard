@@ -1,15 +1,20 @@
+import { createHash } from 'node:crypto';
 import type {
   AdapterArtifact,
   ArtifactPublishPlan,
   ArtifactPublishResult,
   ArtifactPublishTaskContext,
   CapabilityAdapter,
+  DesignDecisionStatus,
+  DesignDecisionType,
   DocumentationDocument,
   DocumentationPublishJob,
   EnabledProjectIntegration,
   SyncRuntime,
 } from '@agentboard/core';
 import {
+  DECISION_STATUSES,
+  DECISION_TYPES,
   ValidationError,
 } from '@agentboard/core';
 import {
@@ -25,6 +30,7 @@ import {
 interface ConfluenceConfig {
   spaces?: unknown;
   labels?: unknown;
+  decisionSync?: unknown;
   cql?: unknown;
   publish?: unknown;
 }
@@ -33,13 +39,14 @@ interface PublishArtifactRule {
   titleTemplate?: string;
   publishKeyTemplate?: string;
   spaceKey?: string;
-  parentId?: string;
   labels?: string[];
 }
 
+type PublishParentKey = 'operatingModel' | 'businessDocs' | 'runbooks' | 'engineering' | 'decisions';
+
 interface PublishConfig {
   spaceKey?: string;
-  parentId?: string;
+  parents: Partial<Record<PublishParentKey, string>>;
   labels: string[];
   artifacts: Record<string, PublishArtifactRule>;
 }
@@ -51,6 +58,10 @@ export interface ConfluenceSyncResult {
   upserted: number;
   deleted: number;
   skipped: number;
+  decisionUpserted: number;
+  decisionDeleted: number;
+  decisionSkipped: number;
+  issues: number;
   spaces: string[];
 }
 
@@ -85,6 +96,14 @@ function normalizeSpaces(value: unknown): string[] {
     .filter((item): item is string => !!item);
 }
 
+function lowerSet(values: string[]): Set<string> {
+  return new Set(values.map(value => value.toLowerCase()));
+}
+
+function hasAnyLabel(pageLabelSet: Set<string>, configuredLabels: Set<string>): boolean {
+  return configuredLabels.size === 0 || [...configuredLabels].some(label => pageLabelSet.has(label));
+}
+
 function decodeEntities(value: string): string {
   return value
     .replace(/&nbsp;/g, ' ')
@@ -99,6 +118,26 @@ function stripTags(value: string): string {
   return decodeEntities(value.replace(/<[^>]+>/g, ' ')).replace(/[ \t]+/g, ' ').trim();
 }
 
+function normalizeMetadataLabel(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/<[^>]+>/g, '')
+    .replace(/[*_]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function metadataPairsFromTable(storage: string): Record<string, string> {
+  const pairs: Record<string, string> = {};
+  for (const rowMatch of storage.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const cells = [...rowMatch[1]!.matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/gi)]
+      .map(match => stripTags(match[1] ?? ''))
+      .filter(Boolean);
+    if (cells.length >= 2) pairs[normalizeMetadataLabel(cells[0]!)] = cells[1]!;
+  }
+  return pairs;
+}
+
 export function confluenceStorageToMarkdown(storage: string): string {
   return decodeEntities(storage)
     .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, (_, text) => `\n# ${stripTags(text)}\n`)
@@ -111,6 +150,136 @@ export function confluenceStorageToMarkdown(storage: string): string {
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+function metadataPairsFromMarkdown(markdown: string): Record<string, string> {
+  const pairs: Record<string, string> = {};
+  for (const line of markdown.split(/\r?\n/)) {
+    const match = /^\s*(?:[-*]\s*)?[*_]*([^:]+?)[*_]*\s*:\s*(.+)\s*$/.exec(line);
+    if (!match) continue;
+    pairs[normalizeMetadataLabel(match[1]!)] = match[2]!.trim();
+  }
+  return pairs;
+}
+
+function firstMetadataValue(
+  metadata: Record<string, string>,
+  labels: string[]
+): string | undefined {
+  for (const label of labels) {
+    const found = metadata[normalizeMetadataLabel(label)];
+    if (found?.trim()) return found.trim();
+  }
+  return undefined;
+}
+
+function csvList(value: string | undefined): string[] {
+  return [...new Set((value ?? '')
+    .split(/[,;\n]+/)
+    .map(item => item.trim())
+    .filter(Boolean))];
+}
+
+function parseSections(markdown: string): Record<'context' | 'decision' | 'consequences' | 'constraints', string> {
+  const sections = {
+    context: '',
+    decision: '',
+    consequences: '',
+    constraints: '',
+  };
+  let current: keyof typeof sections | null = null;
+  for (const line of markdown.split(/\r?\n/)) {
+    const heading = /^#{1,3}\s+(.+?)\s*$/.exec(line.trim());
+    if (heading) {
+      const name = heading[1]!.toLowerCase().trim();
+      current =
+        name === 'context' ? 'context' :
+        name === 'decision' ? 'decision' :
+        name === 'consequences' ? 'consequences' :
+        name === 'constraints' ? 'constraints' :
+        null;
+      continue;
+    }
+    if (current) sections[current] += `${line}\n`;
+  }
+  return {
+    context: sections.context.trim(),
+    decision: sections.decision.trim(),
+    consequences: sections.consequences.trim(),
+    constraints: sections.constraints.trim(),
+  };
+}
+
+function parseDecisionStatus(value: string | undefined): DesignDecisionStatus | undefined {
+  const normalized = value?.trim().toLowerCase();
+  return DECISION_STATUSES.includes(normalized as DesignDecisionStatus)
+    ? normalized as DesignDecisionStatus
+    : undefined;
+}
+
+function parseDecisionType(value: string | undefined): DesignDecisionType | undefined {
+  const normalized = value?.trim().toLowerCase();
+  return DECISION_TYPES.includes(normalized as DesignDecisionType)
+    ? normalized as DesignDecisionType
+    : undefined;
+}
+
+function contentHash(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+type ParsedAdr =
+  | {
+      ok: true;
+      value: {
+        key: string;
+        status: DesignDecisionStatus;
+        decisionType: DesignDecisionType;
+        areaKeys: string[];
+        context: string;
+        decision: string;
+        consequences: string;
+        constraints: string;
+        supersedesKey: string | null;
+        contentHash: string;
+      };
+    }
+  | { ok: false; errors: string[]; metadata: Record<string, string> };
+
+export function parseConfluenceAdr(storage: string): ParsedAdr {
+  const markdown = confluenceStorageToMarkdown(storage);
+  const metadata = {
+    ...metadataPairsFromMarkdown(markdown),
+    ...metadataPairsFromTable(storage),
+  };
+  const key = firstMetadataValue(metadata, ['Key']);
+  const status = parseDecisionStatus(firstMetadataValue(metadata, ['Status']));
+  const decisionType = parseDecisionType(firstMetadataValue(metadata, ['Decision type', 'Type']));
+  const areaKeys = csvList(firstMetadataValue(metadata, ['Areas', 'Area keys']));
+  const errors: string[] = [];
+  if (!key) errors.push('Key is required');
+  if (!status) errors.push(`Status must be one of ${DECISION_STATUSES.join(', ')}`);
+  if (!decisionType) errors.push(`Decision type must be one of ${DECISION_TYPES.join(', ')}`);
+  if (areaKeys.length === 0) errors.push('Areas is required');
+  if (errors.length > 0) return { ok: false, errors, metadata };
+
+  const sections = parseSections(markdown);
+  const supersedesKey = firstMetadataValue(metadata, ['Supersedes', 'Supersedes key']) ?? null;
+  const value = {
+    key: key!,
+    status: status!,
+    decisionType: decisionType!,
+    areaKeys,
+    ...sections,
+    supersedesKey,
+  };
+  return {
+    ok: true,
+    value: {
+      ...value,
+      contentHash: contentHash({ ...value, markdown }),
+    },
+  };
 }
 
 function escapeHtml(value: string): string {
@@ -159,6 +328,7 @@ export function markdownToConfluenceStorage(markdown: string): string {
 
 function parsePublishConfig(config: Record<string, unknown>): PublishConfig {
   const publish = asRecord(config['publish']);
+  const parents = asRecord(publish['parents']);
   const rawArtifacts = asRecord(publish['artifacts']);
   const artifacts: Record<string, PublishArtifactRule> = {};
   for (const [artifactName, rawRule] of Object.entries(rawArtifacts)) {
@@ -167,15 +337,40 @@ function parsePublishConfig(config: Record<string, unknown>): PublishConfig {
       titleTemplate: optionalString(rule['titleTemplate']),
       publishKeyTemplate: optionalString(rule['publishKeyTemplate']),
       spaceKey: optionalString(rule['spaceKey']),
-      parentId: optionalString(rule['parentId']),
       labels: stringArray(rule['labels']),
     };
   }
   return {
     spaceKey: optionalString(publish['spaceKey']),
-    parentId: optionalString(publish['parentId']),
+    parents: {
+      operatingModel: optionalString(parents['operatingModel']),
+      businessDocs: optionalString(parents['businessDocs']),
+      runbooks: optionalString(parents['runbooks']),
+      engineering: optionalString(parents['engineering']),
+      decisions: optionalString(parents['decisions']),
+    },
     labels: stringArray(publish['labels']),
     artifacts,
+  };
+}
+
+function requiredPublishParent(publish: PublishConfig, key: PublishParentKey): string {
+  const parent = publish.parents[key];
+  if (!parent) {
+    throw new ValidationError(
+      `Confluence publish.parents.${key} is required`,
+      [`Confluence publish.parents.${key} is required`]
+    );
+  }
+  return parent;
+}
+
+function parseDecisionSyncConfig(config: Record<string, unknown>): { enabled: boolean; labels: string[] } {
+  const decisionSync = asRecord(config['decisionSync']);
+  const labels = stringArray(decisionSync['labels']);
+  return {
+    enabled: decisionSync['enabled'] === true,
+    labels: labels.length > 0 ? labels : ['agentboard-adr'],
   };
 }
 
@@ -263,6 +458,7 @@ export async function discoverConfluenceConfig(
       homepageId: space.homepageId,
     })),
     labels: stringArray(config['labels']),
+    decisionSync: parseDecisionSyncConfig(config),
   };
 }
 
@@ -278,12 +474,18 @@ export async function syncConfluenceIntegration(
   const credentials = parseCredentials(credentialsInput);
   const config = asRecord(integration.config) as ConfluenceConfig;
   const labels = stringArray(config.labels);
-  const labelSet = new Set(labels.map(label => label.toLowerCase()));
+  const labelSet = lowerSet(labels);
+  const decisionSync = parseDecisionSyncConfig(asRecord(integration.config));
+  const decisionLabelSet = lowerSet(decisionSync.labels);
   const spaces = await resolveSpaces(credentials, normalizeSpaces(config.spaces));
   const activeExternalIds: string[] = [];
+  const activeDecisionExternalIds: string[] = [];
+  const activeDecisionIssueExternalIds: string[] = [];
   let scanned = 0;
   let upserted = 0;
   let skipped = 0;
+  let decisionUpserted = 0;
+  let decisionSkipped = 0;
   let latestSourceUpdatedAt: string | null = null;
 
   for (const space of spaces) {
@@ -308,47 +510,132 @@ export async function syncConfluenceIntegration(
         const page = await pageDetail(credentials, listedPage.id);
         const pageId = page.id ?? listedPage.id;
         const labelsForPage = pageLabels(page);
-        if (labelSet.size > 0 && !labelsForPage.some(label => labelSet.has(label.toLowerCase()))) {
-          skipped++;
-          continue;
-        }
+        const pageLabelSet = lowerSet(labelsForPage);
         const storage = page.body?.storage?.value ?? listedPage.body?.storage?.value ?? '';
+        const markdown = confluenceStorageToMarkdown(storage);
         const sourceUpdatedAt = page.version?.createdAt ?? listedPage.version?.createdAt ?? null;
         if (sourceUpdatedAt && (!latestSourceUpdatedAt || sourceUpdatedAt > latestSourceUpdatedAt)) {
           latestSourceUpdatedAt = sourceUpdatedAt;
         }
-        await runtime.documentation.upsert({
-          projectId: integration.project.id,
-          integrationId: integration.id,
-          externalId: pageId,
-          spaceKey: space.key,
-          title: page.title ?? listedPage.title ?? pageId,
-          url: pageUrl(credentials, page),
-          labels: labelsForPage,
-          versionNumber: page.version?.number ?? listedPage.version?.number ?? 0,
-          sourceUpdatedAt,
-          bodyStorage: storage,
-          bodyMarkdown: confluenceStorageToMarkdown(storage),
-          metadata: { provider: 'confluence', spaceId: space.id, cql: optionalString(config.cql) },
-        });
-        activeExternalIds.push(pageId);
-        upserted++;
+        const url = pageUrl(credentials, page);
+        const title = page.title ?? listedPage.title ?? pageId;
+
+        if (hasAnyLabel(pageLabelSet, labelSet)) {
+          await runtime.documentation.upsert({
+            projectId: integration.project.id,
+            integrationId: integration.id,
+            externalId: pageId,
+            spaceKey: space.key,
+            title,
+            url,
+            labels: labelsForPage,
+            versionNumber: page.version?.number ?? listedPage.version?.number ?? 0,
+            sourceUpdatedAt,
+            bodyStorage: storage,
+            bodyMarkdown: markdown,
+            metadata: { provider: 'confluence', spaceId: space.id, cql: optionalString(config.cql) },
+          });
+          activeExternalIds.push(pageId);
+          upserted++;
+        } else {
+          skipped++;
+        }
+
+        if (decisionSync.enabled && hasAnyLabel(pageLabelSet, decisionLabelSet)) {
+          const parsed = parseConfluenceAdr(storage);
+          if (parsed.ok) {
+            await runtime.documentation.resolveIssue({
+              integrationId: integration.id,
+              externalId: pageId,
+              sourceType: 'decision',
+            });
+            await runtime.documentation.upsertDecision({
+              projectId: integration.project.id,
+              integrationId: integration.id,
+              externalId: pageId,
+              key: parsed.value.key,
+              title,
+              status: parsed.value.status,
+              decisionType: parsed.value.decisionType,
+              areaKeys: parsed.value.areaKeys,
+              context: parsed.value.context,
+              decision: parsed.value.decision,
+              consequences: parsed.value.consequences,
+              constraints: parsed.value.constraints,
+              supersedesKey: parsed.value.supersedesKey,
+              sourceUrl: url,
+              sourceVersionNumber: page.version?.number ?? listedPage.version?.number ?? 0,
+              sourceUpdatedAt,
+              contentHash: parsed.value.contentHash,
+              actor,
+            });
+            activeDecisionExternalIds.push(pageId);
+            decisionUpserted++;
+          } else {
+            await runtime.documentation.recordIssue({
+              projectId: integration.project.id,
+              integrationId: integration.id,
+              externalId: pageId,
+              sourceType: 'decision',
+              severity: 'error',
+              message: 'Invalid ADR template',
+              details: {
+                errors: parsed.errors,
+                metadata: parsed.metadata,
+                title,
+                url,
+              },
+            });
+            activeDecisionIssueExternalIds.push(pageId);
+            decisionSkipped++;
+          }
+        }
       }
       cursor = nextCursor(pageList._links?.next);
     } while (cursor);
   }
 
   const deleted = await runtime.documentation.markMissingDeleted(integration.id, activeExternalIds);
+  const decisionDeleted = decisionSync.enabled
+    ? await runtime.documentation.markMissingDecisionsDeleted(integration.id, activeDecisionExternalIds)
+    : 0;
+  const resolvedIssues = decisionSync.enabled
+    ? await runtime.documentation.resolveStaleIssues({
+        integrationId: integration.id,
+        sourceType: 'decision',
+        activeExternalIdsWithIssues: activeDecisionIssueExternalIds,
+      })
+    : 0;
   await runtime.documentation.updateSyncState(integration.id, {
     cursor: null,
     lastSourceUpdatedAt: latestSourceUpdatedAt,
-    metadata: { scanned, upserted, skipped, spaces: spaces.map(space => space.key) },
+    metadata: {
+      scanned,
+      upserted,
+      skipped,
+      decisionSync,
+      decisionUpserted,
+      decisionSkipped,
+      decisionDeleted,
+      resolvedIssues,
+      spaces: spaces.map(space => space.key),
+    },
   });
   await runtime.documentation.recordEvent({
     type: 'documentation.synced',
     projectId: integration.project.id,
     actor,
-    payload: { integrationId: integration.id, provider: 'confluence', scanned, upserted, deleted, skipped },
+    payload: {
+      integrationId: integration.id,
+      provider: 'confluence',
+      scanned,
+      upserted,
+      deleted,
+      skipped,
+      decisionUpserted,
+      decisionDeleted,
+      decisionSkipped,
+    },
   });
 
   return {
@@ -358,6 +645,10 @@ export async function syncConfluenceIntegration(
     upserted,
     deleted,
     skipped,
+    decisionUpserted,
+    decisionDeleted,
+    decisionSkipped,
+    issues: activeDecisionIssueExternalIds.length,
     spaces: spaces.map(space => space.key),
   };
 }
@@ -380,7 +671,9 @@ export function planConfluencePublication(
     runId: input.runId,
   };
   const spaceKey = rule.spaceKey ?? publish.spaceKey;
-  if (!spaceKey) return null;
+  if (!spaceKey) {
+    throw new ValidationError('Confluence publish.spaceKey is required', ['Confluence publish.spaceKey is required']);
+  }
   const title = renderTemplate(rule.titleTemplate ?? '{taskKey} {artifactName}', values).trim();
   const publishKey = renderTemplate(rule.publishKeyTemplate ?? 'task:{taskKey}:{artifactName}', values).trim();
   if (!title || !publishKey) return null;
@@ -388,7 +681,7 @@ export function planConfluencePublication(
     publishKey,
     title,
     spaceKey,
-    parentId: rule.parentId ?? publish.parentId,
+    parentId: requiredPublishParent(publish, 'engineering'),
     labels: [...publish.labels, ...(rule.labels ?? [])],
   };
 }

@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
-import { getRunProjectScope, getTaskProjectScope, verifyToken } from '@agentboard/core';
+import { getRunProjectScope, verifyToken } from '@agentboard/core';
 import { err } from './errors.js';
 
 export type Role = 'admin' | 'worker' | 'adapter';
@@ -41,11 +41,11 @@ const ALLOWED: Record<string, Role[]> = {
   'projects:tasks:claim-next': ['admin', 'worker'],
   'projects:documentation:list': ['admin', 'worker', 'adapter'],
   'projects:documentation:get': ['admin', 'worker', 'adapter'],
+  'projects:memory:sync-issues': ['admin'],
+  'projects:run-evidence:list': ['admin'],
+  'projects:run-evidence:get': ['admin'],
   'projects:design-decisions:list': ['admin', 'worker', 'adapter'],
   'projects:design-decisions:get': ['admin', 'worker', 'adapter'],
-  'projects:design-decisions:create': ['admin'],
-  'projects:design-decisions:update': ['admin'],
-  'projects:design-decisions:publish': ['admin'],
   'projects:agent-profiles:list': ['admin', 'worker', 'adapter'],
   'projects:agent-profiles:create': ['admin'],
   'projects:agent-profiles:update': ['admin'],
@@ -123,20 +123,6 @@ export function createAuthHelpers(pool: Pool) {
     return { taskKey: scope.taskKey, projectId: scope.projectId, capability };
   };
 
-  const requireTaskProjectAccess = async (
-    identity: AuthInfo,
-    key: string,
-    reply: FastifyReply
-  ): Promise<{ projectId: string } | null> => {
-    const scope = await getTaskProjectScope(pool, key);
-    if (!scope) {
-      err(reply, 404, 'not_found', `Task '${key}' not found`);
-      return null;
-    }
-    if (!requireProjectAccess(identity, scope.projectId, reply)) return null;
-    return { projectId: scope.projectId };
-  };
-
   return {
     auth,
     getAuth,
@@ -144,6 +130,5 @@ export function createAuthHelpers(pool: Pool) {
     hasProjectAccess,
     requireProjectAccess,
     requireRunAccess,
-    requireTaskProjectAccess,
   };
 }

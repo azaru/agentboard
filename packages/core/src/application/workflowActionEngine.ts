@@ -215,6 +215,7 @@ export async function executeRunFinishedActions(
         if (!artifactCapability?.planPublication) continue;
         const jobs = await enqueueArtifactPublishJobs(db, {
           provider: adapter.provider,
+          projectId: input.projectId,
           taskKey: input.task.key,
           runId: input.run.id,
           artifacts,

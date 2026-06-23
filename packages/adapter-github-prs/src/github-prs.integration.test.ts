@@ -282,7 +282,7 @@ describe.skipIf(!DB_URL)('github prs adapter integration', () => {
     expect(res.statusCode).toBe(200);
     expect(JSON.parse(res.body).action).toBe('comment_added');
     const task = await getTaskByExternal(pool, 'github_prs', `${TEST_REPOSITORY}#10`);
-    const comments = await listComments(pool, task!.key);
+    const comments = await listComments(pool, { projectId: task!.projectId, taskKey: task!.key });
     expect(comments).toHaveLength(1);
     expect(comments[0]!.author).toBe('octocat');
   });

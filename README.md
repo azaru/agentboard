@@ -18,6 +18,10 @@ updated in Confluence first.
 
 Prerequisites: Docker, Node 22, and pnpm 10+.
 
+Identity note: tasks are scoped to a project, and task keys are only unique
+inside that project. CLI and runner flows require `--project` or
+`AGENTBOARD_PROJECT`; worker payloads require `task.projectId`.
+
 ```sh
 corepack enable
 pnpm install

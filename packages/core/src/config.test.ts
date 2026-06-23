@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseConfig, allowedTransitions } from './config.js';
-import type { BoardConfig } from './config.js';
+import type { WorkflowConfig } from './config.js';
 
 const EXAMPLE_YAML = `
 name: software-team
@@ -296,7 +296,7 @@ adapters:
 });
 
 describe('allowedTransitions', () => {
-  const config: BoardConfig = {
+  const config: WorkflowConfig = {
     name: 'test',
     initialState: 'a',
     doneState: 'c',
