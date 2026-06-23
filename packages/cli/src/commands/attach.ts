@@ -1,7 +1,7 @@
 import type { Command } from 'commander';
 import { readFileSync } from 'fs';
 import { basename } from 'path';
-import { apiFetch, printError, getExitCode, type Config } from '../client.js';
+import { apiClient, printError, getExitCode, requireProject, type Config } from '../client.js';
 
 export function registerAttach(program: Command, getConfig: () => Config): void {
   program
@@ -20,10 +20,12 @@ export function registerAttach(program: Command, getConfig: () => Config): void 
           return;
         }
         const name = opts.name ?? basename(file);
-        const result = (await apiFetch(config, `/v1/tasks/${key}/context`, {
-          method: 'POST',
-          body: JSON.stringify({ name, content, created_by: config.worker }),
-        })) as Record<string, unknown>;
+        const client = apiClient(config);
+        const result = await client.attachProjectTaskContext(requireProject(config), key, {
+          name,
+          content,
+          createdBy: config.worker,
+        });
         if (config.json) {
           process.stdout.write(JSON.stringify(result) + '\n');
         } else {

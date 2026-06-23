@@ -203,7 +203,7 @@ describe('executeRun()', () => {
   const run = {
     id: '550e8400-e29b-41d4-a716-446655440000',
     taskId: 'task-id',
-    task: { key: 'SOFT-1' },
+    task: { key: 'SOFT-1', projectId: 'project-1' },
     workflow: 'implement',
     workflowConfig: {},
     agentProfileSnapshot: {},
@@ -254,7 +254,7 @@ describe('executeRun()', () => {
       getComments: vi.fn().mockResolvedValue([]),
       getWorkItem: vi.fn().mockResolvedValue({
         run,
-        task: { key: 'SOFT-1', title: 'Task title', description: 'Task description' },
+        task: { key: 'SOFT-1', projectId: 'project-1', title: 'Task title', description: 'Task description' },
         workflowConfig: {},
         agentProfileSnapshot: {},
         contextDocs: [],
@@ -263,7 +263,7 @@ describe('executeRun()', () => {
         previousRuns: [],
       }),
       finishRun: vi.fn().mockResolvedValue(undefined),
-      releaseTask: vi.fn().mockResolvedValue(undefined),
+      releaseProjectTask: vi.fn().mockResolvedValue(undefined),
       addComment: vi.fn().mockResolvedValue(undefined),
     };
   }
@@ -287,7 +287,41 @@ describe('executeRun()', () => {
       repoPath: '/repo',
       worktreeDir: '/tmp/wt/SOFT-1-550e8400',
     });
-    expect(api.releaseTask).toHaveBeenCalledWith('SOFT-1', 'runner-1');
+    expect(api.releaseProjectTask).toHaveBeenCalledWith('project-1', 'SOFT-1', 'runner-1');
+  });
+
+  it('writes gathered context evidence into context.md', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    api.getWorkItem.mockResolvedValueOnce({
+      run,
+      task: { key: 'SOFT-1', projectId: 'project-1', title: 'Task title', description: 'Task description' },
+      workflowConfig: {},
+      agentProfileSnapshot: {},
+      contextDocs: [],
+      contextEvidence: [{
+        sourceKey: 'similar_tasks',
+        provider: 'agentboard-context',
+        kind: 'task',
+        title: 'SOFT-2: Prior task',
+        content: 'Prior implementation notes',
+        metadata: { taskKey: 'SOFT-2' },
+      }],
+      comments: [],
+      conversation: [],
+      previousRuns: [],
+    });
+    mockSpawnExit(0);
+
+    await executeRun(api as never, config, run);
+
+    const contextWrite = writeFileSync.mock.calls.find(([file]) =>
+      String(file).endsWith('/.agentboard/context.md')
+    );
+    expect(contextWrite?.[1]).toContain('## Context evidence');
+    expect(contextWrite?.[1]).toContain('### SOFT-2: Prior task');
+    expect(contextWrite?.[1]).toContain('Source: similar_tasks');
+    expect(contextWrite?.[1]).toContain('Prior implementation notes');
   });
 
   it('removes worktree after reporting waiting_on_human', async () => {
@@ -306,7 +340,6 @@ describe('executeRun()', () => {
       comments: [{ body: 'Need acceptance criteria' }],
     }));
     expect(removeWorktree).toHaveBeenCalledOnce();
-    expect(api.releaseTask).not.toHaveBeenCalled();
   });
 
   it('keeps worktree after a failed run', async () => {
@@ -321,7 +354,25 @@ describe('executeRun()', () => {
       status: 'failed',
     }));
     expect(removeWorktree).not.toHaveBeenCalled();
-    expect(api.releaseTask).toHaveBeenCalledWith('SOFT-1', 'runner-1');
+    expect(api.releaseProjectTask).toHaveBeenCalledWith('project-1', 'SOFT-1', 'runner-1');
+  });
+
+  it('fails the run when project id is unavailable', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    const runWithoutProject = {
+      ...run,
+      task: { key: 'SOFT-1' },
+    };
+
+    await executeRun(api as never, config, runWithoutProject);
+
+    expect(api.releaseProjectTask).not.toHaveBeenCalled();
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, {
+      worker: 'runner-1',
+      status: 'failed',
+      error: 'run task is missing projectId',
+    });
   });
 
   it('does not fail a succeeded run when cleanup fails', async () => {

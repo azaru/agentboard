@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { apiFetch, printError, getExitCode, type Config } from '../client.js';
+import { apiClient, printError, getExitCode, requireProject, type Config } from '../client.js';
 import { formatKeyValue } from '../output.js';
 
 export function registerShow(program: Command, getConfig: () => Config): void {
@@ -9,11 +9,14 @@ export function registerShow(program: Command, getConfig: () => Config): void {
     .action(async (key: string) => {
       const config = getConfig();
       try {
-        const task = (await apiFetch(config, `/v1/tasks/${key}`)) as Record<string, unknown>;
+        const client = apiClient(config);
+        const task = await client.getProjectTask(requireProject(config), key);
         if (config.json) {
           process.stdout.write(JSON.stringify(task) + '\n');
         } else {
-          process.stdout.write(formatKeyValue(flattenForDisplay(task)) + '\n');
+          process.stdout.write(
+            formatKeyValue(flattenForDisplay(task as unknown as Record<string, unknown>)) + '\n',
+          );
         }
       } catch (err) {
         printError(config, err);

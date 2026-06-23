@@ -8,6 +8,7 @@
     "agentboard": "./bin/agentboard.js"
   },
   "dependencies": {
+    "@agentboard/api-client": "workspace:*",
     "commander": "^12.1.0"
   }
 }

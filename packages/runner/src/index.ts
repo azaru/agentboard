@@ -39,9 +39,18 @@ async function main(): Promise<void> {
           const { started } = await api.startRun(run.id, config.worker);
           if (!started) continue;
 
+          if (!run.task.projectId) {
+            await api.finishRun(run.id, {
+              worker: config.worker,
+              status: 'failed',
+              error: 'run task is missing projectId',
+            });
+            continue;
+          }
+
           // Claim the task lease
           try {
-            await api.claimTask(run.task.key, config.worker, LEASE_TTL);
+            await api.claimProjectTask(run.task.projectId, run.task.key, config.worker, LEASE_TTL);
           } catch (err) {
             console.error(`[runner] Failed to claim task ${run.task.key}:`, err);
             // Release run finish as failed since we can't proceed without the lease

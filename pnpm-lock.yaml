@@ -48,8 +48,13 @@ importers:
         specifier: ^5.1.0
         version: 5.8.5
 
+  packages/api-client: {}
+
   packages/cli:
     dependencies:
+      '@agentboard/api-client':
+        specifier: workspace:*
+        version: link:../api-client
       commander:
         specifier: ^12.1.0
         version: 12.1.0
@@ -68,6 +73,9 @@ importers:
 
   packages/runner:
     dependencies:
+      '@agentboard/api-client':
+        specifier: workspace:*
+        version: link:../api-client
       yaml:
         specifier: ^2.6.0
         version: 2.9.0

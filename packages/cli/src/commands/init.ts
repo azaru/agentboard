@@ -1,12 +1,10 @@
 import type { Command } from 'commander';
-import { existsSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, writeFileSync } from 'fs';
 
 // Embedded template — sourced from templates/software-team.yaml at build time
 const SOFTWARE_TEAM_YAML = `# AgentBoard — software-team template
 #
 # Admin/dev export: agentboard init --template software-team
-# Admin/dev import: agentboard apply agentboard.yaml
-# Validate:         agentboard validate agentboard.yaml
 #
 # This is the flagship template. It implements the full clarification pipeline:
 #   intake → clarify-business → clarify-technical → ready-to-develop → in-progress → review → done
@@ -21,9 +19,8 @@ const SOFTWARE_TEAM_YAML = `# AgentBoard — software-team template
 
 # ── Top-level keys ────────────────────────────────────────────────────────────
 
-# name: current compatibility project/board identifier. Used in task keys
+# name: project template identifier. Used as the project slug/default key prefix
 # (software-team → SOFT-1, SOFT-2 …). Kebab-case.
-# The current admin import API upserts a board row by this name.
 name: software-team
 
 # initial_state: every new mirrored task (created via API, CLI, or integration webhook) lands here.
@@ -115,12 +112,12 @@ states:
         # context_sources: what the agent MUST read before asking anything.
         # Reading context first prevents asking questions already answered in docs.
         #   task.description  — the raw ticket text as submitted
-        #   board.docs        — current DSL name for domain/product docs attached to the project
+        #   project.docs      — the project's documentation corpus
         #   similar_tasks     — last 5 done tasks with their context docs (from the event log)
-        context_sources: [task.description, board.docs, similar_tasks]
+        context_sources: [task.description, project.docs, similar_tasks]
         # output_artifact: filename the agent writes in the worktree under
         # .agentboard/context/. The runner attaches it as a versioned ContextDoc
-        # on the task (POST /v1/tasks/:key/context). Later stages read it on claim.
+        # on the task (POST /v1/projects/:id/tasks/:key/context). Later stages read it on claim.
         output_artifact: refined-spec.md
     exit:
       # human_approve: business/product owner reviews refined-spec.md and
@@ -141,7 +138,7 @@ states:
         audience: technical
         # At this stage the agent also has refined-spec.md from the previous step —
         # context_sources lists it explicitly so the runner fetches and injects it.
-        context_sources: [task.description, context.refined-spec, board.docs, similar_tasks]
+        context_sources: [task.description, context.refined-spec, project.docs, similar_tasks]
         # tech-spec.md: implementation plan, component list, edge cases, acceptance criteria.
         output_artifact: tech-spec.md
     exit:
@@ -198,8 +195,8 @@ states:
 #
 # Optional. Remove this section if not using Jira.
 #
-# adapters.jira: legacy inline adapter config for syncing a Jira Cloud project.
-# In SaaS, this belongs in a project integration record configured through UI/API.
+# adapters.jira: inline adapter seed config for local fixtures.
+# In product mode, this belongs in a project integration record configured through UI/API.
 #   project:    Jira project key (uppercase). Only issues in this project are synced.
 #   status_map: Jira status name (exact string match) → logical state id declared above.
 #               Unmapped Jira statuses are recorded as webhook.received events but
@@ -244,9 +241,9 @@ for shell-capable agents (Claude Code, Codex, etc.).
 | \`AGENTBOARD_URL\` | Server base URL | \`http://localhost:4000\` |
 | \`AGENTBOARD_TOKEN\` | API bearer token | (none) |
 | \`AGENTBOARD_WORKER\` | Worker identity (your agent's name) | OS username |
-| \`AGENTBOARD_BOARD\` | Default project/legacy board name for compatibility APIs | (none) |
+| \`AGENTBOARD_PROJECT\` | Default project id/slug | (none) |
 
-All can be overridden per-command with \`--url\`, \`--token\`, \`--worker\`, \`--board\`. Product-facing project aliases will replace the board wording as the API migration lands.
+All can be overridden per-command with \`--url\`, \`--token\`, \`--worker\`, \`--project\`.
 
 ## The Claim → Work → Done Loop
 
@@ -280,7 +277,7 @@ agentboard release <KEY>
 
 | Command | Description |
 |---|---|
-| \`agentboard list [--state <s>] [--mine]\` | List mirrored tasks in the current project/legacy board |
+| \`agentboard list [--state <s>] [--mine]\` | List mirrored tasks in the current project |
 | \`agentboard next [--column <state>] [--claim] [--ttl <min>]\` | Peek or atomically claim next queued task |
 | \`agentboard show <KEY>\` | Task detail + latest runs |
 | \`agentboard context <KEY>\` | Print context docs (the distilled spec) |
@@ -292,8 +289,6 @@ agentboard release <KEY>
 | \`agentboard attach <KEY> <file> [--name <doc-name>]\` | Attach a context doc |
 | \`agentboard run <KEY> --workflow <name> [--config <json>]\` | Manually trigger a workflow run |
 | \`agentboard watch <state> --json\` | Stream events as NDJSON (SSE, reconnects automatically) |
-| \`agentboard validate [file]\` | Admin/dev: validate template/import YAML (default ./agentboard.yaml) |
-| \`agentboard apply [file]\` | Admin/dev: import template YAML through the compatibility API |
 | \`agentboard init [--template software-team]\` | Admin/dev: write agentboard.yaml + this worker cheat-sheet |
 
 ## Exit Codes
@@ -322,7 +317,7 @@ agentboard release <KEY>
 export function registerInit(program: Command): void {
   program
     .command('init')
-    .description('Admin/dev: write template YAML and AGENTS.md worker cheat-sheet')
+    .description('Admin/dev: write template YAML and .agents/AGENTS.md worker cheat-sheet')
     .option('--template <name>', 'Template name', 'software-team')
     .action((opts: { template?: string }) => {
       const template = opts.template ?? 'software-team';
@@ -333,7 +328,8 @@ export function registerInit(program: Command): void {
       }
 
       const yamlPath = './agentboard.yaml';
-      const agentsPath = './AGENTS.md';
+      const agentsDir = './.agents';
+      const agentsPath = `${agentsDir}/AGENTS.md`;
 
       if (existsSync(yamlPath)) {
         process.stderr.write(`Error: ${yamlPath} already exists. Remove it first.\n`);
@@ -347,13 +343,13 @@ export function registerInit(program: Command): void {
       }
 
       writeFileSync(yamlPath, SOFTWARE_TEAM_YAML, 'utf-8');
+      mkdirSync(agentsDir, { recursive: true });
       writeFileSync(agentsPath, AGENTS_MD, 'utf-8');
 
       process.stdout.write(`created ${yamlPath}\n`);
       process.stdout.write(`created ${agentsPath}\n`);
       process.stdout.write(`\nNext steps:\n`);
-      process.stdout.write(`  1. Use ${yamlPath} as a template/admin import source, not SaaS customer config\n`);
-      process.stdout.write(`  2. agentboard validate ${yamlPath}\n`);
-      process.stdout.write(`  3. agentboard apply ${yamlPath}  # admin/dev compatibility import\n`);
+      process.stdout.write(`  1. Use ${yamlPath} as a project template authoring source\n`);
+      process.stdout.write(`  2. Configure AGENTBOARD_PROJECT before running task commands\n`);
     });
 }

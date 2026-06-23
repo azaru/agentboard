@@ -8,6 +8,7 @@
     "agentboard-runner": "./bin/agentboard-runner.js"
   },
   "dependencies": {
+    "@agentboard/api-client": "workspace:*",
     "yaml": "^2.6.0"
   }
 }

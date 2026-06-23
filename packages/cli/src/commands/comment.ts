@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { apiFetch, printError, getExitCode, type Config } from '../client.js';
+import { apiClient, printError, getExitCode, requireProject, type Config } from '../client.js';
 
 export function registerComment(program: Command, getConfig: () => Config): void {
   program
@@ -8,13 +8,14 @@ export function registerComment(program: Command, getConfig: () => Config): void
     .action(async (key: string, bodyParts: string[]) => {
       const config = getConfig();
       try {
-        const result = (await apiFetch(config, `/v1/tasks/${key}/comments`, {
-          method: 'POST',
-          body: JSON.stringify({
-            author: config.worker,
-            body: bodyParts.join(' '),
-          }),
-        })) as Record<string, unknown>;
+        const client = apiClient(config);
+        const body = bodyParts.join(' ');
+        const result = await client.addProjectTaskComment(
+          requireProject(config),
+          key,
+          config.worker,
+          body,
+        );
         if (config.json) {
           process.stdout.write(JSON.stringify(result) + '\n');
         } else {

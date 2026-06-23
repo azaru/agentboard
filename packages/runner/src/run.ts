@@ -46,14 +46,30 @@ async function cleanupWorktree(config: RunnerConfig, worktreeDir: string): Promi
   }
 }
 
+async function releaseRunTask(
+  api: ApiClient,
+  input: { projectId: string; taskKey: string; worker: string },
+): Promise<void> {
+  await api.releaseProjectTask(input.projectId, input.taskKey, input.worker);
+}
+
 export async function executeRun(
   api: ApiClient,
   config: RunnerConfig,
   run: PendingRun,
 ): Promise<void> {
   const taskKey = run.task.key;
+  let projectId = run.task.projectId;
   const runId = run.id;
   const workflowCfg: WorkflowConfig = config.workflows[run.workflow];
+  if (!projectId) {
+    await api.finishRun(runId, {
+      worker: config.worker,
+      status: 'failed',
+      error: 'run task is missing projectId',
+    });
+    return;
+  }
 
   // Prepare git worktree
   let worktreeDir: string;
@@ -67,7 +83,7 @@ export async function executeRun(
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     await api.finishRun(runId, { worker: config.worker, status: 'failed', error: `worktree setup failed: ${msg}` });
-    await api.releaseTask(taskKey, config.worker);
+    await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
     return;
   }
 
@@ -81,6 +97,10 @@ export async function executeRun(
   try {
     const workItem = await api.getWorkItem(runId);
     const task = workItem.task;
+    if (!task.projectId) {
+      throw new Error('work item task is missing projectId');
+    }
+    projectId = task.projectId;
     const ctx = { docs: workItem.contextDocs };
     const comments = workItem.comments;
     workflowConfigForEnv = workItem.workflowConfig ?? workItem.run.workflowConfig ?? {};
@@ -123,6 +143,22 @@ export async function executeRun(
       '## Context docs',
       '',
       ...ctx.docs.map((d) => `## ${d.name}\n\n${d.content}`),
+      '',
+      '## Context evidence',
+      '',
+      (workItem.contextEvidence ?? []).length === 0
+        ? 'No gathered context evidence.'
+        : (workItem.contextEvidence ?? []).map((item) => {
+          const details = [
+            `Source: ${item.sourceKey}`,
+            `Provider: ${item.provider}`,
+            `Kind: ${item.kind}`,
+            item.url ? `URL: ${item.url}` : undefined,
+            item.score !== undefined ? `Score: ${item.score}` : undefined,
+            item.metadata ? `Metadata: ${JSON.stringify(item.metadata)}` : undefined,
+          ].filter(Boolean).join('\n');
+          return `### ${item.title}\n\n${details}\n\n${item.content}`;
+        }).join('\n\n'),
     ];
     const contextMdContent = contextMdLines.join('\n\n');
     contextMdPath = join(worktreeDir, '.agentboard', 'context.md');
@@ -134,7 +170,7 @@ export async function executeRun(
       status: 'failed',
       error: `context fetch failed: ${msg}`,
     });
-    await api.releaseTask(taskKey, config.worker);
+    await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
     return;
   }
 
@@ -217,7 +253,7 @@ export async function executeRun(
     });
     await cleanupWorktree(config, worktreeDir);
     // Agent itself may have called done/move; release is best-effort
-    await api.releaseTask(taskKey, config.worker);
+    await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
   } else {
     await api.finishRun(runId, {
       worker: config.worker,
@@ -229,6 +265,6 @@ export async function executeRun(
         stderr_tail: stderrTail,
       },
     });
-    await api.releaseTask(taskKey, config.worker);
+    await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
   }
 }

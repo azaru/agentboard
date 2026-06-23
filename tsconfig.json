@@ -2,6 +2,7 @@
   "files": [],
   "references": [
     { "path": "packages/core" },
+    { "path": "packages/api-client" },
     { "path": "packages/server" },
     { "path": "packages/cli" },
     { "path": "packages/runner" },

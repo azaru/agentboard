@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { apiFetch, printError, getExitCode, type Config } from '../client.js';
+import { apiClient, printError, getExitCode, requireProject, type Config } from '../client.js';
 import { formatKeyValue } from '../output.js';
 
 export function registerClaim(program: Command, getConfig: () => Config): void {
@@ -10,17 +10,20 @@ export function registerClaim(program: Command, getConfig: () => Config): void {
     .action(async (key: string, opts: { ttl?: string }) => {
       const config = getConfig();
       try {
-        const task = (await apiFetch(config, `/v1/tasks/${key}/claim`, {
-          method: 'POST',
-          body: JSON.stringify({
-            worker: config.worker,
-            ttl_seconds: Number(opts.ttl ?? 60) * 60,
-          }),
-        })) as Record<string, unknown>;
+        const client = apiClient(config);
+        const ttlSeconds = Number(opts.ttl ?? 60) * 60;
+        const task = await client.claimProjectTask(
+          requireProject(config),
+          key,
+          config.worker,
+          ttlSeconds,
+        );
         if (config.json) {
           process.stdout.write(JSON.stringify(task) + '\n');
         } else {
-          process.stdout.write(formatKeyValue(flattenForDisplay(task)) + '\n');
+          process.stdout.write(
+            formatKeyValue(flattenForDisplay(task as unknown as Record<string, unknown>)) + '\n',
+          );
         }
       } catch (err) {
         printError(config, err);

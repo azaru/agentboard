@@ -13,8 +13,6 @@ import { registerComment } from './commands/comment.js';
 import { registerAttach } from './commands/attach.js';
 import { registerRun } from './commands/run.js';
 import { registerWatch } from './commands/watch.js';
-import { registerValidate } from './commands/validate.js';
-import { registerApply } from './commands/apply.js';
 import { registerInit } from './commands/init.js';
 
 const program = new Command();
@@ -26,7 +24,7 @@ program
   .option('--url <url>', 'Server URL', process.env.AGENTBOARD_URL ?? 'http://localhost:4000')
   .option('--token <token>', 'API token', process.env.AGENTBOARD_TOKEN)
   .option('--worker <name>', 'Worker identity', process.env.AGENTBOARD_WORKER ?? os.userInfo().username)
-  .option('--board <name>', 'Board name', process.env.AGENTBOARD_BOARD)
+  .option('--project <id-or-slug>', 'Project id or slug', process.env.AGENTBOARD_PROJECT)
   .option('--json', 'Machine-readable JSON output');
 
 function getConfig(): Config {
@@ -34,14 +32,14 @@ function getConfig(): Config {
     url: string;
     token?: string;
     worker: string;
-    board?: string;
+    project?: string;
     json?: boolean;
   }>();
   return {
     url: opts.url,
     token: opts.token,
     worker: opts.worker,
-    board: opts.board,
+    project: opts.project,
     json: opts.json ?? false,
   };
 }
@@ -58,8 +56,6 @@ registerComment(program, getConfig);
 registerAttach(program, getConfig);
 registerRun(program, getConfig);
 registerWatch(program, getConfig);
-registerValidate(program, getConfig);
-registerApply(program, getConfig);
 registerInit(program);
 
 program.parseAsync(process.argv).catch((err: unknown) => {

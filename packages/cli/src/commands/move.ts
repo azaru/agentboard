@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { apiFetch, printError, getExitCode, type Config } from '../client.js';
+import { apiClient, printError, getExitCode, requireProject, type Config } from '../client.js';
 import { formatKeyValue } from '../output.js';
 
 export function registerMove(program: Command, getConfig: () => Config): void {
@@ -9,14 +9,19 @@ export function registerMove(program: Command, getConfig: () => Config): void {
     .action(async (key: string, state: string) => {
       const config = getConfig();
       try {
-        const task = (await apiFetch(config, `/v1/tasks/${key}/move`, {
-          method: 'POST',
-          body: JSON.stringify({ to: state, actor: config.worker }),
-        })) as Record<string, unknown>;
+        const client = apiClient(config);
+        const task = await client.moveProjectTask(
+          requireProject(config),
+          key,
+          state,
+          config.worker,
+        );
         if (config.json) {
           process.stdout.write(JSON.stringify(task) + '\n');
         } else {
-          process.stdout.write(formatKeyValue(flattenForDisplay(task)) + '\n');
+          process.stdout.write(
+            formatKeyValue(flattenForDisplay(task as unknown as Record<string, unknown>)) + '\n',
+          );
         }
       } catch (err) {
         printError(config, err);

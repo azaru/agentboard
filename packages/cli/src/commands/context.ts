@@ -1,15 +1,5 @@
 import type { Command } from 'commander';
-import { apiFetch, printError, getExitCode, type Config } from '../client.js';
-
-interface ContextDoc {
-  name: string;
-  version: number;
-  content: string;
-}
-
-interface ContextResponse {
-  docs: ContextDoc[];
-}
+import { apiClient, printError, getExitCode, requireProject, type Config } from '../client.js';
 
 export function registerContext(program: Command, getConfig: () => Config): void {
   program
@@ -18,7 +8,8 @@ export function registerContext(program: Command, getConfig: () => Config): void
     .action(async (key: string) => {
       const config = getConfig();
       try {
-        const data = (await apiFetch(config, `/v1/tasks/${key}/context`)) as ContextResponse;
+        const client = apiClient(config);
+        const data = await client.getProjectTaskContext(requireProject(config), key);
         if (config.json) {
           process.stdout.write(JSON.stringify(data) + '\n');
         } else {

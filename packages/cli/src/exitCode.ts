@@ -1,6 +1,6 @@
 /**
  * Maps API error envelope codes to CLI exit codes.
- * Contract from docs/cli.md.
+ * Keep this stable; user-facing docs are maintained in Confluence.
  */
 export const ERROR_CODE_MAP: Record<string, number> = {
   not_found: 3,

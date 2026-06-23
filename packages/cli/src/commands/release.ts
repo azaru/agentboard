@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { apiFetch, printError, getExitCode, type Config } from '../client.js';
+import { apiClient, printError, getExitCode, requireProject, type Config } from '../client.js';
 
 export function registerRelease(program: Command, getConfig: () => Config): void {
   program
@@ -8,10 +8,8 @@ export function registerRelease(program: Command, getConfig: () => Config): void
     .action(async (key: string) => {
       const config = getConfig();
       try {
-        await apiFetch(config, `/v1/tasks/${key}/release`, {
-          method: 'POST',
-          body: JSON.stringify({ worker: config.worker }),
-        });
+        const client = apiClient(config);
+        await client.releaseProjectTask(requireProject(config), key, config.worker);
         if (config.json) {
           process.stdout.write(JSON.stringify({ ok: true }) + '\n');
         } else {
