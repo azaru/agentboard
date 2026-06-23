@@ -28,6 +28,13 @@ export class ValidationError extends Error {
   }
 }
 
+export class UnsupportedCapabilityError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnsupportedCapabilityError';
+  }
+}
+
 export class MigrationNeededError extends Error {
   orphanedStates: Record<string, number>;
   constructor(message: string, orphanedStates: Record<string, number>) {

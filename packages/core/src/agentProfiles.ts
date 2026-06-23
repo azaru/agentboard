@@ -270,10 +270,7 @@ export async function resolveAgentProfileForTask(
   agentProfileKey?: string
 ): Promise<{ profileId: string | null; snapshot: AgentProfileSnapshot }> {
   const projectRes = await db.query<{ project_id: string }>(
-    `SELECT p.id AS project_id
-     FROM tasks t
-     JOIN projects p ON p.board_id = t.board_id
-     WHERE t.id = $1`,
+    `SELECT project_id FROM tasks WHERE id = $1`,
     [taskId]
   );
   if (projectRes.rows.length === 0) {

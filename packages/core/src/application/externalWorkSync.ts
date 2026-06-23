@@ -1,0 +1,314 @@
+import {
+  addComment,
+} from '../comments.js';
+import { appendEvent } from '../events.js';
+import {
+  createTaskForProject,
+  getTaskByExternal,
+  listTasks,
+  markTaskExternalDeleted,
+  moveTask,
+  restoreTaskExternal,
+} from '../tasks.js';
+import { InvalidTransitionError } from '../errors.js';
+import type {
+  Db,
+  Task,
+} from '../types.js';
+
+export interface ExternalWorkScope {
+  projectId: string;
+  projectSlug: string;
+  initialState: string;
+}
+
+export interface ExternalWorkItemInput {
+  provider: string;
+  externalId: string;
+  title: string;
+  description?: string;
+  state?: string;
+  scope: ExternalWorkScope;
+  actor: string;
+}
+
+type TaskRow = {
+  id: string;
+  project_id: string;
+  key: string;
+  title: string;
+  description: string;
+  state: string;
+  external_provider: string | null;
+  external_id: string | null;
+  external_deleted_at: Date | null;
+  claimed_by: string | null;
+  lease_expires_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+};
+
+function rowToTask(row: TaskRow): Task {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    key: row.key,
+    title: row.title,
+    description: row.description,
+    state: row.state,
+    externalProvider: row.external_provider,
+    externalId: row.external_id,
+    externalDeletedAt: row.external_deleted_at,
+    claimedBy: row.claimed_by,
+    leaseExpiresAt: row.lease_expires_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export async function recordExternalDelivery(
+  db: Db,
+  provider: string,
+  deliveryId: string
+): Promise<boolean> {
+  const inserted = await db.query(
+    `INSERT INTO processed_webhooks (provider, delivery_id)
+     VALUES ($1, $2)
+     ON CONFLICT (provider, delivery_id) DO NOTHING`,
+    [provider, deliveryId]
+  );
+  return inserted.rowCount !== 0;
+}
+
+export async function upsertExternalWorkItem(
+  db: Db,
+  input: ExternalWorkItemInput
+): Promise<{ task: Task; action: 'created' | 'unchanged' }> {
+  const existing = await getTaskByExternal(db, input.provider, input.externalId, {
+    projectId: input.scope.projectId,
+  });
+  if (existing) return { task: existing, action: 'unchanged' };
+
+  try {
+    const task = await createTaskForProject(db, input.scope.projectId, {
+      title: input.title,
+      description: input.description,
+      state: input.state ?? input.scope.initialState,
+      externalProvider: input.provider,
+      externalId: input.externalId,
+      actor: input.actor,
+    });
+    return { task, action: 'created' };
+  } catch (err: unknown) {
+    if (!isUniqueViolation(err)) throw err;
+    const raced = await getTaskByExternal(db, input.provider, input.externalId, {
+      projectId: input.scope.projectId,
+    });
+    if (!raced) throw err;
+    return { task: raced, action: 'unchanged' };
+  }
+}
+
+export async function moveExternalWorkItem(
+  db: Db,
+  input: ExternalWorkItemInput & { to: string; createState?: string }
+): Promise<{ task: Task; action: 'created' | 'moved' | 'unchanged' }> {
+  const existing = await getTaskByExternal(db, input.provider, input.externalId, {
+    projectId: input.scope.projectId,
+  });
+  const task = existing
+    ? existing
+    : (await upsertExternalWorkItem(db, {
+        ...input,
+        state: input.createState ?? input.scope.initialState,
+      })).task;
+
+  if (task.state === input.to) {
+    return { task, action: existing ? 'unchanged' : 'created' };
+  }
+
+  const moved = await moveTask(db, task.key, input.to, input.actor);
+  return { task: moved, action: existing ? 'moved' : 'created' };
+}
+
+export async function alignExternalWorkItemState(
+  db: Db,
+  input: ExternalWorkItemInput & { to: string; createState?: string; forcedSource?: string }
+): Promise<{ task: Task; action: 'created' | 'moved' | 'forced_aligned' | 'unchanged' }> {
+  const existing = await getTaskByExternal(db, input.provider, input.externalId, {
+    projectId: input.scope.projectId,
+  });
+  if (!existing) {
+    return moveExternalWorkItem(db, input);
+  }
+  if (existing.state === input.to) {
+    return { task: existing, action: 'unchanged' };
+  }
+
+  try {
+    const moved = await moveTask(db, existing.key, input.to, input.actor);
+    return { task: moved, action: 'moved' };
+  } catch (err: unknown) {
+    if (!(err instanceof InvalidTransitionError)) throw err;
+    const forced = await forceAlignExternalWorkItemState(db, {
+      task: existing,
+      to: input.to,
+      actor: input.actor,
+      source: input.forcedSource ?? 'external-sync',
+    });
+    return { task: forced, action: 'forced_aligned' };
+  }
+}
+
+export async function deleteExternalWorkItem(
+  db: Db,
+  input: {
+    provider: string;
+    externalId: string;
+    scope: ExternalWorkScope;
+    actor: string;
+  }
+): Promise<{ task: Task | null; action: 'deleted' | 'not_found' }> {
+  const task = await markTaskExternalDeleted(db, input.provider, input.externalId, input.actor, {
+    projectId: input.scope.projectId,
+  });
+  return task
+    ? { task, action: 'deleted' }
+    : { task: null, action: 'not_found' };
+}
+
+export async function restoreExternalWorkItem(
+  db: Db,
+  input: {
+    provider: string;
+    externalId: string;
+    scope: ExternalWorkScope;
+    actor: string;
+  }
+): Promise<{ task: Task | null; action: 'restored' | 'unchanged' | 'not_found' }> {
+  const existing = await getTaskByExternal(db, input.provider, input.externalId, {
+    projectId: input.scope.projectId,
+  });
+  if (!existing) return { task: null, action: 'not_found' };
+  if (!existing.externalDeletedAt) return { task: existing, action: 'unchanged' };
+  const restored = await restoreTaskExternal(db, input.provider, input.externalId, input.actor, {
+    projectId: input.scope.projectId,
+  });
+  return restored
+    ? { task: restored, action: 'restored' }
+    : { task: existing, action: 'unchanged' };
+}
+
+export function listExternalWorkItems(
+  db: Db,
+  input: {
+    scope: Pick<ExternalWorkScope, 'projectId'>;
+    provider: string;
+  }
+): Promise<Task[]> {
+  return listTasks(db, {
+    projectId: input.scope.projectId,
+    externalProvider: input.provider,
+  });
+}
+
+export async function addExternalComment(
+  db: Db,
+  input: {
+    provider: string;
+    externalId: string;
+    scope: ExternalWorkScope;
+    author: string;
+    body: string;
+    externalCommentId?: string;
+  }
+): Promise<{ task: Task | null; action: 'added' | 'deduplicated' | 'task_not_found' }> {
+  const task = await getTaskByExternal(db, input.provider, input.externalId, {
+    projectId: input.scope.projectId,
+  });
+  if (!task) return { task: null, action: 'task_not_found' };
+
+  const comment = await addComment(db, task.key, {
+    author: input.author,
+    body: input.body,
+    externalId: input.externalCommentId,
+  });
+  return {
+    task,
+    action: comment ? 'added' : 'deduplicated',
+  };
+}
+
+async function forceAlignExternalWorkItemState(
+  db: Db,
+  input: {
+    task: Task;
+    to: string;
+    actor: string;
+    source: string;
+  }
+): Promise<Task> {
+  const from = input.task.state;
+  const updated = await db.query<TaskRow>(
+    `UPDATE tasks SET state = $1, updated_at = now() WHERE id = $2 RETURNING *`,
+    [input.to, input.task.id]
+  );
+  const aligned = rowToTask(updated.rows[0]!);
+  await appendEvent(db, {
+    type: 'task.state_changed',
+    projectId: input.task.projectId,
+    taskId: input.task.id,
+    actor: input.actor,
+    payload: { from, to: input.to, forced: true, source: input.source },
+  });
+  return aligned;
+}
+
+export async function recordExternalWorkEvent(
+  db: Db,
+  input: {
+    scope: Pick<ExternalWorkScope, 'projectId'>;
+    actor: string;
+    type?: string;
+    taskId?: string;
+    payload: Record<string, unknown>;
+  }
+): Promise<void> {
+  await appendEvent(db, {
+    type: input.type ?? 'webhook.received',
+    projectId: input.scope.projectId,
+    taskId: input.taskId,
+    actor: input.actor,
+    payload: input.payload,
+  });
+}
+
+export async function recordIntegrationEvent(
+  db: Db,
+  input: {
+    type: string;
+    projectId?: string;
+    taskId?: string;
+    runId?: string;
+    actor: string;
+    payload: Record<string, unknown>;
+  }
+): Promise<void> {
+  await appendEvent(db, {
+    type: input.type,
+    projectId: input.projectId,
+    taskId: input.taskId,
+    runId: input.runId,
+    actor: input.actor,
+    payload: input.payload,
+  });
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code: string }).code === '23505'
+  );
+}

@@ -4,7 +4,7 @@ export async function appendEvent(
   db: Db,
   e: {
     type: string;
-    boardId?: string;
+    projectId?: string;
     taskId?: string;
     runId?: string;
     actor?: string;
@@ -15,18 +15,18 @@ export async function appendEvent(
     id: string;
     occurred_at: Date;
     type: string;
-    board_id: string | null;
+    project_id: string | null;
     task_id: string | null;
     run_id: string | null;
     actor: string;
     payload: Record<string, unknown>;
   }>(
-    `INSERT INTO events (type, board_id, task_id, run_id, actor, payload)
+    `INSERT INTO events (type, project_id, task_id, run_id, actor, payload)
      VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING *`,
     [
       e.type,
-      e.boardId ?? null,
+      e.projectId ?? null,
       e.taskId ?? null,
       e.runId ?? null,
       e.actor ?? 'system',
@@ -66,7 +66,7 @@ export async function listEvents(
     id: string;
     occurred_at: Date;
     type: string;
-    board_id: string | null;
+    project_id: string | null;
     task_id: string | null;
     run_id: string | null;
     actor: string;
@@ -80,7 +80,7 @@ function rowToEventRow(row: {
   id: string;
   occurred_at: Date;
   type: string;
-  board_id: string | null;
+  project_id: string | null;
   task_id: string | null;
   run_id: string | null;
   actor: string;
@@ -90,7 +90,7 @@ function rowToEventRow(row: {
     id: String(row.id),
     occurredAt: row.occurred_at,
     type: row.type,
-    boardId: row.board_id,
+    projectId: row.project_id,
     taskId: row.task_id,
     runId: row.run_id,
     actor: row.actor,

@@ -4,8 +4,7 @@
  */
 import type pg from 'pg';
 import type { Task } from './types.js';
-import { appendEvent } from './events.js';
-import { resolveAgentProfileForTask } from './agentProfiles.js';
+import { createPendingRun } from './runs.js';
 
 /**
  * Called after a task enters a new state.
@@ -19,8 +18,8 @@ export async function onStateEntered(
   task: Task,
   stateChangedEventId: string
 ): Promise<void> {
-  // Load board config to check onEnter (stored as camelCase)
-  const boardRes = await tx.query<{
+  // Load workflow config to check onEnter (stored as camelCase)
+  const workflowRes = await tx.query<{
     config: {
       states?: Record<string, {
         onEnter?: {
@@ -31,12 +30,12 @@ export async function onStateEntered(
       }>
     }
   }>(
-    'SELECT config FROM boards WHERE id = $1',
-    [task.boardId]
+    'SELECT config FROM project_workflow WHERE project_id = $1',
+    [task.projectId]
   );
-  if (boardRes.rows.length === 0) return;
+  if (workflowRes.rows.length === 0) return;
 
-  const config = boardRes.rows[0]!.config;
+  const config = workflowRes.rows[0]!.config;
   const stateConfig = config.states?.[task.state];
   if (!stateConfig?.onEnter?.runWorkflow) return;
 
@@ -44,44 +43,15 @@ export async function onStateEntered(
   const agentProfileKey = stateConfig.onEnter.agentProfile;
   const workflowConfig = stateConfig.onEnter.workflowConfig ?? {};
   const dedupKey = `${task.id}:${stateChangedEventId}:${workflow}`;
-  const agentProfile = await resolveAgentProfileForTask(tx, task.id, workflow, agentProfileKey);
 
-  try {
-    const runRes = await tx.query<{ id: string }>(
-      `INSERT INTO runs (
-         task_id, workflow, dedup_key, status, workflow_config, agent_profile_id, agent_profile_snapshot
-       )
-       VALUES ($1, $2, $3, 'pending', $4, $5, $6)
-       RETURNING id`,
-      [
-        task.id,
-        workflow,
-        dedupKey,
-        JSON.stringify(workflowConfig),
-        agentProfile.profileId,
-        JSON.stringify(agentProfile.snapshot),
-      ]
-    );
-    const runId = runRes.rows[0]!.id;
-
-    await appendEvent(tx, {
-      type: 'run.created',
-      boardId: task.boardId,
-      taskId: task.id,
-      runId,
-      actor: 'system',
-      payload: {
-        workflow,
-        dedupKey,
-        agentProfile: agentProfile.snapshot.key,
-        capability: agentProfile.snapshot.capability,
-      },
-    });
-  } catch (err: unknown) {
-    // Unique violation on dedup_key = duplicate delivery — swallow
-    if (isUniqueViolation(err)) return;
-    throw err;
-  }
+  await createPendingRun(tx, {
+    task,
+    workflow,
+    workflowConfig,
+    agentProfileKey,
+    dedupKey,
+    actor: 'system',
+  });
 }
 
 /**
@@ -117,49 +87,16 @@ export async function onCommentAdded(
   const dedupKey = `${task.id}:${commentEventId}:${workflow}`;
   const workflowConfig = { ...(latestRun.workflow_config ?? {}), resume_from: latestRun.id };
 
-  try {
-    const newRunRes = await tx.query<{ id: string }>(
-      `INSERT INTO runs (
-         task_id, workflow, dedup_key, status, workflow_config, agent_profile_id, agent_profile_snapshot
-       )
-       VALUES ($1, $2, $3, 'pending', $4, $5, $6)
-       RETURNING id`,
-      [
-        task.id,
-        workflow,
-        dedupKey,
-        JSON.stringify(workflowConfig),
-        latestRun.agent_profile_id,
-        JSON.stringify(latestRun.agent_profile_snapshot ?? {}),
-      ]
-    );
-    const newRunId = newRunRes.rows[0]!.id;
-
-    await appendEvent(tx, {
-      type: 'run.created',
-      boardId: task.boardId,
-      taskId: task.id,
-      runId: newRunId,
-      actor: 'system',
-      payload: {
-        workflow,
-        dedupKey,
-        resumeFrom: latestRun.id,
-        agentProfile: latestRun.agent_profile_snapshot?.['key'],
-        capability: latestRun.agent_profile_snapshot?.['capability'],
-      },
-    });
-  } catch (err: unknown) {
-    if (isUniqueViolation(err)) return;
-    throw err;
-  }
-}
-
-function isUniqueViolation(err: unknown): boolean {
-  return (
-    typeof err === 'object' &&
-    err !== null &&
-    'code' in err &&
-    (err as { code: string }).code === '23505'
-  );
+  await createPendingRun(tx, {
+    task,
+    workflow,
+    workflowConfig,
+    dedupKey,
+    actor: 'system',
+    agentProfile: {
+      profileId: latestRun.agent_profile_id,
+      snapshot: latestRun.agent_profile_snapshot ?? {},
+    },
+    eventPayload: { resumeFrom: latestRun.id },
+  });
 }

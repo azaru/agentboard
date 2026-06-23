@@ -5,12 +5,39 @@ import { parse as parseYaml } from 'yaml';
 
 const WorkflowConfigSchema = z.record(z.unknown());
 
+const WorkflowActionSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('context.prepare'),
+    sources: z.array(z.string()).optional(),
+  }).strict(),
+  z.object({
+    type: z.literal('decision.check'),
+    areas: z.array(z.string()).optional(),
+  }).strict(),
+  z.object({
+    type: z.literal('artifact.validate'),
+    required: z.array(z.string()),
+  }).strict(),
+  z.object({
+    type: z.literal('documentation.publish'),
+    artifacts: z.array(z.string()).optional(),
+  }).strict(),
+  z.object({
+    type: z.literal('comment.mirror'),
+  }).strict(),
+]);
+
 const OnEnterSchema = z.object({
   run_workflow: z.string().optional(),
   agent_profile: z.string().optional(),
   workflow_config: WorkflowConfigSchema.optional(),
   mode: z.literal('queue').optional(),
   workers: z.array(z.enum(['human', 'agent'])).optional(),
+  actions: z.array(WorkflowActionSchema).optional(),
+}).strict();
+
+const OnRunFinishedSchema = z.object({
+  actions: z.array(WorkflowActionSchema).optional(),
 }).strict();
 
 const ExitSchema = z.object({
@@ -23,6 +50,7 @@ const ExitSchema = z.object({
 
 const StateConfigSchema = z.object({
   on_enter: OnEnterSchema.optional(),
+  on_run_finished: OnRunFinishedSchema.optional(),
   exit: ExitSchema.optional(),
   transitions: z.array(z.string()).optional(),
 }).strict();
@@ -61,6 +89,10 @@ export interface StateConfig {
     workflowConfig?: Record<string, unknown>;
     mode?: 'queue';
     workers?: ('human' | 'agent')[];
+    actions?: WorkflowAction[];
+  };
+  onRunFinished?: {
+    actions?: WorkflowAction[];
   };
   exit?: {
     requires?: 'human_approve' | { checklist: string[] };
@@ -68,6 +100,13 @@ export interface StateConfig {
   };
   transitions?: string[];
 }
+
+export type WorkflowAction =
+  | { type: 'context.prepare'; sources?: string[] }
+  | { type: 'decision.check'; areas?: string[] }
+  | { type: 'artifact.validate'; required: string[] }
+  | { type: 'documentation.publish'; artifacts?: string[] }
+  | { type: 'comment.mirror' };
 
 export interface JiraAdapterConfig {
   project: string;
@@ -92,6 +131,13 @@ function convertStateConfig(raw: z.infer<typeof StateConfigSchema>): StateConfig
     if (raw.on_enter.workflow_config !== undefined) result.onEnter.workflowConfig = raw.on_enter.workflow_config as Record<string, unknown>;
     if (raw.on_enter.mode !== undefined) result.onEnter.mode = raw.on_enter.mode;
     if (raw.on_enter.workers !== undefined) result.onEnter.workers = raw.on_enter.workers;
+    if (raw.on_enter.actions !== undefined) result.onEnter.actions = raw.on_enter.actions as WorkflowAction[];
+  }
+  if (raw.on_run_finished) {
+    result.onRunFinished = {};
+    if (raw.on_run_finished.actions !== undefined) {
+      result.onRunFinished.actions = raw.on_run_finished.actions as WorkflowAction[];
+    }
   }
   if (raw.exit) {
     result.exit = {};

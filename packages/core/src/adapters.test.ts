@@ -5,11 +5,11 @@ describe('adapter helpers', () => {
   it('reads canonical stateMap before provider aliases', () => {
     expect(readStateMap({
       stateMap: { Open: 'ready' },
-      statusMap: { Open: 'legacy' },
+      statusMap: { Open: 'provider-alias' },
     }, ['statusMap'])).toEqual({ Open: 'ready' });
   });
 
-  it('falls back to provider-specific state map aliases', () => {
+  it('uses provider-specific state map aliases', () => {
     expect(readStateMap({
       listMap: { Inbox: 'intake' },
     }, ['statusMap', 'listMap'])).toEqual({ Inbox: 'intake' });
@@ -24,8 +24,12 @@ describe('adapter helpers', () => {
       capabilities: {
         discover: { discoverConfig: ({ config }) => config },
         workItems: { externalProvider: 'test' },
+        contextSources: {
+          sourceKeys: ['similar_tasks'],
+          gather: async () => [],
+        },
       },
     };
-    expect(capabilityNames(adapter).sort()).toEqual(['discover', 'workItems']);
+    expect(capabilityNames(adapter).sort()).toEqual(['contextSources', 'discover', 'workItems']);
   });
 });

@@ -6,10 +6,11 @@ import { appendEvent } from './events.js';
 import { allowedTransitions } from './config.js';
 import { onStateEntered } from './policy.js';
 import { withTransaction } from './db.js';
+import { getProject } from './projects.js';
 
 type TaskRow = {
   id: string;
-  board_id: string;
+  project_id: string;
   key: string;
   title: string;
   description: string;
@@ -26,7 +27,7 @@ type TaskRow = {
 function rowToTask(row: TaskRow): Task {
   return {
     id: row.id,
-    boardId: row.board_id,
+    projectId: row.project_id,
     key: row.key,
     title: row.title,
     description: row.description,
@@ -42,21 +43,24 @@ function rowToTask(row: TaskRow): Task {
 }
 
 // Allocate next task key within a transaction
-async function allocateKey(tx: pg.PoolClient, boardId: string, boardName: string): Promise<string> {
+async function allocateKey(tx: pg.PoolClient, projectId: string, projectSlug: string): Promise<string> {
   const res = await tx.query<{ next_task_seq: number }>(
-    `UPDATE boards SET next_task_seq = next_task_seq + 1 WHERE id = $1 RETURNING next_task_seq`,
-    [boardId]
+    `UPDATE project_workflow SET next_task_seq = next_task_seq + 1, updated_at = now()
+     WHERE project_id = $1 RETURNING next_task_seq`,
+    [projectId]
   );
   const seq = res.rows[0]!.next_task_seq;
-  // prefix = board name uppercased, alphanumerics only, first 4 chars
-  const prefix = boardName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+  // prefix = project slug uppercased, alphanumerics only. The full slug keeps keys
+  // unique across projects (tasks.key is globally unique); see project-scoped key
+  // uniqueness in the remaining debt.
+  const prefix = projectSlug.toUpperCase().replace(/[^A-Z0-9]/g, '');
   return `${prefix}-${seq}`;
 }
 
 async function doCreateTask(
   tx: pg.PoolClient,
+  project: { id: string; slug: string; config: BoardConfig },
   t: {
-    board: string;
     title: string;
     description?: string;
     state?: string;
@@ -65,35 +69,27 @@ async function doCreateTask(
     actor?: string;
   }
 ): Promise<Task> {
-  const boardRes = await tx.query<{ id: string; name: string; config: BoardConfig }>(
-    'SELECT id, name, config FROM boards WHERE name = $1',
-    [t.board]
-  );
-  if (boardRes.rows.length === 0) {
-    throw new NotFoundError(`Board '${t.board}' not found`);
-  }
-  const board = boardRes.rows[0]!;
-  const initialState = t.state ?? board.config.initialState;
-  if (!board.config.states[initialState]) {
+  const initialState = t.state ?? project.config.initialState;
+  if (!project.config.states[initialState]) {
     throw new ValidationError(
-      `State '${initialState}' is not declared in board config`,
-      [`State '${initialState}' is not declared in board config`]
+      `State '${initialState}' is not declared in project config`,
+      [`State '${initialState}' is not declared in project config`]
     );
   }
-  const key = await allocateKey(tx, board.id, board.name);
+  const key = await allocateKey(tx, project.id, project.slug);
 
   const taskRes = await tx.query<TaskRow>(
-    `INSERT INTO tasks (board_id, key, title, description, state, external_provider, external_id)
+    `INSERT INTO tasks (project_id, key, title, description, state, external_provider, external_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7)
      RETURNING *`,
-    [board.id, key, t.title, t.description ?? '', initialState,
+    [project.id, key, t.title, t.description ?? '', initialState,
      t.externalProvider ?? null, t.externalId ?? null]
   );
   const task = rowToTask(taskRes.rows[0]!);
 
   const event = await appendEvent(tx, {
     type: 'task.created',
-    boardId: board.id,
+    projectId: project.id,
     taskId: task.id,
     actor: t.actor ?? 'system',
     payload: { key, title: t.title, state: initialState },
@@ -105,10 +101,10 @@ async function doCreateTask(
   return task;
 }
 
-export async function createTask(
+export async function createTaskForProject(
   db: Db,
-  t: {
-    board: string;
+  projectIdOrSlug: string,
+  input: {
     title: string;
     description?: string;
     state?: string;
@@ -117,10 +113,15 @@ export async function createTask(
     actor?: string;
   }
 ): Promise<Task> {
+  const createInTransaction = async (tx: pg.PoolClient): Promise<Task> => {
+    const project = await getProject(tx, projectIdOrSlug);
+    if (!project) throw new NotFoundError(`Project '${projectIdOrSlug}' not found`);
+    return doCreateTask(tx, { id: project.id, slug: project.slug, config: project.config }, input);
+  };
   if ('totalCount' in db) {
-    return withTransaction(db as pg.Pool, (tx) => doCreateTask(tx, t));
+    return withTransaction(db as pg.Pool, createInTransaction);
   }
-  return doCreateTask(db as pg.PoolClient, t);
+  return createInTransaction(db as pg.PoolClient);
 }
 
 export async function getTask(db: Db, key: string): Promise<Task | null> {
@@ -132,14 +133,49 @@ export async function getTask(db: Db, key: string): Promise<Task | null> {
   return rowToTask(res.rows[0]!);
 }
 
+export interface ExternalTaskScope {
+  projectId?: string;
+  projectIdOrSlug?: string;
+}
+
+function externalTaskScopeClause(
+  params: unknown[],
+  scope?: ExternalTaskScope,
+  tableAlias = 'tasks'
+): string {
+  const prefix = tableAlias ? `${tableAlias}.` : '';
+  if (scope?.projectId) {
+    params.push(scope.projectId);
+    return ` AND ${prefix}project_id = $${params.length}`;
+  }
+  if (scope?.projectIdOrSlug) {
+    params.push(scope.projectIdOrSlug);
+    return ` AND EXISTS (
+      SELECT 1 FROM projects p
+      WHERE p.id = ${prefix}project_id
+        AND (p.id::text = $${params.length} OR p.slug = $${params.length})
+    )`;
+  }
+  return '';
+}
+
 export async function getTaskByExternal(
   db: Db,
   provider: string,
-  externalId: string
+  externalId: string,
+  scope?: ExternalTaskScope
 ): Promise<Task | null> {
+  const params: unknown[] = [provider, externalId];
+  const scopeClause = externalTaskScopeClause(params, scope);
   const res = await db.query<TaskRow>(
-    'SELECT * FROM tasks WHERE external_provider = $1 AND external_id = $2',
-    [provider, externalId]
+    `SELECT *
+     FROM tasks
+     WHERE external_provider = $1
+       AND external_id = $2
+       ${scopeClause}
+     ORDER BY updated_at DESC
+     LIMIT 1`,
+    params
   );
   if (res.rows.length === 0) return null;
   return rowToTask(res.rows[0]!);
@@ -148,7 +184,6 @@ export async function getTaskByExternal(
 export async function listTasks(
   db: Db,
   f: {
-    board?: string;
     state?: string;
     claimedBy?: string;
     externalProvider?: string;
@@ -160,40 +195,65 @@ export async function listTasks(
   const params: unknown[] = [];
   let idx = 1;
 
-  if (f.board !== undefined) {
-    conditions.push(`t.board_id = (SELECT id FROM boards WHERE name = $${idx++})`);
-    params.push(f.board);
-  }
   if (f.state !== undefined) {
-    conditions.push(`t.state = $${idx++}`);
+    conditions.push(`state = $${idx++}`);
     params.push(f.state);
   }
   if (f.claimedBy !== undefined) {
-    conditions.push(`t.claimed_by = $${idx++}`);
+    conditions.push(`claimed_by = $${idx++}`);
     params.push(f.claimedBy);
   }
   if (f.externalProvider !== undefined) {
-    conditions.push(`t.external_provider = $${idx++}`);
+    conditions.push(`external_provider = $${idx++}`);
     params.push(f.externalProvider);
   }
   if (f.projectId) {
-    conditions.push(`p.id = $${idx++}`);
+    conditions.push(`project_id = $${idx++}`);
     params.push(f.projectId);
   }
   if (f.includeDeleted !== true) {
-    conditions.push(`t.external_deleted_at IS NULL`);
+    conditions.push(`external_deleted_at IS NULL`);
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const res = await db.query<TaskRow>(
-    `SELECT t.*
-     FROM tasks t
-     JOIN projects p ON p.board_id = t.board_id
+    `SELECT *
+     FROM tasks
      ${where}
-     ORDER BY t.created_at`,
+     ORDER BY created_at`,
     params
   );
   return res.rows.map(rowToTask);
+}
+
+export async function listProjectTasks(
+  db: Db,
+  projectIdOrSlug: string,
+  filters: {
+    state?: string;
+    claimedBy?: string;
+    externalProvider?: string;
+    includeDeleted?: boolean;
+  } = {}
+): Promise<Task[]> {
+  const project = await getProject(db, projectIdOrSlug);
+  if (!project) throw new NotFoundError(`Project '${projectIdOrSlug}' not found`);
+  return listTasks(db, {
+    ...filters,
+    projectId: project.id,
+  });
+}
+
+async function projectConfig(
+  tx: pg.PoolClient,
+  projectId: string
+): Promise<BoardConfig> {
+  const res = await tx.query<{ config: BoardConfig }>(
+    'SELECT config FROM project_workflow WHERE project_id = $1',
+    [projectId]
+  );
+  if (res.rows.length === 0) throw new NotFoundError(`Project workflow not found`);
+  return res.rows[0]!.config;
 }
 
 async function doMoveTask(
@@ -209,22 +269,17 @@ async function doMoveTask(
   if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);
   const task = rowToTask(taskRes.rows[0]!);
 
-  const boardRes = await tx.query<{ config: { states: Record<string, unknown> } }>(
-    'SELECT config FROM boards WHERE id = $1',
-    [task.boardId]
-  );
-  if (boardRes.rows.length === 0) throw new NotFoundError(`Board not found`);
-  const boardConfig = boardRes.rows[0]!.config as import('./config.js').BoardConfig;
+  const config = await projectConfig(tx, task.projectId);
 
   // Validate transition
-  const allowed = allowedTransitions(boardConfig, task.state);
+  const allowed = allowedTransitions(config, task.state);
   if (allowed !== 'any' && !allowed.includes(to)) {
     throw new InvalidTransitionError(
       `Transition from '${task.state}' to '${to}' is not allowed`
     );
   }
-  if (!boardConfig.states[to]) {
-    throw new InvalidTransitionError(`State '${to}' is not declared in board config`);
+  if (!config.states[to]) {
+    throw new InvalidTransitionError(`State '${to}' is not declared in project config`);
   }
 
   const from = task.state;
@@ -237,7 +292,7 @@ async function doMoveTask(
 
   const event = await appendEvent(tx, {
     type: 'task.state_changed',
-    boardId: task.boardId,
+    projectId: task.projectId,
     taskId: task.id,
     actor,
     payload: { from, to },
@@ -259,6 +314,28 @@ export async function moveTask(
     return withTransaction(db as pg.Pool, (tx) => doMoveTask(tx, key, to, actor));
   }
   return doMoveTask(db as pg.PoolClient, key, to, actor);
+}
+
+export async function moveProjectTask(
+  db: Db,
+  projectIdOrSlug: string,
+  key: string,
+  to: string,
+  actor: string
+): Promise<Task> {
+  const moveInTransaction = async (tx: pg.PoolClient): Promise<Task> => {
+    const project = await getProject(tx, projectIdOrSlug);
+    if (!project) throw new NotFoundError(`Project '${projectIdOrSlug}' not found`);
+    const task = await getTask(tx, key);
+    if (!task || task.projectId !== project.id) {
+      throw new NotFoundError(`Task '${key}' not found in project '${projectIdOrSlug}'`);
+    }
+    return doMoveTask(tx, key, to, actor);
+  };
+  if ('totalCount' in db) {
+    return withTransaction(db as pg.Pool, moveInTransaction);
+  }
+  return moveInTransaction(db as pg.PoolClient);
 }
 
 export async function claimTask(
@@ -300,7 +377,7 @@ export async function claimTask(
 
   await appendEvent(db, {
     type: 'task.claimed',
-    boardId: claimed.boardId,
+    projectId: claimed.projectId,
     taskId: claimed.id,
     actor: worker,
     payload: { worker, ttlSeconds: ttl },
@@ -311,27 +388,19 @@ export async function claimTask(
 
 export async function claimNext(
   db: Db,
-  board: string,
+  projectId: string,
   state: string,
   worker: string,
   ttlSeconds?: number
 ): Promise<Task | null> {
   const ttl = ttlSeconds ?? 3600;
 
-  // Resolve board id
-  const boardRes = await db.query<{ id: string }>(
-    'SELECT id FROM boards WHERE name = $1',
-    [board]
-  );
-  if (boardRes.rows.length === 0) return null;
-  const boardId = boardRes.rows[0]!.id;
-
   const res = await db.query<TaskRow>(
     `UPDATE tasks
      SET claimed_by = $1, lease_expires_at = now() + ($2::int * interval '1 second'), updated_at = now()
      WHERE id = (
        SELECT id FROM tasks
-       WHERE board_id = $3 AND state = $4
+       WHERE project_id = $3 AND state = $4
          AND external_deleted_at IS NULL
          AND (claimed_by IS NULL OR lease_expires_at < now())
        ORDER BY created_at
@@ -339,7 +408,7 @@ export async function claimNext(
        LIMIT 1
      )
      RETURNING *`,
-    [worker, ttl, boardId, state]
+    [worker, ttl, projectId, state]
   );
 
   if (res.rows.length === 0) return null;
@@ -347,13 +416,25 @@ export async function claimNext(
 
   await appendEvent(db, {
     type: 'task.claimed',
-    boardId: task.boardId,
+    projectId: task.projectId,
     taskId: task.id,
     actor: worker,
     payload: { worker, ttlSeconds: ttl },
   });
 
   return task;
+}
+
+export async function claimNextProjectTask(
+  db: Db,
+  projectIdOrSlug: string,
+  state: string,
+  worker: string,
+  ttlSeconds?: number
+): Promise<Task | null> {
+  const project = await getProject(db, projectIdOrSlug);
+  if (!project) throw new NotFoundError(`Project '${projectIdOrSlug}' not found`);
+  return claimNext(db, project.id, state, worker, ttlSeconds);
 }
 
 export async function releaseTask(
@@ -381,7 +462,7 @@ export async function releaseTask(
 
   await appendEvent(db, {
     type: 'task.released',
-    boardId: task.boardId,
+    projectId: task.projectId,
     taskId: task.id,
     actor: worker,
     payload: { worker },
@@ -396,25 +477,20 @@ async function doCompleteTask(
   actor: string,
   output?: unknown
 ): Promise<Task> {
-  const taskRes = await tx.query<{ id: string; board_id: string; state: string }>(
-    'SELECT id, board_id, state FROM tasks WHERE key = $1 FOR UPDATE',
+  const taskRes = await tx.query<{ id: string; project_id: string; state: string }>(
+    'SELECT id, project_id, state FROM tasks WHERE key = $1 FOR UPDATE',
     [key]
   );
   if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${key}' not found`);
-  const { id: taskId, board_id: boardId } = taskRes.rows[0]!;
+  const { id: taskId, project_id: projectId } = taskRes.rows[0]!;
 
-  const boardRes = await tx.query<{ config: { doneState: string; states: Record<string, unknown> } }>(
-    'SELECT config FROM boards WHERE id = $1',
-    [boardId]
-  );
-  if (boardRes.rows.length === 0) throw new NotFoundError(`Board not found`);
-  const boardConfig = boardRes.rows[0]!.config as import('./config.js').BoardConfig;
-  const doneState = boardConfig.doneState;
+  const config = await projectConfig(tx, projectId);
+  const doneState = config.doneState;
 
   const from = taskRes.rows[0]!.state;
 
   // Validate transition to done_state
-  const allowed = allowedTransitions(boardConfig, from);
+  const allowed = allowedTransitions(config, from);
   if (allowed !== 'any' && !allowed.includes(doneState)) {
     throw new InvalidTransitionError(
       `Transition from '${from}' to done_state '${doneState}' is not allowed`
@@ -432,7 +508,7 @@ async function doCompleteTask(
 
   const event = await appendEvent(tx, {
     type: 'task.state_changed',
-    boardId,
+    projectId,
     taskId,
     actor,
     payload: { from, to: doneState, output },
@@ -459,8 +535,11 @@ export async function markTaskExternalDeleted(
   db: Db,
   provider: string,
   externalId: string,
-  actor: string
+  actor: string,
+  scope?: ExternalTaskScope
 ): Promise<Task | null> {
+  const params: unknown[] = [provider, externalId];
+  const scopeClause = externalTaskScopeClause(params, scope);
   const updated = await db.query<TaskRow>(
     `UPDATE tasks
      SET external_deleted_at = COALESCE(external_deleted_at, now()),
@@ -469,14 +548,15 @@ export async function markTaskExternalDeleted(
          updated_at = now()
      WHERE external_provider = $1
        AND external_id = $2
+       ${scopeClause}
      RETURNING *`,
-    [provider, externalId]
+    params
   );
   if (updated.rows.length === 0) return null;
   const task = rowToTask(updated.rows[0]!);
   await appendEvent(db, {
     type: 'task.external_deleted',
-    boardId: task.boardId,
+    projectId: task.projectId,
     taskId: task.id,
     actor,
     payload: { provider, externalId },
@@ -488,26 +568,44 @@ export async function restoreTaskExternal(
   db: Db,
   provider: string,
   externalId: string,
-  actor: string
+  actor: string,
+  scope?: ExternalTaskScope
 ): Promise<Task | null> {
+  const params: unknown[] = [provider, externalId];
+  const scopeClause = externalTaskScopeClause(params, scope);
   const updated = await db.query<TaskRow>(
     `UPDATE tasks
      SET external_deleted_at = NULL,
          updated_at = now()
      WHERE external_provider = $1
        AND external_id = $2
+       ${scopeClause}
        AND external_deleted_at IS NOT NULL
      RETURNING *`,
-    [provider, externalId]
+    params
   );
   if (updated.rows.length === 0) return null;
   const task = rowToTask(updated.rows[0]!);
   await appendEvent(db, {
     type: 'task.external_restored',
-    boardId: task.boardId,
+    projectId: task.projectId,
     taskId: task.id,
     actor,
     payload: { provider, externalId },
   });
   return task;
+}
+
+// Resolve the owning project for a task key, used by the server to authorize
+// project-scoped access without embedding schema SQL in the HTTP layer.
+export async function getTaskProjectScope(
+  db: Db,
+  key: string
+): Promise<{ projectId: string } | null> {
+  const res = await db.query<{ project_id: string }>(
+    `SELECT project_id FROM tasks WHERE key = $1`,
+    [key]
+  );
+  if (res.rows.length === 0) return null;
+  return { projectId: res.rows[0]!.project_id };
 }

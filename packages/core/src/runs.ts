@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import type { AgentProfileSnapshot, Db, Run, RunStatus } from './types.js';
+import type { AgentProfileSnapshot, Db, Run, RunStatus, Task } from './types.js';
 import { NotFoundError, ConflictError } from './errors.js';
 import { appendEvent } from './events.js';
 import { withTransaction } from './db.js';
@@ -22,6 +22,25 @@ type RunRow = {
   created_at: Date;
 };
 
+type PendingRunTask = Pick<Task, 'id' | 'projectId' | 'key'>;
+
+export type PendingRunAgentProfile = {
+  profileId: string | null;
+  snapshot: AgentProfileSnapshot | Record<string, unknown>;
+};
+
+export type CreatePendingRunInput = {
+  taskKey?: string;
+  task?: PendingRunTask;
+  workflow: string;
+  workflowConfig?: unknown;
+  agentProfileKey?: string;
+  dedupKey?: string | null;
+  actor?: string;
+  agentProfile?: PendingRunAgentProfile;
+  eventPayload?: Record<string, unknown>;
+};
+
 function rowToRun(row: RunRow): Run {
   return {
     id: row.id,
@@ -41,6 +60,93 @@ function rowToRun(row: RunRow): Run {
   };
 }
 
+async function getPendingRunTask(db: Db, input: CreatePendingRunInput): Promise<PendingRunTask> {
+  if (input.task) return input.task;
+  if (!input.taskKey) throw new NotFoundError('Task key is required');
+
+  const taskRes = await db.query<{ id: string; project_id: string; key: string }>(
+    'SELECT id, project_id, key FROM tasks WHERE key = $1',
+    [input.taskKey]
+  );
+  if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${input.taskKey}' not found`);
+  const task = taskRes.rows[0]!;
+  return {
+    id: task.id,
+    projectId: task.project_id,
+    key: task.key,
+  };
+}
+
+async function resolvePendingRunAgentProfile(
+  db: Db,
+  taskId: string,
+  input: CreatePendingRunInput
+): Promise<PendingRunAgentProfile> {
+  if (input.agentProfile) return input.agentProfile;
+  const agentProfile = await resolveAgentProfileForTask(db, taskId, input.workflow, input.agentProfileKey);
+  return {
+    profileId: agentProfile.profileId,
+    snapshot: agentProfile.snapshot,
+  };
+}
+
+function snapshotStringValue(snapshot: AgentProfileSnapshot | Record<string, unknown>, key: string): string | undefined {
+  const value = (snapshot as Record<string, unknown>)[key];
+  return typeof value === 'string' ? value : undefined;
+}
+
+async function doCreatePendingRun(db: Db, input: CreatePendingRunInput): Promise<Run | null> {
+  const task = await getPendingRunTask(db, input);
+  try {
+    const agentProfile = await resolvePendingRunAgentProfile(db, task.id, input);
+    const res = await db.query<RunRow>(
+      `INSERT INTO runs (
+         task_id, workflow, dedup_key, status, workflow_config, agent_profile_id, agent_profile_snapshot
+       )
+       VALUES ($1, $2, $3, 'pending', $4, $5, $6)
+      RETURNING *`,
+      [
+        task.id,
+        input.workflow,
+        input.dedupKey ?? null,
+        JSON.stringify(input.workflowConfig ?? {}),
+        agentProfile.profileId,
+        JSON.stringify(agentProfile.snapshot),
+      ]
+    );
+    const run = rowToRun(res.rows[0]!);
+    const profileKey = snapshotStringValue(agentProfile.snapshot, 'key');
+    const capability = snapshotStringValue(agentProfile.snapshot, 'capability');
+
+    await appendEvent(db, {
+      type: 'run.created',
+      projectId: task.projectId,
+      taskId: task.id,
+      runId: run.id,
+      actor: input.actor ?? 'system',
+      payload: {
+        workflow: input.workflow,
+        dedupKey: input.dedupKey ?? null,
+        ...(profileKey ? { agentProfile: profileKey } : {}),
+        ...(capability ? { capability } : {}),
+        ...(input.eventPayload ?? {}),
+      },
+    });
+
+    return run;
+  } catch (err: unknown) {
+    if (isUniqueViolation(err)) return null;
+    throw err;
+  }
+}
+
+export async function createPendingRun(db: Db, input: CreatePendingRunInput): Promise<Run | null> {
+  if ('totalCount' in db) {
+    return withTransaction(db as pg.Pool, (tx) => doCreatePendingRun(tx, input));
+  }
+  return doCreatePendingRun(db as pg.PoolClient, input);
+}
+
 export async function createRun(
   db: Db,
   r: {
@@ -52,52 +158,7 @@ export async function createRun(
     actor?: string;
   }
 ): Promise<Run | null> {
-  // Resolve task id
-  const taskRes = await db.query<{ id: string; board_id: string }>(
-    'SELECT id, board_id FROM tasks WHERE key = $1',
-    [r.taskKey]
-  );
-  if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${r.taskKey}' not found`);
-  const task = taskRes.rows[0]!;
-
-  try {
-    const agentProfile = await resolveAgentProfileForTask(db, task.id, r.workflow, r.agentProfileKey);
-    const res = await db.query<RunRow>(
-      `INSERT INTO runs (
-         task_id, workflow, dedup_key, status, workflow_config, agent_profile_id, agent_profile_snapshot
-       )
-       VALUES ($1, $2, $3, 'pending', $4, $5, $6)
-       RETURNING *`,
-      [
-        task.id,
-        r.workflow,
-        r.dedupKey ?? null,
-        JSON.stringify(r.workflowConfig ?? {}),
-        agentProfile.profileId,
-        JSON.stringify(agentProfile.snapshot),
-      ]
-    );
-    const run = rowToRun(res.rows[0]!);
-
-    await appendEvent(db, {
-      type: 'run.created',
-      boardId: task.board_id,
-      taskId: task.id,
-      runId: run.id,
-      actor: r.actor ?? 'system',
-      payload: {
-        workflow: r.workflow,
-        dedupKey: r.dedupKey ?? null,
-        agentProfile: agentProfile.snapshot.key,
-        capability: agentProfile.snapshot.capability,
-      },
-    });
-
-    return run;
-  } catch (err: unknown) {
-    if (isUniqueViolation(err)) return null;
-    throw err;
-  }
+  return createPendingRun(db, r);
 }
 
 export async function getRun(db: Db, id: string): Promise<Run | null> {
@@ -137,7 +198,7 @@ export async function listRuns(
     params.push(f.taskKey);
   }
   if (f.projectId) {
-    conditions.push(`p.id = $${idx++}`);
+    conditions.push(`t.project_id = $${idx++}`);
     params.push(f.projectId);
   }
   if (f.capabilities && f.capabilities.length > 0) {
@@ -148,18 +209,20 @@ export async function listRuns(
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const limit = f.limit ?? 100;
 
-  const res = await db.query<RunRow & { task_key: string }>(
-    `SELECT r.*, t.key AS task_key
+  const res = await db.query<RunRow & { task_key: string; project_id: string }>(
+    `SELECT r.*, t.key AS task_key, t.project_id AS project_id
      FROM runs r
      JOIN tasks t ON t.id = r.task_id
-     JOIN projects p ON p.board_id = t.board_id
      ${where}
      ORDER BY r.created_at DESC
      LIMIT ${limit}`,
     params
   );
 
-  return res.rows.map((row) => ({ ...rowToRun(row), task: { key: row.task_key } }));
+  return res.rows.map((row) => ({
+    ...rowToRun(row),
+    task: { key: row.task_key, projectId: row.project_id },
+  }));
 }
 
 export async function startRun(db: Db, id: string, worker: string): Promise<Run> {
@@ -183,15 +246,15 @@ export async function startRun(db: Db, id: string, worker: string): Promise<Run>
 
   const run = rowToRun(res.rows[0]!);
 
-  // Get board_id for event
-  const taskRes = await db.query<{ board_id: string }>(
-    'SELECT board_id FROM tasks WHERE id = $1',
+  // Get project_id for event
+  const taskRes = await db.query<{ project_id: string }>(
+    'SELECT project_id FROM tasks WHERE id = $1',
     [run.taskId]
   );
 
   await appendEvent(db, {
     type: 'run.started',
-    boardId: taskRes.rows[0]?.board_id,
+    projectId: taskRes.rows[0]?.project_id,
     taskId: run.taskId,
     runId: run.id,
     actor: worker,
@@ -230,8 +293,8 @@ async function doFinishRun(
   }
   const run = rowToRun(res.rows[0]!);
 
-  const taskRes = await tx.query<{ board_id: string }>(
-    'SELECT board_id FROM tasks WHERE id = $1',
+  const taskRes = await tx.query<{ project_id: string }>(
+    'SELECT project_id FROM tasks WHERE id = $1',
     [run.taskId]
   );
 
@@ -239,7 +302,7 @@ async function doFinishRun(
 
   await appendEvent(tx, {
     type: eventType,
-    boardId: taskRes.rows[0]?.board_id,
+    projectId: taskRes.rows[0]?.project_id,
     taskId: run.taskId,
     runId: run.id,
     actor: r.worker,
@@ -277,4 +340,37 @@ function isUniqueViolation(err: unknown): boolean {
     'code' in err &&
     (err as { code: string }).code === '23505'
   );
+}
+
+// Resolve the project scope and declared capability for a run, used by the
+// server to authorize worker/adapter access without embedding schema SQL.
+export async function getRunProjectScope(
+  db: Db,
+  runId: string
+): Promise<{ taskKey: string; projectId: string; capability: string | null; workflow: string } | null> {
+  const res = await db.query<{
+    task_key: string;
+    project_id: string;
+    capability: string | null;
+    workflow: string;
+  }>(
+    `SELECT
+       t.key AS task_key,
+       p.id AS project_id,
+       r.agent_profile_snapshot->>'capability' AS capability,
+       r.workflow
+     FROM runs r
+     JOIN tasks t ON t.id = r.task_id
+     JOIN projects p ON p.id = t.project_id
+     WHERE r.id = $1`,
+    [runId]
+  );
+  if (res.rows.length === 0) return null;
+  const row = res.rows[0]!;
+  return {
+    taskKey: row.task_key,
+    projectId: row.project_id,
+    capability: row.capability,
+    workflow: row.workflow,
+  };
 }

@@ -28,7 +28,7 @@ async function doAddComment(
   taskKey: string,
   c: { author: string; body: string; externalId?: string }
 ): Promise<Comment | null> {
-  const taskRes = await tx.query<{ id: string; board_id: string; key: string; title: string;
+  const taskRes = await tx.query<{ id: string; project_id: string; key: string; title: string;
     description: string; state: string; external_provider: string | null; external_id: string | null;
     external_deleted_at: Date | null; claimed_by: string | null; lease_expires_at: Date | null; created_at: Date; updated_at: Date }>(
     'SELECT * FROM tasks WHERE key = $1',
@@ -51,7 +51,7 @@ async function doAddComment(
 
     const event = await appendEvent(tx, {
       type: 'comment.added',
-      boardId: taskRow.board_id,
+      projectId: taskRow.project_id,
       taskId: taskRow.id,
       actor: c.author,
       payload: { author: c.author, externalId: c.externalId ?? null },
@@ -60,7 +60,7 @@ async function doAddComment(
     // Trigger waiting_on_human resume policy
     const task = {
       id: taskRow.id,
-      boardId: taskRow.board_id,
+      projectId: taskRow.project_id,
       key: taskRow.key,
       title: taskRow.title,
       description: taskRow.description,

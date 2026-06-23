@@ -2,13 +2,6 @@ import type pg from 'pg';
 
 export type TaskState = string; // kebab-case logical state id
 
-export interface Board {
-  id: string;
-  name: string;
-  config: import('./config.js').BoardConfig;
-  configYaml: string;
-}
-
 export interface Organization {
   id: string;
   slug: string;
@@ -27,8 +20,6 @@ export interface ProjectTemplate {
 export interface Project {
   id: string;
   organizationId: string;
-  boardId: string;
-  boardName: string;
   name: string;
   slug: string;
   templateKey: string | null;
@@ -87,17 +78,13 @@ export interface EnabledProjectIntegration extends ProjectIntegration {
     slug: string;
     name: string;
     organizationId: string;
-  };
-  board: {
-    id: string;
-    name: string;
     config: import('./config.js').BoardConfig;
   };
 }
 
 export interface Task {
   id: string;
-  boardId: string;
+  projectId: string;
   key: string;
   title: string;
   description: string;
@@ -115,7 +102,7 @@ export interface Run {
   id: string;
   taskId: string;
   /** Joined from tasks table when available (listRuns). */
-  task?: { key: string };
+  task?: { key: string; projectId?: string };
   workflow: string;
   dedupKey: string | null;
   status: RunStatus;
@@ -136,7 +123,7 @@ export interface EventRow {
   id: string;
   occurredAt: Date;
   type: string;
-  boardId: string | null;
+  projectId: string | null;
   taskId: string | null;
   runId: string | null;
   actor: string;
@@ -158,6 +145,28 @@ export interface Comment {
   body: string;
   externalId: string | null;
   createdAt: Date;
+}
+
+export type CommentMirrorJobStatus = 'pending' | 'running' | 'succeeded' | 'failed';
+
+export interface CommentMirrorJob {
+  id: string;
+  provider: string;
+  taskId: string;
+  commentId: string | null;
+  author: string;
+  body: string;
+  status: CommentMirrorJobStatus;
+  attempts: number;
+  nextAttemptAt: Date;
+  lastError: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ClaimedCommentMirrorJob extends CommentMirrorJob {
+  projectId: string;
+  task: Task;
 }
 
 export interface DocumentationDocument {
@@ -189,6 +198,29 @@ export interface DocumentationSearchResult {
   content: string;
 }
 
+export type ContextEvidenceKind =
+  | 'documentation'
+  | 'decision'
+  | 'task'
+  | 'repo'
+  | 'issue'
+  | 'pull_request'
+  | 'artifact'
+  | 'other';
+
+export interface ContextEvidence {
+  sourceKey: string;
+  provider: string;
+  integrationId?: string;
+  kind: ContextEvidenceKind;
+  id?: string;
+  title: string;
+  url?: string;
+  content: string;
+  score?: number;
+  metadata?: Record<string, unknown>;
+}
+
 export type DocumentationPublishJobStatus = 'pending' | 'running' | 'succeeded' | 'failed';
 
 export interface DocumentationPublishJob {
@@ -210,6 +242,66 @@ export interface DocumentationPublishJob {
   nextAttemptAt: Date;
   lastError: string | null;
   confluencePageId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type DesignDecisionStatus = 'proposed' | 'accepted' | 'superseded' | 'deprecated';
+export type DesignDecisionType = 'product' | 'architecture' | 'workflow' | 'adapter' | 'security' | 'operations';
+
+export interface DesignDecision {
+  id: string;
+  projectId: string;
+  key: string;
+  title: string;
+  status: DesignDecisionStatus;
+  decisionType: DesignDecisionType;
+  areaKeys: string[];
+  context: string;
+  decision: string;
+  consequences: string;
+  constraints: string;
+  supersedesKey: string | null;
+  sourceLinks: string[];
+  confluencePublishKey: string | null;
+  decidedAt: Date | null;
+  lastVerifiedAt: Date | null;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ContextEvidenceCacheEntry {
+  id: string;
+  projectId: string;
+  sourceKey: string;
+  subjectType: string;
+  subjectId: string;
+  provider: string;
+  contentHash: string;
+  evidence: ContextEvidence[];
+  expiresAt: Date;
+  metadata: Record<string, unknown>;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type WorkflowActionStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped';
+
+export interface WorkflowActionRun {
+  id: string;
+  projectId: string;
+  taskId: string | null;
+  runId: string | null;
+  state: string;
+  actionType: string;
+  status: WorkflowActionStatus;
+  input: Record<string, unknown>;
+  output: Record<string, unknown>;
+  error: string | null;
+  startedAt: Date | null;
+  finishedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }

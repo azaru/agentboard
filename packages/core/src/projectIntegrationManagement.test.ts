@@ -1,0 +1,96 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createProjectIntegrationSettings,
+  type Db,
+} from './index.js';
+
+describe('project integration management use cases', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('discovers provider config before creating an integration', async () => {
+    vi.stubEnv('AGENTBOARD_CREDENTIALS_KEY', '01234567890123456789012345678901');
+    const now = new Date('2026-06-23T10:00:00Z');
+    const discoverConfig = vi.fn(async () => ({
+      projectKey: 'AB',
+      discovered: true,
+    }));
+    const query = vi.fn(async (sql: string, params?: unknown[]) => {
+      if (sql.includes('FROM projects')) {
+        return {
+          rows: [{
+            id: 'project-id',
+            organization_id: 'org-id',
+            name: 'Project',
+            slug: 'project',
+            template_key: null,
+            config: { name: 'project', states: {}, initialState: 'todo' },
+            config_yaml: 'name: project',
+            created_at: now,
+            updated_at: now,
+          }],
+        };
+      }
+
+      if (sql.includes('INSERT INTO project_integrations')) {
+        return {
+          rows: [{
+            id: 'integration-id',
+            project_id: 'project-id',
+            provider: params?.[1],
+            name: params?.[2],
+            config: JSON.parse(String(params?.[3] ?? '{}')),
+            credentials_ref: params?.[4] ?? null,
+            has_credentials: true,
+            enabled: params?.[8],
+            created_at: now,
+            updated_at: now,
+          }],
+        };
+      }
+
+      if (sql.includes('INSERT INTO events')) {
+        return {
+          rows: [{
+            id: '1',
+            occurred_at: now,
+            type: params?.[0],
+            project_id: params?.[1],
+            task_id: params?.[2],
+            run_id: params?.[3],
+            actor: params?.[4],
+            payload: JSON.parse(String(params?.[5] ?? '{}')),
+          }],
+        };
+      }
+
+      throw new Error(`Unexpected query: ${sql}`);
+    });
+    const db = { query } as unknown as Db;
+
+    const integration = await createProjectIntegrationSettings(db, {
+      projectId: 'project',
+      provider: 'jira',
+      config: { projectKey: 'raw' },
+      credentials: { apiToken: 'secret' },
+      discover: true,
+      discoverCapabilityForProvider: () => ({ discoverConfig }),
+    });
+
+    expect(discoverConfig).toHaveBeenCalledWith({
+      config: { projectKey: 'raw' },
+      credentials: { apiToken: 'secret' },
+    });
+    expect(integration.config).toEqual({ projectKey: 'AB', discovered: true });
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO project_integrations'),
+      expect.arrayContaining([
+        'project-id',
+        'jira',
+        'jira',
+        JSON.stringify({ projectKey: 'AB', discovered: true }),
+      ])
+    );
+  });
+});

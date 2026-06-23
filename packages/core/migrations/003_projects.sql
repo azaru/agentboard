@@ -1,5 +1,5 @@
 -- SaaS project model.
--- Boards remain as the compatibility execution/workflow table during the migration.
+-- Boards remain as an internal execution/workflow storage table while project owns the public model.
 
 create table organizations (
   id uuid primary key default gen_random_uuid(),

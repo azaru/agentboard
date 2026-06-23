@@ -1,0 +1,294 @@
+import { appendEvent } from '../events.js';
+import { recordWorkflowActionRun } from '../workflowActionRuns.js';
+import { ValidationError } from '../errors.js';
+import { enqueueArtifactPublishJobs } from './publicationOutbox.js';
+import type {
+  AdapterArtifact,
+  CapabilityAdapter,
+} from '../adapters.js';
+import type {
+  Db,
+  Run,
+  Task,
+} from '../types.js';
+import type { WorkflowAction } from '../config.js';
+
+export interface WorkflowActionContext {
+  projectId: string;
+  workflowConfig: {
+    states?: Record<string, {
+      onEnter?: { actions?: WorkflowAction[] };
+      onRunFinished?: { actions?: WorkflowAction[] };
+    }>;
+  };
+  onEnterActions: WorkflowAction[];
+  onRunFinishedActions: WorkflowAction[];
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+export async function workflowActionContextForTask(db: Db, task: Task): Promise<WorkflowActionContext> {
+  const res = await db.query<{
+    project_id: string;
+    config: WorkflowActionContext['workflowConfig'];
+  }>(
+    `SELECT project_id, config
+     FROM project_workflow
+     WHERE project_id = $1`,
+    [task.projectId]
+  );
+  const row = res.rows[0];
+  const state = row?.config?.states?.[task.state];
+  return {
+    projectId: row?.project_id ?? '',
+    workflowConfig: row?.config ?? {},
+    onEnterActions: state?.onEnter?.actions ?? [],
+    onRunFinishedActions: state?.onRunFinished?.actions ?? [],
+  };
+}
+
+export function contextPrepareSources(actions: WorkflowAction[]): string[] {
+  return [...new Set(actions.flatMap(action =>
+    action.type === 'context.prepare' ? action.sources ?? [] : []
+  ))];
+}
+
+export function decisionCheckAreas(actions: WorkflowAction[]): string[] {
+  return [...new Set(actions.flatMap(action =>
+    action.type === 'decision.check' ? action.areas ?? [] : []
+  ))];
+}
+
+export async function recordWorkItemActions(
+  db: Db,
+  input: {
+    projectId: string;
+    task: Task;
+    run: Run;
+    actor: string;
+    actions: WorkflowAction[];
+  }
+): Promise<void> {
+  for (const action of input.actions) {
+    if (action.type !== 'context.prepare' && action.type !== 'decision.check') continue;
+    await recordWorkflowActionRun(db, {
+      projectId: input.projectId,
+      taskId: input.task.id,
+      runId: input.run.id,
+      state: input.task.state,
+      actionType: action.type,
+      status: 'succeeded',
+      input: action as unknown as Record<string, unknown>,
+      output: action.type === 'context.prepare'
+        ? { sources: action.sources ?? [] }
+        : { areas: action.areas ?? [] },
+    });
+    await appendEvent(db, {
+      type: 'workflow.action_succeeded',
+      projectId: input.task.projectId,
+      taskId: input.task.id,
+      runId: input.run.id,
+      actor: input.actor,
+      payload: { actionType: action.type },
+    });
+  }
+}
+
+export async function executeRunFinishedActions(
+  db: Db,
+  input: {
+    projectId: string;
+    task: Task;
+    run: Run;
+    actor: string;
+    status: 'succeeded' | 'failed' | 'waiting_on_human';
+    artifacts: AdapterArtifact[];
+    comments: Array<{ body: string }>;
+    actions: WorkflowAction[];
+    artifactAdapters: CapabilityAdapter[];
+  }
+): Promise<{ publishJobs: Array<{ provider: string; integrationId: string }>; handledDocumentationPublish: boolean }> {
+  const publishJobs: Array<{ provider: string; integrationId: string }> = [];
+  let handledDocumentationPublish = false;
+
+  for (const action of input.actions) {
+    if (action.type === 'artifact.validate') {
+      if (input.status !== 'succeeded') {
+        await recordWorkflowActionRun(db, {
+          projectId: input.projectId,
+          taskId: input.task.id,
+          runId: input.run.id,
+          state: input.task.state,
+          actionType: action.type,
+          status: 'skipped',
+          input: action as unknown as Record<string, unknown>,
+          output: { reason: `run status ${input.status}` },
+        });
+        continue;
+      }
+      const artifactsByName = new Map(input.artifacts.map(artifact => [artifact.name, artifact]));
+      const missing = action.required.filter(name => {
+        const artifact = artifactsByName.get(name);
+        return !artifact || artifact.content.trim().length === 0;
+      });
+      if (missing.length > 0) {
+        await recordWorkflowActionRun(db, {
+          projectId: input.projectId,
+          taskId: input.task.id,
+          runId: input.run.id,
+          state: input.task.state,
+          actionType: action.type,
+          status: 'failed',
+          input: action as unknown as Record<string, unknown>,
+          output: { missing },
+          error: `Missing required artifacts: ${missing.join(', ')}`,
+        });
+        await appendEvent(db, {
+          type: 'workflow.action_failed',
+          projectId: input.task.projectId,
+          taskId: input.task.id,
+          runId: input.run.id,
+          actor: input.actor,
+          payload: { actionType: action.type, missing },
+        });
+        throw new ValidationError(`Missing required artifacts: ${missing.join(', ')}`, missing);
+      }
+      await recordWorkflowActionRun(db, {
+        projectId: input.projectId,
+        taskId: input.task.id,
+        runId: input.run.id,
+        state: input.task.state,
+        actionType: action.type,
+        status: 'succeeded',
+        input: action as unknown as Record<string, unknown>,
+        output: { checked: action.required },
+      });
+      await appendEvent(db, {
+        type: 'workflow.action_succeeded',
+        projectId: input.task.projectId,
+        taskId: input.task.id,
+        runId: input.run.id,
+        actor: input.actor,
+        payload: { actionType: action.type, checked: action.required },
+      });
+      continue;
+    }
+
+    if (action.type === 'documentation.publish') {
+      handledDocumentationPublish = true;
+      if (input.status !== 'succeeded') {
+        await recordWorkflowActionRun(db, {
+          projectId: input.projectId,
+          taskId: input.task.id,
+          runId: input.run.id,
+          state: input.task.state,
+          actionType: action.type,
+          status: 'skipped',
+          input: action as unknown as Record<string, unknown>,
+          output: { reason: `run status ${input.status}` },
+        });
+        continue;
+      }
+      const names = new Set(action.artifacts ?? []);
+      const artifacts = names.size > 0
+        ? input.artifacts.filter(artifact => names.has(artifact.name))
+        : input.artifacts;
+      if (artifacts.length === 0) {
+        await recordWorkflowActionRun(db, {
+          projectId: input.projectId,
+          taskId: input.task.id,
+          runId: input.run.id,
+          state: input.task.state,
+          actionType: action.type,
+          status: 'skipped',
+          input: action as unknown as Record<string, unknown>,
+          output: { reason: 'no matching artifacts' },
+        });
+        continue;
+      }
+      for (const adapter of input.artifactAdapters) {
+        const artifactCapability = adapter.capabilities.artifacts;
+        if (!artifactCapability?.planPublication) continue;
+        const jobs = await enqueueArtifactPublishJobs(db, {
+          provider: adapter.provider,
+          taskKey: input.task.key,
+          runId: input.run.id,
+          artifacts,
+          actor: input.actor,
+          plan: planInput => artifactCapability.planPublication!({
+            ...planInput,
+            runId: input.run.id,
+            actor: input.actor,
+          }),
+        });
+        publishJobs.push(...jobs.map(job => ({
+          provider: adapter.provider,
+          integrationId: job.integrationId,
+        })));
+      }
+      await recordWorkflowActionRun(db, {
+        projectId: input.projectId,
+        taskId: input.task.id,
+        runId: input.run.id,
+        state: input.task.state,
+        actionType: action.type,
+        status: 'succeeded',
+        input: action as unknown as Record<string, unknown>,
+        output: { publishJobs },
+      });
+      await appendEvent(db, {
+        type: 'workflow.action_succeeded',
+        projectId: input.task.projectId,
+        taskId: input.task.id,
+        runId: input.run.id,
+        actor: input.actor,
+        payload: { actionType: action.type, jobCount: publishJobs.length },
+      });
+      continue;
+    }
+
+    if (action.type === 'comment.mirror') {
+      await recordWorkflowActionRun(db, {
+        projectId: input.projectId,
+        taskId: input.task.id,
+        runId: input.run.id,
+        state: input.task.state,
+        actionType: action.type,
+        status: input.comments.length > 0 ? 'succeeded' : 'skipped',
+        input: action as unknown as Record<string, unknown>,
+        output: { commentCount: input.comments.length },
+      });
+      continue;
+    }
+
+    if (action.type === 'context.prepare' || action.type === 'decision.check') {
+      await recordWorkflowActionRun(db, {
+        projectId: input.projectId,
+        taskId: input.task.id,
+        runId: input.run.id,
+        state: input.task.state,
+        actionType: action.type,
+        status: 'skipped',
+        input: action as unknown as Record<string, unknown>,
+        output: { reason: 'work-item phase action' },
+      });
+    } else {
+      await recordWorkflowActionRun(db, {
+        projectId: input.projectId,
+        taskId: input.task.id,
+        runId: input.run.id,
+        state: input.task.state,
+        actionType: String(asRecord(action)['type'] ?? 'unknown'),
+        status: 'failed',
+        input: asRecord(action),
+        error: 'Unknown workflow action',
+      });
+    }
+  }
+
+  return { publishJobs, handledDocumentationPublish };
+}

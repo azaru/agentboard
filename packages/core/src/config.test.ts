@@ -13,12 +13,23 @@ states:
 
   clarify-business:
     on_enter:
+      actions:
+        - type: context.prepare
+          sources: [task.description, project.docs, similar_tasks, project.decisions]
+        - type: decision.check
+          areas: [context, workflow-actions, adapters]
       run_workflow: clarify
       agent_profile: business-clarifier
       workflow_config:
         audience: business
-        context_sources: [task.description, board.docs, similar_tasks]
+        context_sources: [task.description, project.docs, similar_tasks]
         output_artifact: refined-spec.md
+    on_run_finished:
+      actions:
+        - type: artifact.validate
+          required: [refined-spec.md]
+        - type: documentation.publish
+          artifacts: [refined-spec.md]
     exit:
       requires: human_approve
       to: clarify-technical
@@ -61,7 +72,7 @@ adapters:
 `;
 
 describe('parseConfig', () => {
-  it('parses the example YAML from docs/dsl.md', () => {
+  it('parses the representative workflow YAML', () => {
     const result = parseConfig(EXAMPLE_YAML);
     expect(result.valid).toBe(true);
     expect(result.errors).toHaveLength(0);
@@ -75,6 +86,14 @@ describe('parseConfig', () => {
     expect(cfg.states['clarify-business']?.onEnter?.runWorkflow).toBe('clarify');
     expect(cfg.states['clarify-business']?.onEnter?.agentProfile).toBe('business-clarifier');
     expect(cfg.states['clarify-business']?.onEnter?.workflowConfig?.['audience']).toBe('business');
+    expect(cfg.states['clarify-business']?.onEnter?.actions?.[0]).toEqual({
+      type: 'context.prepare',
+      sources: ['task.description', 'project.docs', 'similar_tasks', 'project.decisions'],
+    });
+    expect(cfg.states['clarify-business']?.onRunFinished?.actions?.[0]).toEqual({
+      type: 'artifact.validate',
+      required: ['refined-spec.md'],
+    });
     expect(cfg.states['ready-to-develop']?.onEnter?.mode).toBe('queue');
     expect(cfg.states['ready-to-develop']?.onEnter?.workers).toEqual(['human', 'agent']);
     expect(cfg.adapters?.jira?.project).toBe('AB');
@@ -100,6 +119,23 @@ typo_key: something
 `);
     expect(result.valid).toBe(false);
     expect(result.errors.some(e => e.includes('typo_key') || e.includes('Unrecognized'))).toBe(true);
+  });
+
+  it('errors on unknown workflow action type', () => {
+    const result = parseConfig(`
+name: test
+initial_state: a
+done_state: b
+states:
+  a:
+    on_enter:
+      actions:
+        - type: typo.action
+    transitions: [b]
+  b: {}
+`);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(e => e.includes('actions') || e.includes('Invalid'))).toBe(true);
   });
 
   it('errors on undeclared initial_state', () => {

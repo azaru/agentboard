@@ -25,8 +25,8 @@ export async function attachContext(
   taskKey: string,
   doc: { name: string; content: string; createdBy: string }
 ): Promise<ContextDoc> {
-  const taskRes = await db.query<{ id: string; board_id: string }>(
-    'SELECT id, board_id FROM tasks WHERE key = $1',
+  const taskRes = await db.query<{ id: string; project_id: string }>(
+    'SELECT id, project_id FROM tasks WHERE key = $1',
     [taskKey]
   );
   if (taskRes.rows.length === 0) throw new NotFoundError(`Task '${taskKey}' not found`);
@@ -51,7 +51,7 @@ export async function attachContext(
 
       await appendEvent(db, {
         type: 'context.attached',
-        boardId: task.board_id,
+        projectId: task.project_id,
         taskId: task.id,
         actor: doc.createdBy,
         payload: { name: doc.name, version: nextVersion },

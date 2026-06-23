@@ -26,13 +26,30 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: BoardConfig = {
     },
     'clarify-business': {
       onEnter: {
+        actions: [
+          {
+            type: 'context.prepare',
+            sources: ['task.description', 'project.docs', 'similar_tasks', 'project.decisions'],
+          },
+          {
+            type: 'decision.check',
+            areas: ['context', 'workflow-actions', 'adapters'],
+          },
+        ],
         runWorkflow: 'clarify',
         agentProfile: 'business-clarifier',
         workflowConfig: {
           audience: 'business',
-          context_sources: ['task.description', 'board.docs', 'similar_tasks'],
+          context_sources: ['task.description', 'project.docs', 'similar_tasks', 'project.decisions'],
+          decision_areas: ['context', 'workflow-actions', 'adapters'],
           output_artifact: 'refined-spec.md',
         },
+      },
+      onRunFinished: {
+        actions: [
+          { type: 'artifact.validate', required: ['refined-spec.md'] },
+          { type: 'documentation.publish', artifacts: ['refined-spec.md'] },
+        ],
       },
       exit: {
         requires: 'human_approve',
@@ -41,13 +58,30 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: BoardConfig = {
     },
     'clarify-technical': {
       onEnter: {
+        actions: [
+          {
+            type: 'context.prepare',
+            sources: ['task.description', 'context.refined-spec', 'project.docs', 'similar_tasks', 'project.decisions'],
+          },
+          {
+            type: 'decision.check',
+            areas: ['context', 'workflow-actions', 'adapters'],
+          },
+        ],
         runWorkflow: 'clarify',
         agentProfile: 'technical-clarifier',
         workflowConfig: {
           audience: 'technical',
-          context_sources: ['task.description', 'context.refined-spec', 'board.docs', 'similar_tasks'],
+          context_sources: ['task.description', 'context.refined-spec', 'project.docs', 'similar_tasks', 'project.decisions'],
+          decision_areas: ['context', 'workflow-actions', 'adapters'],
           output_artifact: 'tech-spec.md',
         },
+      },
+      onRunFinished: {
+        actions: [
+          { type: 'artifact.validate', required: ['tech-spec.md'] },
+          { type: 'documentation.publish', artifacts: ['tech-spec.md'] },
+        ],
       },
       exit: {
         requires: 'human_approve',
@@ -121,8 +155,6 @@ function rowToOrganization(row: {
 function rowToProject(row: {
   id: string;
   organization_id: string;
-  board_id: string;
-  board_name: string;
   name: string;
   slug: string;
   template_key: string | null;
@@ -134,8 +166,6 @@ function rowToProject(row: {
   return {
     id: row.id,
     organizationId: row.organization_id,
-    boardId: row.board_id,
-    boardName: row.board_name,
     name: row.name,
     slug: row.slug,
     templateKey: row.template_key,
@@ -186,9 +216,7 @@ function rowToEnabledIntegration(row: {
   project_slug: string;
   project_name: string;
   organization_id: string;
-  board_id: string;
-  board_name: string;
-  board_config: object;
+  project_config: object;
 }): EnabledProjectIntegration {
   return {
     ...rowToIntegration(row),
@@ -197,11 +225,7 @@ function rowToEnabledIntegration(row: {
       slug: row.project_slug,
       name: row.project_name,
       organizationId: row.organization_id,
-    },
-    board: {
-      id: row.board_id,
-      name: row.board_name,
-      config: row.board_config as BoardConfig,
+      config: row.project_config as BoardConfig,
     },
   };
 }
@@ -236,58 +260,6 @@ export async function getDefaultOrganization(db: Db): Promise<Organization> {
   return rowToOrganization(res.rows[0]!);
 }
 
-export async function ensureDefaultProjectForBoard(
-  db: Db,
-  boardId: string,
-  boardName: string,
-  templateKey?: string | null
-): Promise<Project> {
-  const org = await getDefaultOrganization(db);
-  await db.query(
-    `INSERT INTO projects (organization_id, board_id, name, slug, template_key)
-     VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT (board_id) DO UPDATE
-       SET name = EXCLUDED.name,
-           template_key = COALESCE(projects.template_key, EXCLUDED.template_key),
-           updated_at = now()`,
-    [org.id, boardId, boardName, boardName, templateKey ?? null]
-  );
-
-  const res = await db.query<{
-    id: string;
-    organization_id: string;
-    board_id: string;
-    board_name: string;
-    name: string;
-    slug: string;
-    template_key: string | null;
-    config: object;
-    config_yaml: string;
-    created_at: Date;
-    updated_at: Date;
-  }>(
-    `SELECT
-       projects.id,
-       projects.organization_id,
-       projects.board_id,
-       boards.name as board_name,
-       projects.name,
-       projects.slug,
-       projects.template_key,
-       boards.config,
-       boards.config_yaml,
-       projects.created_at,
-       projects.updated_at
-     FROM projects
-     JOIN boards ON boards.id = projects.board_id
-     WHERE projects.board_id = $1`,
-    [boardId]
-  );
-  const project = rowToProject(res.rows[0]!);
-  await ensureDefaultAgentProfiles(db, project.id);
-  return project;
-}
-
 export async function createProject(
   db: Db,
   input: {
@@ -314,26 +286,23 @@ export async function createProject(
     config.name = slug;
 
     try {
-      const boardRes = await tx.query<{ id: string; name: string; config: object; config_yaml: string }>(
-        `INSERT INTO boards (name, config, config_yaml)
-         VALUES ($1, $2, '')
-         RETURNING id, name, config, config_yaml`,
-        [slug, JSON.stringify(config)]
-      );
-      const board = boardRes.rows[0]!;
-
       const insertedProject = await tx.query<{ id: string }>(
-        `INSERT INTO projects (organization_id, board_id, name, slug, template_key)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO projects (organization_id, name, slug, template_key)
+         VALUES ($1, $2, $3, $4)
          RETURNING id`,
-        [orgId, board.id, input.name, slug, input.config ? null : templateKey]
+        [orgId, input.name, slug, input.config ? null : templateKey]
+      );
+      const projectId = insertedProject.rows[0]!.id;
+
+      await tx.query(
+        `INSERT INTO project_workflow (project_id, config, config_yaml)
+         VALUES ($1, $2, '')`,
+        [projectId, JSON.stringify(config)]
       );
 
       const projectRes = await tx.query<{
         id: string;
         organization_id: string;
-        board_id: string;
-        board_name: string;
         name: string;
         slug: string;
         template_key: string | null;
@@ -345,26 +314,24 @@ export async function createProject(
         `SELECT
            projects.id,
            projects.organization_id,
-           projects.board_id,
-           boards.name as board_name,
            projects.name,
            projects.slug,
            projects.template_key,
-           boards.config,
-           boards.config_yaml,
+           project_workflow.config,
+           project_workflow.config_yaml,
            projects.created_at,
            projects.updated_at
          FROM projects
-         JOIN boards ON boards.id = projects.board_id
+         JOIN project_workflow ON project_workflow.project_id = projects.id
          WHERE projects.id = $1`,
-        [insertedProject.rows[0]!.id]
+        [projectId]
       );
 
       const project = rowToProject(projectRes.rows[0]!);
       await ensureDefaultAgentProfiles(tx, project.id);
       await appendEvent(tx, {
         type: 'project.created',
-        boardId: board.id,
+        projectId: project.id,
         actor: 'system',
         payload: { projectId: project.id, name: project.name, slug: project.slug, templateKey: project.templateKey },
       });
@@ -390,8 +357,6 @@ export async function listProjects(db: Db): Promise<Project[]> {
   const res = await db.query<{
     id: string;
     organization_id: string;
-    board_id: string;
-    board_name: string;
     name: string;
     slug: string;
     template_key: string | null;
@@ -403,17 +368,15 @@ export async function listProjects(db: Db): Promise<Project[]> {
     `SELECT
        projects.id,
        projects.organization_id,
-       projects.board_id,
-       boards.name as board_name,
        projects.name,
        projects.slug,
        projects.template_key,
-       boards.config,
-       boards.config_yaml,
+       project_workflow.config,
+       project_workflow.config_yaml,
        projects.created_at,
        projects.updated_at
      FROM projects
-     JOIN boards ON boards.id = projects.board_id
+     JOIN project_workflow ON project_workflow.project_id = projects.id
      ORDER BY projects.name`
   );
   return res.rows.map(rowToProject);
@@ -423,8 +386,6 @@ export async function getProject(db: Db, idOrSlug: string): Promise<Project | nu
   const res = await db.query<{
     id: string;
     organization_id: string;
-    board_id: string;
-    board_name: string;
     name: string;
     slug: string;
     template_key: string | null;
@@ -436,17 +397,15 @@ export async function getProject(db: Db, idOrSlug: string): Promise<Project | nu
     `SELECT
        projects.id,
        projects.organization_id,
-       projects.board_id,
-       boards.name as board_name,
        projects.name,
        projects.slug,
        projects.template_key,
-       boards.config,
-       boards.config_yaml,
+       project_workflow.config,
+       project_workflow.config_yaml,
        projects.created_at,
        projects.updated_at
      FROM projects
-     JOIN boards ON boards.id = projects.board_id
+     JOIN project_workflow ON project_workflow.project_id = projects.id
      WHERE projects.id::text = $1 OR projects.slug = $1`,
     [idOrSlug]
   );
@@ -514,7 +473,7 @@ export async function createProjectIntegration(
       const integration = rowToIntegration(res.rows[0]!);
       await appendEvent(tx, {
         type: 'project.integration_created',
-        boardId: project.boardId,
+        projectId: project.id,
         actor: 'system',
         payload: { projectId: project.id, integrationId: integration.id, provider: integration.provider },
       });
@@ -664,7 +623,7 @@ export async function updateProjectIntegration(
       const integration = rowToIntegration(updated.rows[0]!);
       await appendEvent(tx, {
         type: 'project.integration_updated',
-        boardId: project.boardId,
+        projectId: project.id,
         actor: 'system',
         payload: { projectId: project.id, integrationId: integration.id, provider: integration.provider },
       });
@@ -704,9 +663,7 @@ export async function listEnabledProjectIntegrationsByProvider(
     project_slug: string;
     project_name: string;
     organization_id: string;
-    board_id: string;
-    board_name: string;
-    board_config: object;
+    project_config: object;
   }>(
     `SELECT
        project_integrations.id,
@@ -722,12 +679,10 @@ export async function listEnabledProjectIntegrationsByProvider(
        projects.slug as project_slug,
        projects.name as project_name,
        projects.organization_id,
-       boards.id as board_id,
-       boards.name as board_name,
-       boards.config as board_config
+       project_workflow.config as project_config
      FROM project_integrations
      JOIN projects ON projects.id = project_integrations.project_id
-     JOIN boards ON boards.id = projects.board_id
+     JOIN project_workflow ON project_workflow.project_id = projects.id
      WHERE project_integrations.provider = $1
        AND project_integrations.enabled = true
      ORDER BY projects.name, project_integrations.name`,
