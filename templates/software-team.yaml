@@ -1,8 +1,6 @@
 # AgentBoard — software-team template
 #
 # Admin/dev export: agentboard init --template software-team
-# Admin/dev import: agentboard apply agentboard.yaml
-# Validate:         agentboard validate agentboard.yaml
 #
 # This is the flagship template. It implements the full clarification pipeline:
 #   intake → clarify-business → clarify-technical → ready-to-develop → in-progress → review → done
@@ -17,9 +15,8 @@
 
 # ── Top-level keys ────────────────────────────────────────────────────────────
 
-# name: current compatibility project/board identifier. Used in task keys
+# name: project template identifier. Used as the project slug/default key prefix
 # (software-team → SOFT-1, SOFT-2 …). Kebab-case.
-# The current admin import API upserts a board row by this name.
 name: software-team
 
 # initial_state: every new mirrored task (created via API, CLI, or integration webhook) lands here.
@@ -111,12 +108,12 @@ states:
         # context_sources: what the agent MUST read before asking anything.
         # Reading context first prevents asking questions already answered in docs.
         #   task.description  — the raw ticket text as submitted
-        #   board.docs        — current DSL name for domain/product docs attached to the project
+        #   project.docs      — the project's documentation corpus
         #   similar_tasks     — last 5 done tasks with their context docs (from the event log)
-        context_sources: [task.description, board.docs, similar_tasks]
+        context_sources: [task.description, project.docs, similar_tasks]
         # output_artifact: filename the agent writes in the worktree under
         # .agentboard/context/. The runner attaches it as a versioned ContextDoc
-        # on the task (POST /v1/tasks/:key/context). Later stages read it on claim.
+        # on the task (POST /v1/projects/:id/tasks/:key/context). Later stages read it on claim.
         output_artifact: refined-spec.md
     exit:
       # human_approve: business/product owner reviews refined-spec.md and
@@ -137,7 +134,7 @@ states:
         audience: technical
         # At this stage the agent also has refined-spec.md from the previous step —
         # context_sources lists it explicitly so the runner fetches and injects it.
-        context_sources: [task.description, context.refined-spec, board.docs, similar_tasks]
+        context_sources: [task.description, context.refined-spec, project.docs, similar_tasks]
         # tech-spec.md: implementation plan, component list, edge cases, acceptance criteria.
         output_artifact: tech-spec.md
     exit:
@@ -194,8 +191,8 @@ states:
 #
 # Optional. Remove this section if not using Jira.
 #
-# adapters.jira: legacy inline adapter config for syncing a Jira Cloud project.
-# In SaaS, this belongs in a project integration record configured through UI/API.
+# adapters.jira: inline adapter seed config for local fixtures.
+# In product mode, this belongs in a project integration record configured through UI/API.
 #   project:    Jira project key (uppercase). Only issues in this project are synced.
 #   status_map: Jira status name (exact string match) → logical state id declared above.
 #               Unmapped Jira statuses are recorded as webhook.received events but
