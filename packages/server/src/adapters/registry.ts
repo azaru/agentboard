@@ -6,6 +6,7 @@ import {
 import { confluenceAdapter } from '@agentboard/adapter-confluence';
 import { githubPrsAdapter } from '@agentboard/adapter-github-prs';
 import { jiraAdapter } from '@agentboard/adapter-jira';
+import { agentboardContextAdapter } from './agentboard-context.js';
 
 export const pollingWorkerExecutionAdapter: CapabilityAdapter = {
   provider: 'polling-worker',
@@ -64,6 +65,7 @@ export function createAdapterRegistry(adapters: CapabilityAdapter[]): AdapterReg
 }
 
 export const adapterRegistry = createAdapterRegistry([
+  agentboardContextAdapter,
   jiraAdapter,
   githubPrsAdapter,
   confluenceAdapter,

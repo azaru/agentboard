@@ -1,0 +1,50 @@
+import type { Pool } from 'pg';
+import {
+  addExternalComment,
+  alignExternalWorkItemState,
+  deleteExternalWorkItem,
+  getProjectIntegrationCredentials,
+  listEnabledProjectIntegrationsByProvider,
+  listExternalWorkItems,
+  moveExternalWorkItem,
+  recordExternalDelivery,
+  recordExternalWorkEvent,
+  resolveJiraProjectBoardMappings,
+  restoreExternalWorkItem,
+  upsertExternalWorkItem,
+  withTransaction,
+  type Db,
+  type WebhookRuntime,
+} from '@agentboard/core';
+
+export function createAdapterWebhookRuntime(pool: Pool, db: Db = pool): WebhookRuntime {
+  return {
+    transaction: operation =>
+      withTransaction(pool, tx => operation(createAdapterWebhookRuntime(pool, tx))),
+    credentials: {
+      get: integrationId => getProjectIntegrationCredentials(db, integrationId),
+    },
+    deliveries: {
+      record: (provider, deliveryId) => recordExternalDelivery(db, provider, deliveryId),
+    },
+    integrations: {
+      listEnabledByProvider: provider => listEnabledProjectIntegrationsByProvider(db, provider),
+    },
+    workItems: {
+      upsert: input => upsertExternalWorkItem(db, input),
+      move: input => moveExternalWorkItem(db, input),
+      alignState: input => alignExternalWorkItemState(db, input),
+      restore: input => restoreExternalWorkItem(db, input),
+      delete: input => deleteExternalWorkItem(db, input),
+      list: input => listExternalWorkItems(db, input),
+      recordEvent: input => recordExternalWorkEvent(db, input),
+    },
+    comments: {
+      addExternal: input => addExternalComment(db, input),
+    },
+    jiraBoardMappings: {
+      resolveProjectMappings: projectKey =>
+        resolveJiraProjectBoardMappings(db, projectKey),
+    },
+  };
+}

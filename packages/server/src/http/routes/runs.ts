@@ -1,0 +1,186 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { Pool } from 'pg';
+import {
+  finishRunWorkItem,
+  getRunById,
+  getRunWorkItem,
+  listRunItems,
+  startRunWork,
+  type CapabilityAdapter,
+  type CommentMirrorJob,
+  type RunStatus,
+} from '@agentboard/core';
+import {
+  adaptersWithCapability,
+} from '../../adapters/registry.js';
+import type { AuthInfo } from '../auth.js';
+import { err, mapError } from '../errors.js';
+import { asRecord } from '../parsers.js';
+import { toProjectTaskDto } from '../presenters/projectTask.js';
+
+type AuthPreHandlerFactory = (
+  routeKey: string,
+  allowQueryToken?: boolean
+) => (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+
+type GetAuth = (req: FastifyRequest) => AuthInfo;
+
+type RequireRunAccess = (
+  identity: AuthInfo,
+  runId: string,
+  reply: FastifyReply
+) => Promise<{ taskKey: string; projectId: string; capability: string } | null>;
+
+export function registerRunRoutes(
+  app: FastifyInstance,
+  input: {
+    pool: Pool;
+    auth: AuthPreHandlerFactory;
+    getAuth: GetAuth;
+    requireRunAccess: RequireRunAccess;
+    commentAdapters: CapabilityAdapter[];
+    processCommentMirrorJobRefs: (refs: CommentMirrorJob[]) => Promise<void>;
+    processPublishJobRefs: (
+      projectId: string,
+      refs: Array<{ provider: string; integrationId: string }>,
+      eventContext?: { runId?: string; actor?: string }
+    ) => Promise<void>;
+  }
+): void {
+  const {
+    pool,
+    auth,
+    getAuth,
+    requireRunAccess,
+    commentAdapters,
+    processCommentMirrorJobRefs,
+    processPublishJobRefs,
+  } = input;
+
+  app.get('/v1/runs', { preHandler: auth('runs:list') }, async (req) => {
+    const identity = getAuth(req);
+    const q = req.query as { status?: string; workflow?: string; task?: string };
+    return listRunItems(pool, {
+      status: q.status as RunStatus | undefined,
+      workflow: q.workflow,
+      taskKey: q.task,
+      projectId: identity.role === 'admin' ? null : identity.projectId,
+      capabilities: identity.role === 'worker' ? identity.capabilities : null,
+    });
+  });
+
+  app.get('/v1/runs/:id', { preHandler: auth('runs:get') }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const access = await requireRunAccess(getAuth(req), id, reply);
+    if (!access) return;
+    try {
+      return await getRunById(pool, { runId: id });
+    } catch (e) {
+      return mapError(e, reply);
+    }
+  });
+
+  app.get('/v1/runs/:id/work-item', { preHandler: auth('runs:work-item') }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const access = await requireRunAccess(getAuth(req), id, reply);
+    if (!access) return;
+    try {
+      const workItem = await getRunWorkItem(pool, {
+        runId: id,
+        taskKey: access.taskKey,
+        projectId: access.projectId,
+        actor: getAuth(req).name,
+        contextAdapters: adaptersWithCapability('contextSources'),
+      });
+      return {
+        ...workItem,
+        task: toProjectTaskDto({ id: access.projectId }, workItem.task),
+      };
+    } catch (e) {
+      return mapError(e, reply);
+    }
+  });
+
+  app.post('/v1/runs/:id/start', { preHandler: auth('runs:start') }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const b = req.body as { worker?: unknown };
+    if (typeof b?.worker !== 'string') return err(reply, 400, 'bad_request', 'worker is required');
+    const access = await requireRunAccess(getAuth(req), id, reply);
+    if (!access) return;
+    try {
+      return await startRunWork(pool, { runId: id, worker: b.worker });
+    } catch (e) {
+      return mapError(e, reply);
+    }
+  });
+
+  app.post('/v1/runs/:id/finish', { preHandler: auth('runs:finish') }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const b = req.body as {
+      worker?: unknown;
+      status?: unknown;
+      output?: unknown;
+      error?: unknown;
+      artifacts?: unknown;
+      comments?: unknown;
+    };
+    const valid = ['succeeded', 'failed', 'waiting_on_human'] as const;
+    if (typeof b?.worker !== 'string') return err(reply, 400, 'bad_request', 'worker is required');
+    if (!valid.includes(b?.status as typeof valid[number])) {
+      return err(reply, 400, 'bad_request', 'status must be succeeded, failed, or waiting_on_human');
+    }
+    if (b.artifacts !== undefined && !Array.isArray(b.artifacts)) {
+      return err(reply, 400, 'bad_request', 'artifacts must be an array');
+    }
+    if (b.comments !== undefined && !Array.isArray(b.comments)) {
+      return err(reply, 400, 'bad_request', 'comments must be an array');
+    }
+    const artifacts: Array<{ name: string; content: string; mimeType?: string }> = [];
+    for (const item of Array.isArray(b.artifacts) ? b.artifacts : []) {
+      const artifact = asRecord(item);
+      if (
+        !artifact ||
+        typeof artifact['name'] !== 'string' ||
+        typeof artifact['content'] !== 'string' ||
+        (artifact['mimeType'] !== undefined && typeof artifact['mimeType'] !== 'string')
+      ) {
+        return err(reply, 400, 'bad_request', 'artifacts must contain name and content strings');
+      }
+      artifacts.push({
+        name: artifact['name'],
+        content: artifact['content'],
+        mimeType: artifact['mimeType'],
+      });
+    }
+    const comments: Array<{ body: string }> = [];
+    for (const item of Array.isArray(b.comments) ? b.comments : []) {
+      const comment = asRecord(item);
+      if (!comment || typeof comment['body'] !== 'string') {
+        return err(reply, 400, 'bad_request', 'comments must contain body strings');
+      }
+      comments.push({ body: comment['body'] });
+    }
+    const access = await requireRunAccess(getAuth(req), id, reply);
+    if (!access) return;
+    try {
+      const { result, publishJobs, commentMirrorJobs } = await finishRunWorkItem(pool, {
+        runId: id,
+        taskKey: access.taskKey,
+        projectId: access.projectId,
+        worker: b.worker as string,
+        status: b.status as 'succeeded' | 'failed' | 'waiting_on_human',
+        output: b.output,
+        error: typeof b.error === 'string' ? b.error : undefined,
+        artifacts,
+        comments,
+        artifactAdapters: adaptersWithCapability('artifacts'),
+        commentAdapters,
+      });
+      await processCommentMirrorJobRefs(commentMirrorJobs);
+      await processPublishJobRefs(access.projectId, publishJobs, { runId: id });
+      return result;
+    } catch (e) {
+      return mapError(e, reply);
+    }
+  });
+}

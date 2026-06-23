@@ -29,6 +29,8 @@ describe('adapter registry', () => {
       .toContain('polling-worker');
     expect(adapterRegistry.withCapability('documentation').map(item => item.provider))
       .toContain('confluence');
+    expect(adapterRegistry.withCapability('contextSources').map(item => item.provider))
+      .toContain('agentboard-context');
   });
 
   it('throws stable errors for missing capabilities', () => {
@@ -43,5 +45,7 @@ describe('adapter registry', () => {
       kind: 'execution',
       supportsProjectIntegration: false,
     });
+    expect(summaries.find(item => item.provider === 'agentboard-context')?.capabilities)
+      .toContain('contextSources');
   });
 });

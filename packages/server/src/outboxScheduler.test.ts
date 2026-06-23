@@ -1,0 +1,55 @@
+import { describe, expect, it, vi } from 'vitest';
+import { startOutboxScheduler } from './outboxScheduler.js';
+
+describe('outbox scheduler', () => {
+  it('processes publish jobs before comment mirror jobs', async () => {
+    const calls: string[] = [];
+    const scheduler = startOutboxScheduler({
+      processDuePublishJobs: vi.fn(async () => {
+        calls.push('publish');
+      }),
+      processDueCommentMirrorJobs: vi.fn(async () => {
+        calls.push('comments');
+      }),
+    }, {
+      intervalMs: 60_000,
+      runImmediately: false,
+    });
+
+    await scheduler.runOnce();
+    scheduler.stop();
+
+    expect(calls).toEqual(['publish', 'comments']);
+  });
+
+  it('does not overlap runs', async () => {
+    let release!: () => void;
+    let markPublishStarted!: () => void;
+    const publishStarted = new Promise<void>((resolve) => {
+      markPublishStarted = resolve;
+    });
+    const publishCanFinish = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const processDuePublishJobs = vi.fn(async () => {
+      markPublishStarted();
+      await publishCanFinish;
+    });
+    const scheduler = startOutboxScheduler({
+      processDuePublishJobs,
+      processDueCommentMirrorJobs: vi.fn(async () => {}),
+    }, {
+      intervalMs: 60_000,
+      runImmediately: false,
+    });
+
+    const firstRun = scheduler.runOnce();
+    await publishStarted;
+    await scheduler.runOnce();
+    release();
+    await firstRun;
+    scheduler.stop();
+
+    expect(processDuePublishJobs).toHaveBeenCalledTimes(1);
+  });
+});

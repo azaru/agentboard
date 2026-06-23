@@ -3,8 +3,8 @@
 // ── State ────────────────────────────────────────────────────────────────────
 var state = {
   token: localStorage.getItem('ab_token') || '',
-  boardName: localStorage.getItem('ab_board') || '',
-  boards: [],
+  projectKey: localStorage.getItem('ab_project') || '',
+  projects: [],
   templates: [],
   integrations: {},
   activeTab: 'runs',
@@ -31,7 +31,7 @@ function saveToken() {
 function markUnauthed() {
   $('token-input').classList.add('error');
   $('auth-notice').style.display = 'block';
-  setBoardSelectorMessage('enter valid token to load projects', true);
+  setProjectSelectorMessage('enter valid token to load projects', true);
 }
 
 function hideAuthNotice() {
@@ -48,7 +48,7 @@ async function apiFetch(path, opts) {
 }
 
 // ── Init ─────────────────────────────────────────────────────────────────────
-function setBoardSelectorMessage(message, disabled) {
+function setProjectSelectorMessage(message, disabled) {
   var sel = $('board-selector');
   if (!sel) return;
   sel.innerHTML = '';
@@ -63,56 +63,60 @@ function setBoardSelectorMessage(message, disabled) {
 async function init() {
   hideAuthNotice();
   if (!state.token) {
-    setBoardSelectorMessage('enter token to load projects', true);
+    setProjectSelectorMessage('enter token to load projects', true);
     return;
   }
-  setBoardSelectorMessage('loading projects...', true);
+  setProjectSelectorMessage('loading projects...', true);
   var res = await apiFetch('/v1/projects');
   if (!res) return;
   if (!res.ok) {
-    setBoardSelectorMessage('failed to load projects', true);
+    setProjectSelectorMessage('failed to load projects', true);
     showError('runs-error', 'Failed to load projects: ' + res.status);
     return;
   }
   var data = await res.json();
-  state.boards = Array.isArray(data) ? data : (data.projects || []);
-  populateBoardSelector();
+  state.projects = Array.isArray(data) ? data : (data.projects || []);
+  populateProjectSelector();
   switchTab(state.activeTab);
 }
 
-function populateBoardSelector() {
+function projectOptionValue(project) {
+  return project.slug || project.id || project.name;
+}
+
+function populateProjectSelector() {
   var sel = $('board-selector');
   sel.innerHTML = '';
-  if (state.boards.length === 0) {
-    setBoardSelectorMessage('no projects', true);
+  if (state.projects.length === 0) {
+    setProjectSelectorMessage('no projects', true);
     return;
   }
   sel.disabled = false;
-  state.boards.forEach(function(b) {
-    var boardName = b.boardName || b.slug || b.name;
+  state.projects.forEach(function(project) {
+    var projectKey = projectOptionValue(project);
     var opt = document.createElement('option');
-    opt.value = boardName;
-    opt.textContent = b.name || boardName;
-    if (boardName === state.boardName) opt.selected = true;
+    opt.value = projectKey;
+    opt.textContent = project.name || projectKey;
+    if (projectKey === state.projectKey) opt.selected = true;
     sel.appendChild(opt);
   });
-  // auto-pick if only one board or previously saved board is gone
-  if (!state.boardName || !state.boards.find(function(b) { return (b.boardName || b.slug || b.name) === state.boardName; })) {
-    state.boardName = state.boards[0].boardName || state.boards[0].slug || state.boards[0].name;
-    sel.value = state.boardName;
-    localStorage.setItem('ab_board', state.boardName);
+  // auto-pick if only one project or previously saved project is gone
+  if (!state.projectKey || !state.projects.find(function(project) { return projectOptionValue(project) === state.projectKey; })) {
+    state.projectKey = projectOptionValue(state.projects[0]);
+    sel.value = state.projectKey;
+    localStorage.setItem('ab_project', state.projectKey);
   }
 }
 
-function onBoardChange() {
-  state.boardName = $('board-selector').value;
-  localStorage.setItem('ab_board', state.boardName);
+function onProjectChange() {
+  state.projectKey = $('board-selector').value;
+  localStorage.setItem('ab_project', state.projectKey);
   switchTab(state.activeTab);
 }
 
 function selectedProject() {
-  return state.boards.find(function(b) {
-    return (b.boardName || b.slug || b.name) === state.boardName;
+  return state.projects.find(function(project) {
+    return projectOptionValue(project) === state.projectKey;
   }) || null;
 }
 
@@ -174,8 +178,8 @@ async function createProjectFromForm() {
   if (!res) return;
   if (!res.ok) { showError('setup-error', await errorText(res)); return; }
   var body = await res.json();
-  state.boardName = body.project.boardName || body.project.slug || body.project.name;
-  localStorage.setItem('ab_board', state.boardName);
+  state.projectKey = projectOptionValue(body.project);
+  localStorage.setItem('ab_project', state.projectKey);
   await init();
   switchTab('integrations');
 }
@@ -538,35 +542,35 @@ function clearLeaseTimers() {
 }
 
 async function loadTasks() {
-  if (!state.boardName) {
+  var project = selectedProject();
+  if (!project) {
     $('board-columns').innerHTML = '<div class="empty-msg">Select a project.</div>';
     return;
   }
-  // fetch board config (for state order) and tasks in parallel
-  var project = selectedProject();
+  // Fetch project config (for state order), project tasks, and integrations in parallel.
   var results = await Promise.all([
-    apiFetch('/v1/boards/' + encodeURIComponent(state.boardName)),
-    apiFetch('/v1/tasks?board=' + encodeURIComponent(state.boardName)),
-    project ? apiFetch('/v1/projects/' + encodeURIComponent(project.id) + '/integrations') : Promise.resolve(null),
+    apiFetch('/v1/projects/' + encodeURIComponent(project.id)),
+    apiFetch('/v1/projects/' + encodeURIComponent(project.id) + '/tasks'),
+    apiFetch('/v1/projects/' + encodeURIComponent(project.id) + '/integrations'),
   ]);
-  var boardRes = results[0];
+  var projectRes = results[0];
   var tasksRes = results[1];
   var integrationsRes = results[2];
-  if (!boardRes || !tasksRes) return;
-  if (!boardRes.ok || !tasksRes.ok) {
+  if (!projectRes || !tasksRes) return;
+  if (!projectRes.ok || !tasksRes.ok) {
     $('board-columns').innerHTML = '<div class="error-msg">Error loading tasks.</div>';
     return;
   }
-  var board = await boardRes.json();
+  var projectDetail = await projectRes.json();
   var tasksData = await tasksRes.json();
   var tasks = Array.isArray(tasksData) ? tasksData : (tasksData.tasks || []);
-  var integrations = project && state.integrations[project.id] ? state.integrations[project.id] : [];
+  var integrations = state.integrations[project.id] || [];
   if (integrationsRes && integrationsRes.ok) {
     var integrationsData = await integrationsRes.json();
     integrations = Array.isArray(integrationsData) ? integrationsData : [];
-    if (project) state.integrations[project.id] = integrations;
+    state.integrations[project.id] = integrations;
   }
-  renderBoard(board, tasks, integrations);
+  renderBoard(projectDetail, tasks, integrations);
 }
 
 function renderBoard(board, tasks, integrations) {
@@ -746,7 +750,7 @@ function startEventStream() {
   stopEventStream();
   if (!state.token) return;
   // EventSource cannot send headers; token passed as query param
-  // server accepts ?token= for this endpoint only (per docs/ui.md)
+  // server accepts ?token= for this endpoint only
   var url = '/v1/events/stream?token=' + encodeURIComponent(state.token) +
     '&since=' + state.lastEventId;
   var es = new EventSource(url);
@@ -783,17 +787,18 @@ function appendEvent(ev) {
 
 // ── Config tab ────────────────────────────────────────────────────────────────
 async function loadConfig() {
-  if (!state.boardName) {
+  var project = selectedProject();
+  if (!project) {
     $('config-yaml').textContent = 'Select a project.';
     $('state-list').innerHTML = '';
     return;
   }
-  var res = await apiFetch('/v1/boards/' + encodeURIComponent(state.boardName));
+  var res = await apiFetch('/v1/projects/' + encodeURIComponent(project.id));
   if (!res) return;
   if (!res.ok) { $('config-yaml').textContent = 'Error ' + res.status; return; }
-  var board = await res.json();
-  $('config-yaml').textContent = board.configYaml || '(no import source stored)';
-  renderStateList(board.config || {});
+  var projectDetail = await res.json();
+  $('config-yaml').textContent = projectDetail.configYaml || '(no import source stored)';
+  renderStateList(projectDetail.config || {});
 }
 
 function renderStateList(config) {
@@ -917,11 +922,11 @@ async function errorText(res) {
 // ── Bootstrap ─────────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', function() {
   $('token-input').value = state.token;
-  setBoardSelectorMessage(state.token ? 'loading projects...' : 'enter token to load projects', true);
+  setProjectSelectorMessage(state.token ? 'loading projects...' : 'enter token to load projects', true);
 
   $('token-save').addEventListener('click', saveToken);
   $('token-input').addEventListener('keydown', function(e) { if (e.key === 'Enter') saveToken(); });
-  $('board-selector').addEventListener('change', onBoardChange);
+  $('board-selector').addEventListener('change', onProjectChange);
   $('project-create').addEventListener('click', createProjectFromForm);
   $('integration-add').addEventListener('click', addIntegrationFromForm);
   $('integration-provider').addEventListener('change', updateIntegrationProviderFields);

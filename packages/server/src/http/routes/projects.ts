@@ -1,0 +1,129 @@
+import type { FastifyInstance } from 'fastify';
+import type { Pool } from 'pg';
+import {
+  createProjectWithIntegrations,
+  getProject,
+  listProjects,
+  listProjectTemplates,
+  ValidationError,
+  type CapabilityAdapter,
+  type CommentMirrorJob,
+} from '@agentboard/core';
+import { err, mapError } from '../errors.js';
+import { asRecord, parseCredentials } from '../parsers.js';
+import { toProjectDto } from '../presenters/project.js';
+import { registerProjectAgentProfileRoutes } from './projectAgentProfiles.js';
+import { registerProjectDesignDecisionRoutes } from './projectDesignDecisions.js';
+import { registerProjectDocumentationRoutes } from './projectDocumentation.js';
+import { registerProjectIntegrationRoutes } from './projectIntegrations.js';
+import { registerProjectTaskRoutes } from './projectTasks.js';
+import type {
+  AuthPreHandlerFactory,
+  GetAuth,
+  ProcessPublishJobRefs,
+  RequireProjectAccess,
+} from './projectRouteTypes.js';
+
+export function registerProjectRoutes(
+  app: FastifyInstance,
+  input: {
+    pool: Pool;
+    auth: AuthPreHandlerFactory;
+    getAuth: GetAuth;
+    requireProjectAccess: RequireProjectAccess;
+    processPublishJobRefs: ProcessPublishJobRefs;
+    commentAdapters: CapabilityAdapter[];
+    processCommentMirrorJobRefs: (refs: CommentMirrorJob[]) => Promise<void>;
+  }
+): void {
+  const {
+    pool,
+    auth,
+    getAuth,
+    requireProjectAccess,
+    processPublishJobRefs,
+    commentAdapters,
+    processCommentMirrorJobRefs,
+  } = input;
+
+  app.get('/v1/project-templates', { preHandler: auth('project-templates:list') }, async () =>
+    listProjectTemplates()
+  );
+
+  app.post('/v1/projects', { preHandler: auth('projects:create') }, async (req, reply) => {
+    const body = req.body as {
+      name?: unknown;
+      slug?: unknown;
+      templateKey?: unknown;
+      integrations?: unknown;
+    };
+    if (typeof body?.name !== 'string') return err(reply, 400, 'bad_request', 'name is required');
+
+    try {
+      const parsedIntegrations = Array.isArray(body.integrations)
+        ? body.integrations.map((item) => {
+            const integration = item as {
+              provider?: unknown;
+              name?: unknown;
+              config?: unknown;
+              credentialsRef?: unknown;
+              credentials?: unknown;
+              enabled?: unknown;
+            };
+            if (typeof integration.provider !== 'string') {
+              throw new ValidationError('integration provider is required', ['integration provider is required']);
+            }
+            return {
+              provider: integration.provider,
+              name: typeof integration.name === 'string' ? integration.name : undefined,
+              config: asRecord(integration.config),
+              credentialsRef: typeof integration.credentialsRef === 'string' ? integration.credentialsRef : undefined,
+              credentials: parseCredentials(integration) ?? undefined,
+              enabled: typeof integration.enabled === 'boolean' ? integration.enabled : undefined,
+            };
+          })
+        : [];
+
+      const { project, integrations } = await createProjectWithIntegrations(pool, {
+        name: body.name as string,
+        slug: typeof body.slug === 'string' ? body.slug : undefined,
+        templateKey: typeof body.templateKey === 'string' ? body.templateKey : undefined,
+        integrations: parsedIntegrations,
+      });
+
+      return reply.code(201).send({ project: toProjectDto(project), integrations });
+    } catch (e) {
+      return mapError(e, reply);
+    }
+  });
+
+  app.get('/v1/projects', { preHandler: auth('projects:list') }, async () =>
+    (await listProjects(pool)).map(toProjectDto)
+  );
+
+  app.get('/v1/projects/:id', { preHandler: auth('projects:get') }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const project = await getProject(pool, id);
+    if (!project) return err(reply, 404, 'not_found', `Project '${id}' not found`);
+    return toProjectDto(project);
+  });
+
+  registerProjectIntegrationRoutes(app, { pool, auth, getAuth });
+  registerProjectTaskRoutes(app, {
+    pool,
+    auth,
+    getAuth,
+    requireProjectAccess,
+    commentAdapters,
+    processCommentMirrorJobRefs,
+  });
+  registerProjectAgentProfileRoutes(app, { pool, auth, getAuth, requireProjectAccess });
+  registerProjectDocumentationRoutes(app, { pool, auth, getAuth, requireProjectAccess });
+  registerProjectDesignDecisionRoutes(app, {
+    pool,
+    auth,
+    getAuth,
+    requireProjectAccess,
+    processPublishJobRefs,
+  });
+}
