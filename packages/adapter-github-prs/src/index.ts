@@ -1,23 +1,16 @@
 import crypto from 'node:crypto';
-import type { FastifyInstance } from 'fastify';
-import type { CapabilityAdapter, Db, Task } from '@agentboard/core';
+import type {
+  CapabilityAdapter,
+  Task,
+  WebhookRequest,
+  WebhookResponse,
+  WebhookRuntime,
+} from '@agentboard/core';
 import {
-  addComment,
-  appendEvent,
-  createTask,
-  getProjectIntegrationCredentials,
-  getTaskByExternal,
-  listEnabledProjectIntegrationsByProvider,
-  moveTask,
   readStateMap,
   ValidationError,
-  withTransaction,
 } from '@agentboard/core';
-import type pg from 'pg';
-
-interface PluginOptions {
-  pool: pg.Pool;
-}
+import { createGitHubIssueComment, getGitHubRepository } from './client.js';
 
 interface GitHubUser {
   login?: string;
@@ -58,8 +51,8 @@ interface GitHubWebhookBody {
 
 interface ResolvedGitHubPrProject {
   integrationId: string;
-  boardId: string;
-  boardName: string;
+  projectId: string;
+  projectSlug: string;
   initialState: string;
   stateMap: Record<string, string>;
   repository: {
@@ -106,10 +99,10 @@ function repositoryConfigs(config: Record<string, unknown>): GitHubRepositoryCon
     });
   }
 
-  const legacyRepository = optionalString(config['repository']);
-  if (legacyRepository) {
+  const singleRepository = optionalString(config['repository']);
+  if (singleRepository) {
     parsed.push({
-      fullName: legacyRepository,
+      fullName: singleRepository,
       title: optionalString(config['title']),
       url: optionalString(config['url']),
       description: optionalString(config['description']),
@@ -148,17 +141,17 @@ function prStatus(eventName: string, action: string, pr?: GitHubPullRequest): st
   return null;
 }
 
-async function resolveProject(tx: Db, repository: string): Promise<ResolvedGitHubPrProject | null> {
-  const integrations = await listEnabledProjectIntegrationsByProvider(tx, 'github_prs');
+async function resolveProject(runtime: WebhookRuntime, repository: string): Promise<ResolvedGitHubPrProject | null> {
+  const integrations = await runtime.integrations.listEnabledByProvider('github_prs');
   for (const integration of integrations) {
     const config = asRecord(integration.config);
     const repositoryConfig = repositoryConfigs(config).find((candidate) => candidate.fullName === repository);
     if (!repositoryConfig) continue;
     return {
       integrationId: integration.id,
-      boardId: integration.board.id,
-      boardName: integration.board.name,
-      initialState: integration.board.config.initialState,
+      projectId: integration.project.id,
+      projectSlug: integration.project.slug,
+      initialState: integration.project.config.initialState,
       stateMap: repositoryConfig.stateMap,
       repository: {
         fullName: repositoryConfig.fullName,
@@ -176,28 +169,11 @@ function credentialString(credentials: Record<string, unknown> | null | undefine
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
-async function fetchJson(url: string, init: RequestInit, label: string): Promise<unknown> {
-  const response = await fetch(url, init);
-  if (!response.ok) {
-    throw new ValidationError(
-      `${label} discovery failed with HTTP ${response.status}`,
-      [`${label} discovery failed with HTTP ${response.status}`]
-    );
-  }
-  return response.json();
-}
-
 export async function discoverGitHubPrsConfig(
   config: Record<string, unknown>,
   credentials: Record<string, unknown> | null | undefined
 ): Promise<Record<string, unknown>> {
   const token = credentialString(credentials, 'token');
-  const headers: Record<string, string> = {
-    Accept: 'application/vnd.github+json',
-    'User-Agent': 'agentboard',
-  };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-
   const rawRepositories = Array.isArray(config['repositories'])
     ? config['repositories']
     : optionalString(config['repository'])
@@ -220,19 +196,15 @@ export async function discoverGitHubPrsConfig(
         ['github_prs repository entries require repository']
       );
     }
-    const repo = asRecord(await fetchJson(
-      `https://api.github.com/repos/${repository}`,
-      { headers },
-      `github repository ${repository}`
-    ));
+    const repo = await getGitHubRepository(repository, token);
     repositories.push({
       ...repoConfig,
       repository,
-      title: optionalString(repoConfig['title']) ?? optionalString(repo['name']) ?? repository,
-      url: optionalString(repoConfig['url']) ?? optionalString(repo['html_url']),
-      description: optionalString(repoConfig['description']) ?? optionalString(repo['description']),
-      defaultBranch: optionalString(repo['default_branch']),
-      private: typeof repo['private'] === 'boolean' ? repo['private'] : undefined,
+      title: optionalString(repoConfig['title']) ?? repo.name ?? repository,
+      url: optionalString(repoConfig['url']) ?? repo.htmlUrl,
+      description: optionalString(repoConfig['description']) ?? repo.description,
+      defaultBranch: repo.defaultBranch,
+      private: repo.private,
       stateMap: readStateMap({ stateMap: repoConfig['stateMap'] ?? config['stateMap'] }),
     });
   }
@@ -267,158 +239,156 @@ export async function mirrorComment(
   if (!token) return;
 
   const { owner, repo, number } = match.groups;
-  const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/issues/${number}/comments`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/vnd.github+json',
-      'Content-Type': 'application/json',
-      'User-Agent': 'agentboard',
-    },
-    body: JSON.stringify({ body: `[agentboard] ${author}: ${body}` }),
+  await createGitHubIssueComment({
+    owner,
+    repo,
+    number,
+    token,
+    body: `[agentboard] ${author}: ${body}`,
   });
-
-  if (!res.ok) {
-    throw new Error(`GitHub comment mirror failed: ${res.status}`);
-  }
 }
 
-export default async function githubPrsAdapterPlugin(
-  app: FastifyInstance,
-  opts: PluginOptions
-): Promise<void> {
-  const { pool } = opts;
+function firstHeaderValue(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
 
-  app.post('/v1/webhooks/github/prs', async (request, reply) => {
-    const signatureHeader = request.headers['x-hub-signature-256'];
-    const signature = Array.isArray(signatureHeader) ? signatureHeader[0] : signatureHeader;
-    const body = request.body as GitHubWebhookBody;
-    const payload = payloadForSignature(body);
+export async function handleGitHubPrsWebhook(input: {
+  request: WebhookRequest;
+  runtime: WebhookRuntime;
+}): Promise<WebhookResponse> {
+  const { runtime } = input;
+  const signature = firstHeaderValue(input.request.headers['x-hub-signature-256']);
+  const body = input.request.body as GitHubWebhookBody;
+  const payload = payloadForSignature(body);
 
-    const deliveryHeader = request.headers['x-github-delivery'];
-    const deliveryId = Array.isArray(deliveryHeader) ? deliveryHeader[0] : deliveryHeader;
-    if (!deliveryId) {
-      return reply.code(400).send({ ok: false, error: 'missing_delivery_id' });
+  const deliveryId = firstHeaderValue(input.request.headers['x-github-delivery']);
+  if (!deliveryId) {
+    return { status: 400, body: { ok: false, error: 'missing_delivery_id' } };
+  }
+
+  const eventName = firstHeaderValue(input.request.headers['x-github-event']);
+  const webhookEvent = eventName ?? 'unknown';
+  const repository = body.repository?.full_name;
+  if (!repository) {
+    return { body: { ok: true, action: 'ignored', reason: 'no_repository' } };
+  }
+
+  const responsePayload = await runtime.transaction(async (txRuntime) => {
+    const project = await resolveProject(txRuntime, repository);
+    if (!project) {
+      return { ok: true, action: 'ignored', reason: 'no_project' };
     }
 
-    const eventHeader = request.headers['x-github-event'];
-    const eventName = Array.isArray(eventHeader) ? eventHeader[0] : eventHeader;
-    const webhookEvent = eventName ?? 'unknown';
-    const repository = body.repository?.full_name;
-    if (!repository) {
-      return reply.send({ ok: true, action: 'ignored', reason: 'no_repository' });
+    const credentials = await txRuntime.credentials.get(project.integrationId);
+    const secret = credentialString(credentials, 'webhookSecret');
+    if (!secret || typeof signature !== 'string' || !signatureMatches(secret, payload, signature)) {
+      return { ok: false, invalidSignature: true };
     }
 
-    const responsePayload = await withTransaction(pool, async (tx) => {
-      const project = await resolveProject(tx as Db, repository);
-      if (!project) {
-        return { ok: true, action: 'ignored', reason: 'no_project' };
-      }
+    const inserted = await txRuntime.deliveries.record('github_prs', deliveryId);
+    if (!inserted) {
+      return { ok: true, duplicate: true } as Record<string, unknown>;
+    }
+    const scope = {
+      projectId: project.projectId,
+      projectSlug: project.projectSlug,
+      initialState: project.initialState,
+    };
 
-      const credentials = await getProjectIntegrationCredentials(tx as Db, project.integrationId);
-      const secret = credentialString(credentials, 'webhookSecret');
-      if (!secret || typeof signature !== 'string' || !signatureMatches(secret, payload, signature)) {
-        return { ok: false, invalidSignature: true };
-      }
-
-      const inserted = await tx.query(
-        `INSERT INTO processed_webhooks (provider, delivery_id) VALUES ('github_prs', $1)
-         ON CONFLICT (provider, delivery_id) DO NOTHING`,
-        [deliveryId]
-      );
-
-      if (inserted.rowCount === 0) {
-        return { ok: true, duplicate: true } as Record<string, unknown>;
-      }
-
-      if (webhookEvent === 'pull_request') {
-        const pr = body.pull_request;
-        const number = pr?.number;
-        const status = prStatus(webhookEvent, body.action ?? '', pr);
-        if (!number || !status) {
-          await appendEvent(tx as Db, {
-            type: 'webhook.received',
-            boardId: project.boardId,
-            actor: 'github-prs-adapter',
-            payload: { deliveryId, webhookEvent, action: body.action, reason: 'unsupported_action' },
-          });
-          return { ok: true, action: 'webhook.received' };
-        }
-
-        const logicalState = project.stateMap[status];
-        const id = externalId(repository, number);
-        const title = pr?.title ? `PR #${number}: ${pr.title}` : `PR #${number}`;
-        const description = [pr?.body ?? '', pr?.html_url ?? ''].filter(Boolean).join('\n\n');
-        let task = await getTaskByExternal(tx as Db, 'github_prs', id);
-
-        if (!task) {
-          task = await createTask(tx as Db, {
-            board: project.boardName,
-            title,
-            description,
-            state: logicalState ?? project.initialState,
-            externalProvider: 'github_prs',
-            externalId: id,
-            actor: 'github-prs-adapter',
-          });
-          return { ok: true, action: 'task_created', key: task.key, state: task.state };
-        }
-
-        if (!logicalState) {
-          await appendEvent(tx as Db, {
-            type: 'webhook.received',
-            boardId: project.boardId,
-            taskId: task.id,
-            actor: 'github-prs-adapter',
-            payload: { deliveryId, webhookEvent, status, reason: 'unmapped_status' },
-          });
-          return { ok: true, action: 'webhook.received' };
-        }
-
-        if (task.state === logicalState) {
-          return { ok: true, action: 'task_unchanged', key: task.key, state: logicalState };
-        }
-
-        const moved = await moveTask(tx as Db, task.key, logicalState, 'github-prs-adapter');
-        return { ok: true, action: 'task_moved', key: moved.key, state: logicalState };
-      }
-
-      const isIssueCommentOnPr = webhookEvent === 'issue_comment' && body.action === 'created' && body.issue?.pull_request;
-      const isReviewComment = webhookEvent === 'pull_request_review_comment' && body.action === 'created';
-      if (isIssueCommentOnPr || isReviewComment) {
-        const number = isIssueCommentOnPr ? body.issue?.number : body.pull_request?.number;
-        if (!number) return { ok: true, action: 'ignored', reason: 'no_pr_number' };
-        const commentText = body.comment?.body ?? '';
-        if (commentText.startsWith('[agentboard]')) {
-          return { ok: true, action: 'skipped', reason: 'echo_marker' };
-        }
-
-        const task = await getTaskByExternal(tx as Db, 'github_prs', externalId(repository, number));
-        if (!task) return { ok: true, action: 'ignored', reason: 'task_not_found' };
-
-        const comment = await addComment(tx as Db, task.key, {
-          author: body.comment?.user?.login ?? 'unknown',
-          body: commentText,
-          externalId: body.comment?.id != null ? String(body.comment.id) : undefined,
+    if (webhookEvent === 'pull_request') {
+      const pr = body.pull_request;
+      const number = pr?.number;
+      const status = prStatus(webhookEvent, body.action ?? '', pr);
+      if (!number || !status) {
+        await txRuntime.workItems.recordEvent({
+          scope: project,
+          actor: 'github-prs-adapter',
+          payload: { deliveryId, webhookEvent, action: body.action, reason: 'unsupported_action' },
         });
-        return { ok: true, action: comment ? 'comment_added' : 'comment_deduplicated' };
+        return { ok: true, action: 'webhook.received' };
       }
 
-      await appendEvent(tx as Db, {
-        type: 'webhook.received',
-        boardId: project.boardId,
-        actor: 'github-prs-adapter',
-        payload: { deliveryId, webhookEvent, action: body.action },
-      });
-      return { ok: true, action: 'webhook.received' };
-    });
+      const logicalState = project.stateMap[status];
+      const id = externalId(repository, number);
+      const title = pr?.title ? `PR #${number}: ${pr.title}` : `PR #${number}`;
+      const description = [pr?.body ?? '', pr?.html_url ?? ''].filter(Boolean).join('\n\n');
 
-    if (responsePayload['invalidSignature'] === true) {
-      return reply.code(401).send({ ok: false, error: 'invalid_signature' });
+      if (!logicalState) {
+        const upserted = await txRuntime.workItems.upsert({
+          provider: 'github_prs',
+          externalId: id,
+          scope,
+          title,
+          description,
+          actor: 'github-prs-adapter',
+        });
+        if (upserted.action === 'created') {
+          return { ok: true, action: 'task_created', key: upserted.task.key, state: upserted.task.state };
+        }
+        await txRuntime.workItems.recordEvent({
+          scope,
+          taskId: upserted.task.id,
+          actor: 'github-prs-adapter',
+          payload: { deliveryId, webhookEvent, status, reason: 'unmapped_status' },
+        });
+        return { ok: true, action: 'webhook.received' };
+      }
+
+      const synced = await txRuntime.workItems.move({
+        provider: 'github_prs',
+        externalId: id,
+        scope,
+        title,
+        description,
+        to: logicalState,
+        createState: logicalState,
+        actor: 'github-prs-adapter',
+      });
+      const action = synced.action === 'created'
+        ? 'task_created'
+        : synced.action === 'moved'
+        ? 'task_moved'
+        : 'task_unchanged';
+      return { ok: true, action, key: synced.task.key, state: logicalState };
     }
 
-    return reply.send(responsePayload);
+    const isIssueCommentOnPr = webhookEvent === 'issue_comment' && body.action === 'created' && body.issue?.pull_request;
+    const isReviewComment = webhookEvent === 'pull_request_review_comment' && body.action === 'created';
+    if (isIssueCommentOnPr || isReviewComment) {
+      const number = isIssueCommentOnPr ? body.issue?.number : body.pull_request?.number;
+      if (!number) return { ok: true, action: 'ignored', reason: 'no_pr_number' };
+      const commentText = body.comment?.body ?? '';
+      if (commentText.startsWith('[agentboard]')) {
+        return { ok: true, action: 'skipped', reason: 'echo_marker' };
+      }
+
+      const comment = await txRuntime.comments.addExternal({
+        provider: 'github_prs',
+        externalId: externalId(repository, number),
+        scope,
+        author: body.comment?.user?.login ?? 'unknown',
+        body: commentText,
+        externalCommentId: body.comment?.id != null ? String(body.comment.id) : undefined,
+      });
+      if (comment.action === 'task_not_found') {
+        return { ok: true, action: 'ignored', reason: 'task_not_found' };
+      }
+      return { ok: true, action: comment.action === 'added' ? 'comment_added' : 'comment_deduplicated' };
+    }
+
+    await txRuntime.workItems.recordEvent({
+      scope: project,
+      actor: 'github-prs-adapter',
+      payload: { deliveryId, webhookEvent, action: body.action },
+    });
+    return { ok: true, action: 'webhook.received' };
   });
+
+  if (responsePayload['invalidSignature'] === true) {
+    return { status: 401, body: { ok: false, error: 'invalid_signature' } };
+  }
+
+  return { body: responsePayload };
 }
 
 export const githubPrsAdapter: CapabilityAdapter = {
@@ -431,8 +401,9 @@ export const githubPrsAdapter: CapabilityAdapter = {
       discoverConfig: ({ config, credentials }) => discoverGitHubPrsConfig(config, credentials),
     },
     webhooks: {
-      registerRoutes: ({ app, db }) =>
-        githubPrsAdapterPlugin(app as FastifyInstance, { pool: db as pg.Pool }),
+      method: 'POST',
+      path: '/v1/webhooks/github/prs',
+      handle: handleGitHubPrsWebhook,
     },
     workItems: {
       externalProvider: 'github_prs',
@@ -440,15 +411,15 @@ export const githubPrsAdapter: CapabilityAdapter = {
     comments: {
       canMirror: ({ task, author }) =>
         task?.externalProvider === 'github_prs' && author !== 'github-prs-adapter',
-      mirror: async ({ db, task, author, body }) => {
+      selectIntegration: ({ task, integrations }) => {
         if (!task.externalId) return;
         const match = /^(?<repository>[^#]+)#(?<number>\d+)$/.exec(task.externalId);
         const repository = match?.groups?.['repository'];
-        if (!repository) return;
-        const project = await resolveProject(db, repository);
-        if (!project) return;
-        const credentials = await getProjectIntegrationCredentials(db, project.integrationId);
-        await mirrorComment(task, author, body, credentials);
+        if (!repository) return null;
+        return integrations.find(candidate => candidate.config['repository'] === repository) ?? null;
+      },
+      mirror: async ({ task, author, body, credentials, credentialsRef }) => {
+        await mirrorComment(task, author, body, credentials, credentialsRef);
       },
     },
   },

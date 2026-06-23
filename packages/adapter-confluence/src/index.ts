@@ -1,52 +1,32 @@
-import type { CapabilityAdapter, Db, EnabledProjectIntegration, DocumentationPublishJob } from '@agentboard/core';
+import type {
+  AdapterArtifact,
+  ArtifactPublishPlan,
+  ArtifactPublishResult,
+  ArtifactPublishTaskContext,
+  CapabilityAdapter,
+  DocumentationDocument,
+  DocumentationPublishJob,
+  EnabledProjectIntegration,
+  SyncRuntime,
+} from '@agentboard/core';
 import {
-  appendEvent,
-  claimDocumentationPublishJobs,
-  enqueueDocumentationPublishJob,
-  getDocumentationDocumentByPublishKey,
-  markDocumentationPublishJobFailed,
-  markDocumentationPublishJobSucceeded,
-  markMissingDocumentationDeleted,
-  updateDocumentationSyncState,
-  upsertDocumentationDocument,
   ValidationError,
 } from '@agentboard/core';
+import {
+  confluenceFetch,
+  confluenceJson,
+  parseConfluenceCredentials as parseCredentials,
+  type ConfluenceCredentials,
+  type ConfluencePage,
+  type ConfluencePageList,
+  type ConfluenceSpace,
+} from './client.js';
 
 interface ConfluenceConfig {
   spaces?: unknown;
   labels?: unknown;
   cql?: unknown;
   publish?: unknown;
-}
-
-interface ConfluenceCredentials {
-  baseUrl: string;
-  email: string;
-  apiToken: string;
-}
-
-interface ConfluenceSpace {
-  id: string;
-  key: string;
-  name?: string;
-  homepageId?: string;
-}
-
-interface ConfluencePage {
-  id?: string;
-  status?: string;
-  title?: string;
-  spaceId?: string;
-  parentId?: string;
-  version?: { number?: number; createdAt?: string };
-  body?: { storage?: { value?: string; representation?: string } };
-  labels?: { results?: Array<{ name?: string }> };
-  _links?: { webui?: string; base?: string };
-}
-
-interface ConfluencePageList {
-  results?: ConfluencePage[];
-  _links?: { next?: string; base?: string };
 }
 
 interface PublishArtifactRule {
@@ -103,55 +83,6 @@ function normalizeSpaces(value: unknown): string[] {
       return optionalString(record['key']);
     })
     .filter((item): item is string => !!item);
-}
-
-function parseCredentials(credentials: Record<string, unknown> | null | undefined): ConfluenceCredentials {
-  const baseUrl = optionalString(credentials?.['baseUrl']);
-  const email = optionalString(credentials?.['email']);
-  const apiToken = optionalString(credentials?.['apiToken']);
-  if (!baseUrl || !email || !apiToken) {
-    throw new ValidationError(
-      'confluence requires baseUrl, email, and apiToken',
-      ['confluence requires baseUrl, email, and apiToken']
-    );
-  }
-  return { baseUrl: baseUrl.replace(/\/+$/, ''), email, apiToken };
-}
-
-function authHeaders(credentials: ConfluenceCredentials): Record<string, string> {
-  return {
-    Authorization: `Basic ${Buffer.from(`${credentials.email}:${credentials.apiToken}`).toString('base64')}`,
-    Accept: 'application/json',
-  };
-}
-
-async function confluenceFetch(
-  credentials: ConfluenceCredentials,
-  pathOrUrl: string,
-  init: RequestInit = {}
-): Promise<Response> {
-  const url = pathOrUrl.startsWith('http')
-    ? pathOrUrl
-    : `${credentials.baseUrl}${pathOrUrl.startsWith('/wiki') ? pathOrUrl : `/wiki${pathOrUrl}`}`;
-  const headers = {
-    ...authHeaders(credentials),
-    ...(init.headers as Record<string, string> | undefined),
-  };
-  return fetch(url, { ...init, headers });
-}
-
-async function confluenceJson<T>(
-  credentials: ConfluenceCredentials,
-  pathOrUrl: string,
-  init: RequestInit = {},
-  label = 'confluence'
-): Promise<T> {
-  const response = await confluenceFetch(credentials, pathOrUrl, init);
-  if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`${label} failed with HTTP ${response.status}${text ? `: ${text}` : ''}`);
-  }
-  return response.json() as Promise<T>;
 }
 
 function decodeEntities(value: string): string {
@@ -336,7 +267,7 @@ export async function discoverConfluenceConfig(
 }
 
 export async function syncConfluenceIntegration(
-  db: Db,
+  runtime: SyncRuntime,
   integration: EnabledProjectIntegration,
   credentialsInput: Record<string, unknown> | null | undefined,
   actor: string
@@ -386,7 +317,7 @@ export async function syncConfluenceIntegration(
         if (sourceUpdatedAt && (!latestSourceUpdatedAt || sourceUpdatedAt > latestSourceUpdatedAt)) {
           latestSourceUpdatedAt = sourceUpdatedAt;
         }
-        await upsertDocumentationDocument(db, {
+        await runtime.documentation.upsert({
           projectId: integration.project.id,
           integrationId: integration.id,
           externalId: pageId,
@@ -407,15 +338,15 @@ export async function syncConfluenceIntegration(
     } while (cursor);
   }
 
-  const deleted = await markMissingDocumentationDeleted(db, integration.id, activeExternalIds);
-  await updateDocumentationSyncState(db, integration.id, {
+  const deleted = await runtime.documentation.markMissingDeleted(integration.id, activeExternalIds);
+  await runtime.documentation.updateSyncState(integration.id, {
     cursor: null,
     lastSourceUpdatedAt: latestSourceUpdatedAt,
     metadata: { scanned, upserted, skipped, spaces: spaces.map(space => space.key) },
   });
-  await appendEvent(db, {
+  await runtime.documentation.recordEvent({
     type: 'documentation.synced',
-    boardId: integration.board.id,
+    projectId: integration.project.id,
     actor,
     payload: { integrationId: integration.id, provider: 'confluence', scanned, upserted, deleted, skipped },
   });
@@ -431,84 +362,35 @@ export async function syncConfluenceIntegration(
   };
 }
 
-export async function enqueueConfluencePublishJobs(
-  db: Db,
-  taskKey: string,
-  runId: string,
-  artifacts: Array<{ name: string; content: string; mimeType?: string }>,
-  actor: string
-): Promise<DocumentationPublishJob[]> {
-  const taskRes = await db.query<{
-    id: string;
-    title: string;
-    board_id: string;
-    project_id: string;
-  }>(
-    `SELECT t.id, t.title, t.board_id, p.id AS project_id
-     FROM tasks t
-     JOIN projects p ON p.board_id = t.board_id
-     WHERE t.key = $1`,
-    [taskKey]
-  );
-  if (taskRes.rows.length === 0) return [];
-  const task = taskRes.rows[0]!;
-
-  const integrations = await db.query<{
-    id: string;
-    config: Record<string, unknown>;
-  }>(
-    `SELECT id, config
-     FROM project_integrations
-     WHERE project_id = $1 AND provider = 'confluence' AND enabled = true`,
-    [task.project_id]
-  );
-
-  const jobs: DocumentationPublishJob[] = [];
-  for (const integration of integrations.rows) {
-    const publish = parsePublishConfig(integration.config ?? {});
-    for (const artifact of artifacts) {
-      const rule = publish.artifacts[artifact.name];
-      if (!rule) continue;
-      const values = {
-        taskKey,
-        taskTitle: task.title,
-        artifactName: artifact.name,
-        runId,
-      };
-      const spaceKey = rule.spaceKey ?? publish.spaceKey;
-      if (!spaceKey) continue;
-      const title = renderTemplate(rule.titleTemplate ?? '{taskKey} {artifactName}', values).trim();
-      const publishKey = renderTemplate(rule.publishKeyTemplate ?? 'task:{taskKey}:{artifactName}', values).trim();
-      if (!title || !publishKey) continue;
-      jobs.push(await enqueueDocumentationPublishJob(db, {
-        projectId: task.project_id,
-        integrationId: integration.id,
-        runId,
-        taskId: task.id,
-        artifactName: artifact.name,
-        artifactContent: artifact.content,
-        artifactMimeType: artifact.mimeType,
-        publishKey,
-        title,
-        spaceKey,
-        parentId: rule.parentId ?? publish.parentId,
-        labels: [...publish.labels, ...(rule.labels ?? [])],
-      }));
-    }
+export function planConfluencePublication(
+  input: {
+    task: ArtifactPublishTaskContext;
+    integration: { config: Record<string, unknown> };
+    artifact: AdapterArtifact;
+    runId: string;
   }
-
-  if (jobs.length > 0) {
-    await appendEvent(db, {
-      type: 'documentation.publish_jobs_created',
-      boardId: task.board_id,
-      taskId: task.id,
-      runId,
-      actor,
-      payload: { count: jobs.length, jobIds: jobs.map(job => job.id) },
-    });
-  }
-
-  return jobs;
+): ArtifactPublishPlan | null {
+  const publish = parsePublishConfig(input.integration.config ?? {});
+  const rule = publish.artifacts[input.artifact.name];
+  if (!rule) return null;
+  const values = {
+    taskKey: input.task.taskKey,
+    taskTitle: input.task.taskTitle,
+    artifactName: input.artifact.name,
+    runId: input.runId,
+  };
+  const spaceKey = rule.spaceKey ?? publish.spaceKey;
+  if (!spaceKey) return null;
+  const title = renderTemplate(rule.titleTemplate ?? '{taskKey} {artifactName}', values).trim();
+  const publishKey = renderTemplate(rule.publishKeyTemplate ?? 'task:{taskKey}:{artifactName}', values).trim();
+  if (!title || !publishKey) return null;
+  return {
+    publishKey,
+    title,
+    spaceKey,
+    parentId: rule.parentId ?? publish.parentId,
+    labels: [...publish.labels, ...(rule.labels ?? [])],
+  };
 }
 
 async function spaceIdForKey(credentials: ConfluenceCredentials, spaceKey: string): Promise<string> {
@@ -580,68 +462,34 @@ async function updatePage(
   );
 }
 
-export async function processConfluencePublishJobs(
-  db: Db,
-  integration: EnabledProjectIntegration,
-  credentialsInput: Record<string, unknown> | null | undefined,
-  actor = 'confluence-adapter',
-  limit = 10
-): Promise<{ processed: number; succeeded: number; failed: number }> {
-  const credentials = parseCredentials(credentialsInput);
-  const jobs = await claimDocumentationPublishJobs(db, integration.id, limit);
-  let succeeded = 0;
-  let failed = 0;
+export async function publishConfluenceJob(input: {
+  job: DocumentationPublishJob;
+  existingDocument?: DocumentationDocument | null;
+  credentials?: Record<string, unknown> | null;
+}): Promise<ArtifactPublishResult> {
+  const credentials = parseCredentials(input.credentials);
+  const { job, existingDocument } = input;
+  const bodyStorage = markdownToConfluenceStorage(job.artifactContent);
+  const spaceId = await spaceIdForKey(credentials, job.spaceKey);
+  const page = existingDocument?.externalId
+    ? await updatePage(credentials, job, await getCurrentPage(credentials, existingDocument.externalId), bodyStorage)
+    : await createPage(credentials, job, spaceId, bodyStorage);
+  const pageId = page.id ?? existingDocument?.externalId;
+  if (!pageId) throw new Error('Confluence response did not include page id');
 
-  for (const job of jobs) {
-    try {
-      const bodyStorage = markdownToConfluenceStorage(job.artifactContent);
-      const existingDoc = await getDocumentationDocumentByPublishKey(db, job.projectId, job.publishKey);
-      const spaceId = await spaceIdForKey(credentials, job.spaceKey);
-      const page = existingDoc?.externalId
-        ? await updatePage(credentials, job, await getCurrentPage(credentials, existingDoc.externalId), bodyStorage)
-        : await createPage(credentials, job, spaceId, bodyStorage);
-      const pageId = page.id ?? existingDoc?.externalId;
-      if (!pageId) throw new Error('Confluence response did not include page id');
-
-      await upsertDocumentationDocument(db, {
-        projectId: job.projectId,
-        integrationId: job.integrationId,
-        externalId: pageId,
-        spaceKey: job.spaceKey,
-        title: page.title ?? job.title,
-        url: pageUrl(credentials, page),
-        labels: job.labels,
-        versionNumber: page.version?.number ?? ((existingDoc?.versionNumber ?? 0) + 1),
-        sourceUpdatedAt: page.version?.createdAt ?? new Date(),
-        bodyStorage,
-        bodyMarkdown: job.artifactContent,
-        metadata: { provider: 'confluence', publishedFromRunId: job.runId, artifactName: job.artifactName },
-        publishKey: job.publishKey,
-      });
-      await markDocumentationPublishJobSucceeded(db, job.id, pageId);
-      await appendEvent(db, {
-        type: 'documentation.published',
-        taskId: job.taskId ?? undefined,
-        runId: job.runId ?? undefined,
-        actor,
-        payload: { integrationId: job.integrationId, jobId: job.id, pageId, publishKey: job.publishKey },
-      });
-      succeeded++;
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      await markDocumentationPublishJobFailed(db, job.id, message);
-      await appendEvent(db, {
-        type: 'documentation.publish_failed',
-        taskId: job.taskId ?? undefined,
-        runId: job.runId ?? undefined,
-        actor,
-        payload: { integrationId: job.integrationId, jobId: job.id, error: message },
-      });
-      failed++;
-    }
-  }
-
-  return { processed: jobs.length, succeeded, failed };
+  return {
+    externalId: pageId,
+    spaceKey: job.spaceKey,
+    title: page.title ?? job.title,
+    url: pageUrl(credentials, page),
+    labels: job.labels,
+    versionNumber: page.version?.number ?? ((existingDocument?.versionNumber ?? 0) + 1),
+    sourceUpdatedAt: page.version?.createdAt ?? new Date(),
+    bodyStorage,
+    bodyMarkdown: job.artifactContent,
+    metadata: { provider: 'confluence', publishedFromRunId: job.runId, artifactName: job.artifactName },
+    publishKey: job.publishKey,
+  };
 }
 
 export const confluenceAdapter: CapabilityAdapter = {
@@ -654,17 +502,17 @@ export const confluenceAdapter: CapabilityAdapter = {
       discoverConfig: ({ config, credentials }) => discoverConfluenceConfig(config, credentials ?? undefined),
     },
     sync: {
-      sync: ({ db, integration, credentials, actor }) =>
-        syncConfluenceIntegration(db, integration, credentials, actor),
+      sync: ({ runtime, integration, credentials, actor }) =>
+        syncConfluenceIntegration(runtime, integration, credentials, actor),
     },
     documentation: {
       storage: 'documentation_documents',
     },
     artifacts: {
-      enqueuePublishJobs: ({ db, taskKey, runId, artifacts, actor }) =>
-        enqueueConfluencePublishJobs(db, taskKey, runId, artifacts, actor),
-      processPublishJobs: ({ db, integration, credentials, actor, limit }) =>
-        processConfluencePublishJobs(db, integration, credentials, actor, limit),
+      planPublication: ({ task, integration, artifact, runId }) =>
+        planConfluencePublication({ task, integration, artifact, runId }),
+      publishJob: ({ job, existingDocument, credentials }) =>
+        publishConfluenceJob({ job, existingDocument, credentials }),
     },
   },
 };

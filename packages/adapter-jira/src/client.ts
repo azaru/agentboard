@@ -1,0 +1,167 @@
+import { ValidationError } from '@agentboard/core';
+
+export interface AdfNode {
+  type: string;
+  text?: string;
+  content?: AdfNode[];
+}
+
+export interface JiraIssue {
+  id?: string;
+  key?: string;
+  fields?: {
+    summary?: string;
+    description?: AdfNode | string | null;
+    status?: { name?: string };
+  };
+}
+
+interface JiraSearchPage {
+  issues?: JiraIssue[];
+  total?: number;
+  startAt?: number;
+  maxResults?: number;
+  isLast?: boolean;
+  nextPageToken?: string;
+}
+
+export function credentialString(
+  credentials: Record<string, unknown> | null | undefined,
+  key: string
+): string | undefined {
+  const value = credentials?.[key];
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+export function requiredJiraCredential(
+  credentials: Record<string, unknown> | null | undefined,
+  key: string
+): string {
+  const value = credentialString(credentials, key);
+  if (!value) {
+    throw new ValidationError(
+      `jira sync requires credential '${key}'`,
+      [`jira sync requires credential '${key}'`]
+    );
+  }
+  return value;
+}
+
+export function jiraBasicAuthHeader(email: string, token: string): string {
+  return `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`;
+}
+
+export async function fetchJiraJson(
+  url: string,
+  init: RequestInit,
+  label: string
+): Promise<unknown> {
+  const response = await fetch(url, init);
+  if (!response.ok) {
+    throw new ValidationError(
+      `${label} discovery failed with HTTP ${response.status}`,
+      [`${label} discovery failed with HTTP ${response.status}`]
+    );
+  }
+  return response.json();
+}
+
+export async function fetchJiraIssues(
+  credentials: Record<string, unknown> | null,
+  projectKey: string
+): Promise<JiraIssue[]> {
+  const baseUrl = requiredJiraCredential(credentials, 'baseUrl').replace(/\/+$/, '');
+  const email = requiredJiraCredential(credentials, 'email');
+  const token = requiredJiraCredential(credentials, 'apiToken');
+  const authHeader = jiraBasicAuthHeader(email, token);
+  const fields = 'summary,description,status';
+  const jql = `project = ${projectKey} ORDER BY created ASC`;
+
+  const request = async (url: string): Promise<Response> =>
+    fetch(url, {
+      headers: {
+        Authorization: authHeader,
+        Accept: 'application/json',
+      },
+    });
+
+  const issues: JiraIssue[] = [];
+  let nextPageToken: string | undefined;
+  let useOffsetSearch = false;
+  let startAt = 0;
+
+  for (let page = 0; page < 100; page += 1) {
+    const params = new URLSearchParams({ jql, fields, maxResults: '100' });
+    if (nextPageToken) params.set('nextPageToken', nextPageToken);
+    if (useOffsetSearch) params.set('startAt', String(startAt));
+
+    const path = useOffsetSearch ? '/rest/api/3/search' : '/rest/api/3/search/jql';
+    let response = await request(`${baseUrl}${path}?${params.toString()}`);
+    if (!useOffsetSearch && [404, 405, 410].includes(response.status)) {
+      useOffsetSearch = true;
+      const offsetParams = new URLSearchParams({ jql, fields, maxResults: '100', startAt: '0' });
+      response = await request(`${baseUrl}/rest/api/3/search?${offsetParams.toString()}`);
+    }
+    if (!response.ok) {
+      throw new ValidationError(
+        `jira issue sync failed with HTTP ${response.status}`,
+        [`jira issue sync failed with HTTP ${response.status}`]
+      );
+    }
+
+    const pageBody = await response.json() as JiraSearchPage;
+    const pageIssues = Array.isArray(pageBody.issues) ? pageBody.issues : [];
+    issues.push(...pageIssues);
+
+    if (useOffsetSearch) {
+      const returned = pageIssues.length;
+      startAt = (pageBody.startAt ?? startAt) + returned;
+      const total = pageBody.total ?? issues.length;
+      if (returned === 0 || startAt >= total) break;
+      continue;
+    }
+
+    nextPageToken = typeof pageBody.nextPageToken === 'string' ? pageBody.nextPageToken : undefined;
+    if (pageBody.isLast === true || !nextPageToken) break;
+  }
+
+  return issues;
+}
+
+export async function createJiraIssueComment(input: {
+  baseUrl: string;
+  email: string;
+  apiToken: string;
+  issueKey: string;
+  text: string;
+}): Promise<void> {
+  const adfBody = {
+    body: {
+      type: 'doc',
+      version: 1,
+      content: [
+        {
+          type: 'paragraph',
+          content: [{ type: 'text', text: input.text }],
+        },
+      ],
+    },
+  };
+
+  const response = await fetch(
+    `${input.baseUrl.replace(/\/+$/, '')}/rest/api/3/issue/${input.issueKey}/comment`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: jiraBasicAuthHeader(input.email, input.apiToken),
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(adfBody),
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(`Jira comment mirror failed: ${response.status}`);
+  }
+}

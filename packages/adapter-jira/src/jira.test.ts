@@ -1,5 +1,16 @@
-import { describe, it, expect } from 'vitest';
-import { flattenAdf, deriveDeliveryId } from './index.js';
+import { describe, it, expect, vi } from 'vitest';
+import type { SyncRuntime } from '@agentboard/core';
+import { flattenAdf, deriveDeliveryId, jiraAdapter, syncJiraIntegration } from './index.js';
+
+describe('jira webhook capability', () => {
+  it('exposes a server-registered webhook handler contract', () => {
+    expect(jiraAdapter.capabilities.webhooks).toMatchObject({
+      method: 'POST',
+      path: '/v1/webhooks/jira',
+    });
+    expect(jiraAdapter.capabilities.webhooks?.handle).toBeTypeOf('function');
+  });
+});
 
 // ---- Unit: ADF flattening ----
 
@@ -105,5 +116,100 @@ describe('deriveDeliveryId', () => {
     // Empty body has no comment.id, changelog.id, or fields.updated → unstable
     const id = deriveDeliveryId({});
     expect(id).toBeNull();
+  });
+});
+
+describe('jira comment mirror capability', () => {
+  it('selects integration by Jira project key without DB access', () => {
+    const task = {
+      externalProvider: 'jira',
+      externalId: 'AB-123',
+    } as never;
+    const integration = {
+      id: 'jira-ab',
+      config: { projectKey: 'AB' },
+      project: { id: 'project-1' },
+    };
+    const other = {
+      id: 'jira-xy',
+      config: { projectKey: 'XY' },
+      project: { id: 'project-1' },
+    };
+
+    expect(jiraAdapter.capabilities.comments?.selectIntegration?.({
+      task,
+      integrations: [other, integration] as never,
+    })?.id).toBe('jira-ab');
+  });
+});
+
+describe('jira sync capability', () => {
+  it('reconciles through SyncRuntime instead of DB access', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ issues: [], total: 0, startAt: 0 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+    const runtime = {
+      transaction: vi.fn(async (operation: (runtime: SyncRuntime) => Promise<unknown>) => operation(runtime as SyncRuntime)),
+      workItems: {
+        upsert: vi.fn(),
+        move: vi.fn(),
+        alignState: vi.fn(),
+        restore: vi.fn(),
+        delete: vi.fn(),
+        list: vi.fn(async () => []),
+        recordEvent: vi.fn(),
+      },
+      documentation: {
+        upsert: vi.fn(),
+        markMissingDeleted: vi.fn(),
+        updateSyncState: vi.fn(),
+        recordEvent: vi.fn(),
+      },
+    } as unknown as SyncRuntime & { transaction: ReturnType<typeof vi.fn>; workItems: { list: ReturnType<typeof vi.fn>; recordEvent: ReturnType<typeof vi.fn> } };
+
+    try {
+      const result = await syncJiraIntegration(runtime, {
+        id: 'jira-1',
+        provider: 'jira',
+        name: 'Jira',
+        projectId: 'project-1',
+        config: { projectKey: 'AB', statusMap: { Done: 'done' } },
+        credentialsRef: null,
+        hasCredentials: true,
+        enabled: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        project: {
+          id: 'project-1',
+          slug: 'project',
+          name: 'Project',
+          organizationId: 'org-1',
+          config: {
+            initialState: 'todo',
+            doneState: 'done',
+            states: { todo: {}, done: {} },
+          },
+        },
+      } as never, {
+        baseUrl: 'https://jira.example.test',
+        email: 'bot@example.test',
+        apiToken: 'token',
+      }, 'tester');
+
+      expect(result.scanned).toBe(0);
+      expect(runtime.transaction).toHaveBeenCalledTimes(1);
+      expect(runtime.workItems.list).toHaveBeenCalledWith({
+        scope: { projectId: 'project-1' },
+        provider: 'jira',
+      });
+      expect(runtime.workItems.recordEvent).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'integration.sync_completed',
+      }));
+    } finally {
+      fetchMock.mockRestore();
+    }
   });
 });

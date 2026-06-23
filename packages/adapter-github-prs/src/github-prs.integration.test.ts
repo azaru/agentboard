@@ -2,36 +2,65 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import {
-  applyBoardConfig,
+  addExternalComment,
+  alignExternalWorkItemState,
   createPool,
+  createProject,
   createProjectIntegration,
-  getProject,
+  deleteExternalWorkItem,
+  getProjectIntegrationCredentials,
   getTaskByExternal,
+  listEnabledProjectIntegrationsByProvider,
   listComments,
+  listExternalWorkItems,
   migrate,
+  moveExternalWorkItem,
+  recordExternalDelivery,
+  recordExternalWorkEvent,
+  resolveJiraProjectBoardMappings,
+  restoreExternalWorkItem,
+  upsertExternalWorkItem,
+  withTransaction,
+  type Db,
+  type WebhookRuntime,
 } from '@agentboard/core';
 import type pg from 'pg';
-import githubPrsAdapterPlugin, { computeSignature } from './index.js';
+import { computeSignature, githubPrsAdapter } from './index.js';
 
 const DB_URL = process.env['DATABASE_URL'];
 
-const BOARD_YAML = `
-name: github-prs-test-board
-initial_state: backlog
-done_state: done
-
-states:
-  backlog:
-    transitions: [in-progress, review, done]
-  in-progress:
-    transitions: [review, done, backlog]
-  review:
-    transitions: [done, in-progress]
-  done: {}
-`;
-
 const TEST_REPOSITORY = 'acme/github-prs-adapter-test';
 const SECOND_REPOSITORY = 'acme/github-prs-adapter-second';
+
+function createWebhookRuntime(pool: pg.Pool, db: Db = pool): WebhookRuntime {
+  return {
+    transaction: operation => withTransaction(pool, tx => operation(createWebhookRuntime(pool, tx))),
+    credentials: {
+      get: integrationId => getProjectIntegrationCredentials(db, integrationId),
+    },
+    deliveries: {
+      record: (provider, deliveryId) => recordExternalDelivery(db, provider, deliveryId),
+    },
+    integrations: {
+      listEnabledByProvider: provider => listEnabledProjectIntegrationsByProvider(db, provider),
+    },
+    workItems: {
+      upsert: input => upsertExternalWorkItem(db, input),
+      move: input => moveExternalWorkItem(db, input),
+      alignState: input => alignExternalWorkItemState(db, input),
+      restore: input => restoreExternalWorkItem(db, input),
+      delete: input => deleteExternalWorkItem(db, input),
+      list: input => listExternalWorkItems(db, input),
+      recordEvent: input => recordExternalWorkEvent(db, input),
+    },
+    comments: {
+      addExternal: input => addExternalComment(db, input),
+    },
+    jiraBoardMappings: {
+      resolveProjectMappings: projectKey => resolveJiraProjectBoardMappings(db, projectKey),
+    },
+  };
+}
 
 describe.skipIf(!DB_URL)('github prs adapter integration', () => {
   let pool: pg.Pool;
@@ -51,32 +80,29 @@ describe.skipIf(!DB_URL)('github prs adapter integration', () => {
 
   beforeEach(async () => {
     await pool.query(`DELETE FROM processed_webhooks WHERE provider = 'github_prs'`);
-    await pool.query(`DELETE FROM runs WHERE task_id IN (
-      SELECT t.id FROM tasks t
-      JOIN boards b ON b.id = t.board_id
-      WHERE b.name = 'github-prs-test-board'
-    )`);
-    await pool.query(`DELETE FROM comments WHERE task_id IN (
-      SELECT t.id FROM tasks t
-      JOIN boards b ON b.id = t.board_id
-      WHERE b.name = 'github-prs-test-board'
-    )`);
-    await pool.query(`DELETE FROM context_docs WHERE task_id IN (
-      SELECT t.id FROM tasks t
-      JOIN boards b ON b.id = t.board_id
-      WHERE b.name = 'github-prs-test-board'
-    )`);
-    await pool.query(`DELETE FROM events WHERE board_id IN (
-      SELECT id FROM boards WHERE name = 'github-prs-test-board'
-    )`);
-    await pool.query(`DELETE FROM tasks WHERE board_id IN (
-      SELECT id FROM boards WHERE name = 'github-prs-test-board'
-    )`);
-    await pool.query(`DELETE FROM boards WHERE name = 'github-prs-test-board'`);
-    await applyBoardConfig(pool, BOARD_YAML);
-
-    const project = await getProject(pool, 'github-prs-test-board');
-    await createProjectIntegration(pool, project!.id, {
+    const tasksOfProject = `SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.slug = 'github-prs-test-board'`;
+    await pool.query(`DELETE FROM runs WHERE task_id IN (${tasksOfProject})`);
+    await pool.query(`DELETE FROM comments WHERE task_id IN (${tasksOfProject})`);
+    await pool.query(`DELETE FROM context_docs WHERE task_id IN (${tasksOfProject})`);
+    await pool.query(`DELETE FROM events WHERE project_id IN (SELECT id FROM projects WHERE slug = 'github-prs-test-board')`);
+    await pool.query(`DELETE FROM tasks WHERE project_id IN (SELECT id FROM projects WHERE slug = 'github-prs-test-board')`);
+    await pool.query(`DELETE FROM projects WHERE slug = 'github-prs-test-board'`);
+    const project = await createProject(pool, {
+      name: 'GitHub PRs Test Project',
+      slug: 'github-prs-test-board',
+      config: {
+        name: 'github-prs-test-board',
+        initialState: 'backlog',
+        doneState: 'done',
+        states: {
+          backlog: { transitions: ['in-progress', 'review', 'done'] },
+          'in-progress': { transitions: ['review', 'done', 'backlog'] },
+          review: { transitions: ['done', 'in-progress'] },
+          done: {},
+        },
+      },
+    });
+    await createProjectIntegration(pool, project.id, {
       provider: 'github_prs',
       config: {
         repositories: [
@@ -114,7 +140,18 @@ describe.skipIf(!DB_URL)('github prs adapter integration', () => {
 
     if (app) await app.close();
     app = Fastify();
-    await app.register(githubPrsAdapterPlugin, { pool });
+    const webhook = githubPrsAdapter.capabilities.webhooks!;
+    app.post(webhook.path, async (request, reply) => {
+      const response = await webhook.handle({
+        request: {
+          body: request.body,
+          headers: request.headers as Record<string, string | string[] | undefined>,
+          query: request.query as Record<string, string | string[] | undefined>,
+        },
+        runtime: createWebhookRuntime(pool),
+      });
+      return reply.code(response.status ?? 200).send(response.body);
+    });
     await app.ready();
 
     deliverySeq = 0;

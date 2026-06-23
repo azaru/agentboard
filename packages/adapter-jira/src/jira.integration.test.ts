@@ -4,51 +4,60 @@ import type { FastifyInstance } from 'fastify';
 import {
   createPool,
   migrate,
-  applyBoardConfig,
+  createProject,
   createProjectIntegration,
-  getProject,
+  getProjectIntegrationCredentials,
   getTaskByExternal,
+  listEnabledProjectIntegrationsByProvider,
+  addExternalComment,
+  alignExternalWorkItemState,
+  deleteExternalWorkItem,
+  listExternalWorkItems,
   listRuns,
+  moveExternalWorkItem,
+  recordExternalDelivery,
+  recordExternalWorkEvent,
+  resolveJiraProjectBoardMappings,
+  restoreExternalWorkItem,
+  upsertExternalWorkItem,
+  withTransaction,
+  type Db,
+  type WebhookRuntime,
 } from '@agentboard/core';
 import type pg from 'pg';
-import jiraAdapterPlugin from './index.js';
+import { jiraAdapter } from './index.js';
 
 const DB_URL = process.env['DATABASE_URL'];
 
-const BOARD_YAML = `
-name: jira-test-board
-initial_state: backlog
-done_state: done
-
-states:
-  backlog:
-    transitions: [in-progress, done]
-  in-progress:
-    on_enter:
-      run_workflow: implement
-    transitions: [done, backlog]
-  done: {}
-`;
-
-const LEGACY_BOARD_YAML = `
-name: jira-legacy-board
-initial_state: backlog
-done_state: done
-
-states:
-  backlog:
-    transitions: [in-progress, done]
-  in-progress:
-    transitions: [done, backlog]
-  done: {}
-
-adapters:
-  jira:
-    project: LEGACY
-    status_map:
-      "In Progress": in-progress
-      "Done": done
-`;
+function createWebhookRuntime(pool: pg.Pool, db: Db = pool): WebhookRuntime {
+  return {
+    transaction: operation => withTransaction(pool, tx => operation(createWebhookRuntime(pool, tx))),
+    credentials: {
+      get: integrationId => getProjectIntegrationCredentials(db, integrationId),
+    },
+    deliveries: {
+      record: (provider, deliveryId) => recordExternalDelivery(db, provider, deliveryId),
+    },
+    integrations: {
+      listEnabledByProvider: provider => listEnabledProjectIntegrationsByProvider(db, provider),
+    },
+    workItems: {
+      upsert: input => upsertExternalWorkItem(db, input),
+      move: input => moveExternalWorkItem(db, input),
+      alignState: input => alignExternalWorkItemState(db, input),
+      restore: input => restoreExternalWorkItem(db, input),
+      delete: input => deleteExternalWorkItem(db, input),
+      list: input => listExternalWorkItems(db, input),
+      recordEvent: input => recordExternalWorkEvent(db, input),
+    },
+    comments: {
+      addExternal: input => addExternalComment(db, input),
+    },
+    jiraBoardMappings: {
+      resolveProjectMappings: projectKey => resolveJiraProjectBoardMappings(db, projectKey),
+    },
+  };
+}
 
 describe.skipIf(!DB_URL)('jira adapter integration', () => {
   let pool: pg.Pool;
@@ -66,33 +75,35 @@ describe.skipIf(!DB_URL)('jira adapter integration', () => {
   });
 
   beforeEach(async () => {
-    // Clean up state for this board
+    // Clean up state for this project
     await pool.query(`DELETE FROM processed_webhooks WHERE provider = 'jira'`);
-    await pool.query(`DELETE FROM runs WHERE task_id IN (
-      SELECT t.id FROM tasks t
-      JOIN boards b ON b.id = t.board_id
-      WHERE b.name IN ('jira-test-board', 'jira-legacy-board')
-    )`);
-    await pool.query(`DELETE FROM comments WHERE task_id IN (
-      SELECT t.id FROM tasks t
-      JOIN boards b ON b.id = t.board_id
-      WHERE b.name IN ('jira-test-board', 'jira-legacy-board')
-    )`);
-    await pool.query(`DELETE FROM context_docs WHERE task_id IN (
-      SELECT t.id FROM tasks t
-      JOIN boards b ON b.id = t.board_id
-      WHERE b.name IN ('jira-test-board', 'jira-legacy-board')
-    )`);
-    await pool.query(`DELETE FROM events WHERE board_id IN (
-      SELECT id FROM boards WHERE name IN ('jira-test-board', 'jira-legacy-board')
-    )`);
-    await pool.query(`DELETE FROM tasks WHERE board_id IN (
-      SELECT id FROM boards WHERE name IN ('jira-test-board', 'jira-legacy-board')
-    )`);
-    await pool.query(`DELETE FROM boards WHERE name IN ('jira-test-board', 'jira-legacy-board')`);
-    await applyBoardConfig(pool, BOARD_YAML);
-    const project = await getProject(pool, 'jira-test-board');
-    await createProjectIntegration(pool, project!.id, {
+    const tasksOfProject = `SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.slug = 'jira-test-board'`;
+    await pool.query(`DELETE FROM runs WHERE task_id IN (${tasksOfProject})`);
+    await pool.query(`DELETE FROM comments WHERE task_id IN (${tasksOfProject})`);
+    await pool.query(`DELETE FROM context_docs WHERE task_id IN (${tasksOfProject})`);
+    await pool.query(`DELETE FROM events WHERE project_id IN (SELECT id FROM projects WHERE slug = 'jira-test-board')`);
+    await pool.query(`DELETE FROM tasks WHERE project_id IN (SELECT id FROM projects WHERE slug = 'jira-test-board')`);
+    await pool.query(`DELETE FROM projects WHERE slug = 'jira-test-board'`);
+    const project = await createProject(pool, {
+      name: 'Jira Test Project',
+      slug: 'jira-test-board',
+      config: {
+        name: 'jira-test-board',
+        initialState: 'backlog',
+        doneState: 'done',
+        states: {
+          backlog: { transitions: ['in-progress', 'done'] },
+          'in-progress': {
+            onEnter: {
+              runWorkflow: 'implement',
+            },
+            transitions: ['done', 'backlog'],
+          },
+          done: {},
+        },
+      },
+    });
+    await createProjectIntegration(pool, project.id, {
       provider: 'jira',
       config: {
         projectKey: 'AB',
@@ -114,11 +125,20 @@ describe.skipIf(!DB_URL)('jira adapter integration', () => {
       await app.close();
     }
     app = Fastify();
-    await app.register(jiraAdapterPlugin, { pool });
+    const webhook = jiraAdapter.capabilities.webhooks!;
+    app.post(webhook.path, async (request, reply) => {
+      const response = await webhook.handle({
+        request: {
+          body: request.body,
+          headers: request.headers as Record<string, string | string[] | undefined>,
+          query: request.query as Record<string, string | string[] | undefined>,
+        },
+        runtime: createWebhookRuntime(pool),
+      });
+      return reply.code(response.status ?? 200).send(response.body);
+    });
     await app.ready();
 
-    // Set env for secret check
-    process.env['JIRA_WEBHOOK_SECRET'] = 'test-secret';
   });
 
   function makeRequest(body: object) {
@@ -193,7 +213,7 @@ describe.skipIf(!DB_URL)('jira adapter integration', () => {
     expect(secondJson.duplicate).toBe(true);
   });
 
-  // ---- status change → moveTask → trigger policy creates a run ----
+  // ---- status change creates a trigger run ----
   it('issue_updated with mapped status change moves task and creates a run via trigger', async () => {
     // First create the task via issue_created in backlog
     await makeRequest({
@@ -364,7 +384,7 @@ describe.skipIf(!DB_URL)('jira adapter integration', () => {
     expect(res.statusCode).toBe(401);
   });
 
-  // ---- Integration secret wins over legacy env ----
+  // ---- Project integration secret ----
   it('uses the integration webhook secret when JIRA_WEBHOOK_SECRET is not set', async () => {
     const saved = process.env['JIRA_WEBHOOK_SECRET'];
     delete process.env['JIRA_WEBHOOK_SECRET'];
@@ -422,27 +442,24 @@ describe.skipIf(!DB_URL)('jira adapter integration', () => {
     expect(task!.state).toBe('in-progress');
   });
 
-  it('falls back to legacy DSL jira adapter config when no project integration matches', async () => {
-    await applyBoardConfig(pool, LEGACY_BOARD_YAML);
-
+  it('ignores webhooks when no project integration matches', async () => {
     const res = await makeRequest({
       webhookEvent: 'jira:issue_created',
       issue: {
         id: '70001',
-        key: 'LEGACY-1',
+        key: 'UNMAPPED-1',
         fields: {
-          summary: 'Legacy Jira config task',
+          summary: 'Unmapped Jira project task',
           status: { name: 'In Progress' },
-          project: { key: 'LEGACY' },
+          project: { key: 'UNMAPPED' },
           updated: '2024-01-01T00:00:00.000Z',
         },
       },
     });
 
     expect(res.statusCode).toBe(200);
-    expect(JSON.parse(res.body).action).toBe('task_created');
-    const task = await getTaskByExternal(pool, 'jira', 'LEGACY-1');
-    expect(task).not.toBeNull();
-    expect(task!.state).toBe('in-progress');
+    expect(JSON.parse(res.body)).toMatchObject({ ok: true, action: 'ignored', reason: 'no_project' });
+    const task = await getTaskByExternal(pool, 'jira', 'UNMAPPED-1');
+    expect(task).toBeNull();
   });
 });
