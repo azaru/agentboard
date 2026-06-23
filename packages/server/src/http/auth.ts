@@ -24,6 +24,7 @@ const ALLOWED: Record<string, Role[]> = {
   'projects:get': ['admin', 'worker', 'adapter'],
   'projects:integrations:list': ['admin', 'worker', 'adapter'],
   'projects:integrations:create': ['admin'],
+  'projects:integrations:discover': ['admin'],
   'projects:integrations:update': ['admin'],
   'projects:integrations:sync': ['admin'],
   'projects:tasks:create': ['admin', 'adapter'],

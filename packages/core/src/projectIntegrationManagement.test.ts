@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createProjectIntegrationSettings,
+  discoverProjectIntegrationSettings,
   type Db,
 } from './index.js';
 
@@ -92,5 +93,142 @@ describe('project integration management use cases', () => {
         JSON.stringify({ projectKey: 'AB', discovered: true }),
       ])
     );
+  });
+
+  it('discovers project integration settings without persisting and suggests Jira mappings', async () => {
+    const now = new Date('2026-06-23T10:00:00Z');
+    const discoverConfig = vi.fn(async () => ({
+      projectKey: 'AB',
+      availableStatuses: ['Backlog', 'Clarify Business', 'In Progress', 'Review', 'Done', 'Blocked'],
+      statusOrder: ['Backlog', 'Clarify Business', 'In Progress', 'Review', 'Done', 'Blocked'],
+      statusMap: {},
+      stateMap: {},
+    }));
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes('FROM projects')) {
+        return {
+          rows: [{
+            id: 'project-id',
+            organization_id: 'org-id',
+            name: 'Project',
+            slug: 'project',
+            template_key: 'software-team',
+            config: {
+              name: 'project',
+              initialState: 'intake',
+              doneState: 'done',
+              states: {
+                intake: {},
+                'clarify-business': {},
+                'clarify-technical': {},
+                'ready-to-develop': {},
+                'in-progress': {},
+                review: {},
+                done: {},
+              },
+            },
+            config_yaml: '',
+            created_at: now,
+            updated_at: now,
+          }],
+        };
+      }
+
+      throw new Error(`Unexpected query: ${sql}`);
+    });
+    const db = { query } as unknown as Db;
+
+    const result = await discoverProjectIntegrationSettings(db, {
+      projectId: 'project',
+      provider: 'jira',
+      config: { projectKey: 'AB' },
+      credentials: { apiToken: 'secret' },
+      discoverCapabilityForProvider: () => ({ discoverConfig }),
+    });
+
+    expect(discoverConfig).toHaveBeenCalledWith({
+      config: { projectKey: 'AB' },
+      credentials: { apiToken: 'secret' },
+    });
+    expect(result.config.statusMap).toEqual({
+      Backlog: 'intake',
+      'Clarify Business': 'clarify-business',
+      'In Progress': 'in-progress',
+      Review: 'review',
+      Done: 'done',
+    });
+    expect(result.config.stateMap).toEqual(result.config.statusMap);
+    expect(result.warnings).toEqual([
+      "jira status 'Blocked' is not mapped to a project workflow state",
+    ]);
+    expect(query).not.toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO project_integrations'),
+      expect.anything(),
+    );
+    expect(query).not.toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO events'),
+      expect.anything(),
+    );
+  });
+
+  it('suggests GitHub PR mappings against the project workflow', async () => {
+    const now = new Date('2026-06-23T10:00:00Z');
+    const discoverConfig = vi.fn(async () => ({
+      repositories: [
+        {
+          repository: 'acme/api',
+          title: 'api',
+          stateMap: { opened: 'custom-review' },
+        },
+      ],
+    }));
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes('FROM projects')) {
+        return {
+          rows: [{
+            id: 'project-id',
+            organization_id: 'org-id',
+            name: 'Project',
+            slug: 'project',
+            template_key: 'software-team',
+            config: {
+              name: 'project',
+              initialState: 'intake',
+              doneState: 'done',
+              states: {
+                intake: {},
+                'in-progress': {},
+                review: {},
+                done: {},
+              },
+            },
+            config_yaml: '',
+            created_at: now,
+            updated_at: now,
+          }],
+        };
+      }
+
+      throw new Error(`Unexpected query: ${sql}`);
+    });
+    const db = { query } as unknown as Db;
+
+    const result = await discoverProjectIntegrationSettings(db, {
+      projectId: 'project',
+      provider: 'github_prs',
+      config: { repositories: [{ repository: 'acme/api' }] },
+      discoverCapabilityForProvider: () => ({ discoverConfig }),
+    });
+
+    expect((result.config.repositories as Array<{ stateMap: Record<string, string> }>)[0]!.stateMap).toEqual({
+      opened: 'custom-review',
+      reopened: 'review',
+      ready_for_review: 'review',
+      merged: 'done',
+      closed: 'done',
+    });
+    expect(result.warnings).toEqual([
+      "github_prs repository 'acme/api' action 'opened' maps to missing project workflow state 'custom-review'",
+    ]);
   });
 });

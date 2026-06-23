@@ -62,13 +62,93 @@ export interface WorkflowStateDefinition {
   onEnter?: { mode?: string };
 }
 
+export interface WorkflowConfigSummary {
+  name?: string;
+  initialState?: string;
+  doneState?: string;
+  states: Record<string, WorkflowStateDefinition>;
+}
+
 export interface ProjectSummary {
   id: string;
+  organizationId?: string;
   slug: string;
   name: string;
-  config: {
-    states: Record<string, WorkflowStateDefinition>;
-  };
+  templateKey?: string | null;
+  config: WorkflowConfigSummary;
+  configYaml?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ProjectTemplate {
+  key: string;
+  name: string;
+  description: string;
+  defaultConfig: WorkflowConfigSummary;
+}
+
+export interface ProjectCreateInput {
+  name: string;
+  slug?: string;
+  templateKey?: string;
+  integrations?: ProjectIntegrationCreateInput[];
+}
+
+export interface ProjectCreateResponse {
+  project: ProjectSummary;
+  integrations: ProjectIntegration[];
+}
+
+export interface AdapterProviderSummary {
+  provider: string;
+  displayName: string;
+  kind: string;
+  supportsProjectIntegration: boolean;
+  capabilities: string[];
+}
+
+export interface ProjectIntegration {
+  id: string;
+  projectId: string;
+  provider: string;
+  name: string;
+  config: Record<string, unknown>;
+  credentialsRef?: string | null;
+  hasCredentials: boolean;
+  enabled: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ProjectIntegrationCreateInput {
+  provider: string;
+  name?: string;
+  config?: Record<string, unknown>;
+  credentialsRef?: string;
+  credentials?: Record<string, unknown>;
+  enabled?: boolean;
+  discover?: boolean;
+}
+
+export interface ProjectIntegrationDiscoverInput {
+  provider: string;
+  config?: Record<string, unknown>;
+  credentials?: Record<string, unknown> | null;
+}
+
+export interface ProjectIntegrationDiscoveryResult {
+  provider: string;
+  config: Record<string, unknown>;
+  warnings: string[];
+}
+
+export interface ProjectIntegrationUpdateInput {
+  name?: string;
+  config?: Record<string, unknown>;
+  credentialsRef?: string | null;
+  credentials?: Record<string, unknown> | null;
+  enabled?: boolean;
 }
 
 export interface ListTasksFilter {

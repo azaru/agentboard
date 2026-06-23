@@ -47,17 +47,43 @@
     <!-- Setup -->
     <div id="setup-panel" class="panel">
       <div id="setup-error" style="display:none"></div>
-      <div class="form-grid">
-        <label>
-          <span>name</span>
-          <input id="project-name-input" type="text" placeholder="Software Team">
-        </label>
-        <label>
-          <span>template</span>
-          <select id="project-template-select"></select>
-        </label>
+      <div class="wizard-shell">
+        <div id="onboarding-steps" class="wizard-steps"></div>
+
+        <section class="wizard-step-panel active" data-step="0">
+          <div class="form-grid">
+            <label>
+              <span>project name</span>
+              <input id="project-name-input" type="text" placeholder="Software Team">
+            </label>
+            <label>
+              <span>template</span>
+              <select id="project-template-select"></select>
+            </label>
+          </div>
+        </section>
+
+        <section class="wizard-step-panel" data-step="1">
+          <div id="onboarding-provider-choices" class="provider-choice-grid"></div>
+        </section>
+
+        <section class="wizard-step-panel" data-step="2">
+          <div id="onboarding-connect-cards" class="wizard-connect-grid"></div>
+        </section>
+
+        <section class="wizard-step-panel" data-step="3">
+          <div id="onboarding-review" class="review-grid"></div>
+        </section>
+
+        <section class="wizard-step-panel" data-step="4">
+          <div id="onboarding-activation" class="activation-list"></div>
+        </section>
+
+        <div class="wizard-actions">
+          <button id="onboarding-back" type="button">Back</button>
+          <button id="onboarding-next" type="button">Next</button>
+        </div>
       </div>
-      <button id="project-create">Create Project</button>
     </div>
 
     <!-- Integrations -->

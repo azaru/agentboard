@@ -11,8 +11,17 @@ import type {
   FinishRunPayload,
   ListTasksFilter,
   PendingRun,
+  AdapterProviderSummary,
+  ProjectCreateInput,
+  ProjectCreateResponse,
+  ProjectIntegration,
+  ProjectIntegrationCreateInput,
+  ProjectIntegrationDiscoverInput,
+  ProjectIntegrationDiscoveryResult,
+  ProjectIntegrationUpdateInput,
   ProjectTaskDetail,
   ProjectSummary,
+  ProjectTemplate,
   RunEvidenceSnapshot,
   RunEvidenceSummary,
   RunDetail,
@@ -108,6 +117,67 @@ export class AgentBoardApiClient {
     return { started: true };
   }
 
+  async listProjectTemplates(): Promise<ProjectTemplate[]> {
+    const { status, body } = await this.request<ProjectTemplate[]>(
+      'GET',
+      '/v1/project-templates',
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to list project templates: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async listAdapterProviders(): Promise<AdapterProviderSummary[]> {
+    const { status, body } = await this.request<AdapterProviderSummary[]>(
+      'GET',
+      '/v1/adapter-providers',
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to list adapter providers: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async listProjects(): Promise<ProjectSummary[]> {
+    const { status, body } = await this.request<ProjectSummary[]>(
+      'GET',
+      '/v1/projects',
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to list projects: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async createProject(input: ProjectCreateInput): Promise<ProjectCreateResponse> {
+    const { status, body } = await this.request<ProjectCreateResponse>(
+      'POST',
+      '/v1/projects',
+      input,
+    );
+    if (status !== 201) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to create project: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
   async getProject(projectIdOrSlug: string): Promise<ProjectSummary> {
     const { status, body } = await this.request<ProjectSummary>(
       'GET',
@@ -118,6 +188,94 @@ export class AgentBoardApiClient {
         status,
         body,
         `Failed to get project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async listProjectIntegrations(projectIdOrSlug: string): Promise<ProjectIntegration[]> {
+    const { status, body } = await this.request<ProjectIntegration[]>(
+      'GET',
+      projectIntegrationsPath(projectIdOrSlug),
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to list integrations for project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async createProjectIntegration(
+    projectIdOrSlug: string,
+    input: ProjectIntegrationCreateInput,
+  ): Promise<ProjectIntegration> {
+    const { status, body } = await this.request<ProjectIntegration>(
+      'POST',
+      projectIntegrationsPath(projectIdOrSlug),
+      input,
+    );
+    if (status !== 201) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to create integration for project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async discoverProjectIntegrationSettings(
+    projectIdOrSlug: string,
+    input: ProjectIntegrationDiscoverInput,
+  ): Promise<ProjectIntegrationDiscoveryResult> {
+    const { status, body } = await this.request<ProjectIntegrationDiscoveryResult>(
+      'POST',
+      `${projectIntegrationsPath(projectIdOrSlug)}/discover`,
+      input,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to discover integration settings for project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async updateProjectIntegration(
+    projectIdOrSlug: string,
+    integrationId: string,
+    input: ProjectIntegrationUpdateInput,
+  ): Promise<ProjectIntegration> {
+    const { status, body } = await this.request<ProjectIntegration>(
+      'PATCH',
+      `${projectIntegrationsPath(projectIdOrSlug)}/${encodeURIComponent(integrationId)}`,
+      input,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to update integration ${integrationId} for project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async syncProjectIntegration(projectIdOrSlug: string, integrationId: string): Promise<unknown> {
+    const { status, body } = await this.request<unknown>(
+      'POST',
+      `${projectIntegrationsPath(projectIdOrSlug)}/${encodeURIComponent(integrationId)}/sync`,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to sync integration ${integrationId} for project ${projectIdOrSlug}: HTTP ${status}`,
       );
     }
     return body;
@@ -522,6 +680,10 @@ function taskListQuery(filter: ListTasksFilter): string {
 
 function projectTaskPath(projectIdOrSlug: string, taskKey: string): string {
   return `/v1/projects/${encodeURIComponent(projectIdOrSlug)}/tasks/${encodeURIComponent(taskKey)}`;
+}
+
+function projectIntegrationsPath(projectIdOrSlug: string): string {
+  return `/v1/projects/${encodeURIComponent(projectIdOrSlug)}/integrations`;
 }
 
 function taskListParams(filter: ListTasksFilter): URLSearchParams {

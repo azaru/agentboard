@@ -203,9 +203,12 @@ export {
 
 export {
   createProjectIntegrationSettings,
+  discoverProjectIntegrationSettings,
   listProjectIntegrationSettings,
   updateProjectIntegrationSettings,
   type ProjectIntegrationCreateInput,
+  type ProjectIntegrationDiscoverInput,
+  type ProjectIntegrationDiscoveryResult,
   type ProjectIntegrationManagementInput,
   type ProjectIntegrationUpdateInput,
 } from './application/projectIntegrationManagement.js';

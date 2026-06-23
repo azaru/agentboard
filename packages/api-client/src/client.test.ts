@@ -136,6 +136,83 @@ describe('AgentBoardApiClient task queue contract', () => {
     });
   });
 
+  it('uses project setup and integration administration endpoints', async () => {
+    const integration = {
+      id: 'integration-1',
+      projectId: 'project-1',
+      provider: 'jira',
+      name: 'jira',
+      config: { projectKey: 'AB' },
+      hasCredentials: true,
+      enabled: true,
+    };
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse(200, [{ key: 'software-team', name: 'Software Team', description: '', defaultConfig: { states: {} } }]))
+      .mockResolvedValueOnce(jsonResponse(200, [{ provider: 'jira', displayName: 'Jira', kind: 'work_items', supportsProjectIntegration: true, capabilities: ['discover'] }]))
+      .mockResolvedValueOnce(jsonResponse(200, []))
+      .mockResolvedValueOnce(jsonResponse(201, { project: { id: 'project-1', slug: 'api', name: 'API', config: { states: {} } }, integrations: [] }))
+      .mockResolvedValueOnce(jsonResponse(200, [integration]))
+      .mockResolvedValueOnce(jsonResponse(200, { provider: 'jira', config: { projectKey: 'AB', statusMap: { Backlog: 'intake' } }, warnings: [] }))
+      .mockResolvedValueOnce(jsonResponse(201, integration))
+      .mockResolvedValueOnce(jsonResponse(200, { ...integration, enabled: false }))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true, provider: 'jira' }));
+    const client = new AgentBoardApiClient('http://agentboard.test', 'test-token');
+
+    await client.listProjectTemplates();
+    await client.listAdapterProviders();
+    await client.listProjects();
+    await client.createProject({ name: 'API', templateKey: 'software-team' });
+    await client.listProjectIntegrations('api project');
+    await client.discoverProjectIntegrationSettings('api project', {
+      provider: 'jira',
+      config: { projectKey: 'AB' },
+      credentials: { apiToken: 'secret' },
+    });
+    await client.createProjectIntegration('api project', {
+      provider: 'jira',
+      config: { projectKey: 'AB' },
+      credentials: { apiToken: 'secret' },
+    });
+    await client.updateProjectIntegration('api project', 'integration-1', { enabled: false });
+    await client.syncProjectIntegration('api project', 'integration-1');
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'http://agentboard.test/v1/project-templates',
+      'http://agentboard.test/v1/adapter-providers',
+      'http://agentboard.test/v1/projects',
+      'http://agentboard.test/v1/projects',
+      'http://agentboard.test/v1/projects/api%20project/integrations',
+      'http://agentboard.test/v1/projects/api%20project/integrations/discover',
+      'http://agentboard.test/v1/projects/api%20project/integrations',
+      'http://agentboard.test/v1/projects/api%20project/integrations/integration-1',
+      'http://agentboard.test/v1/projects/api%20project/integrations/integration-1/sync',
+    ]);
+    expect(JSON.parse(String(fetchMock.mock.calls[5]![1]?.body))).toEqual({
+      provider: 'jira',
+      config: { projectKey: 'AB' },
+      credentials: { apiToken: 'secret' },
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[7]![1]?.body))).toEqual({ enabled: false });
+  });
+
+  it('throws typed API errors from integration discovery failures', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse(422, { error: { code: 'validation_failed', message: 'jira discovery requires projectKey' } }),
+    );
+    const client = new AgentBoardApiClient('http://agentboard.test');
+
+    await expect(client.discoverProjectIntegrationSettings('api-project', {
+      provider: 'jira',
+      config: {},
+    })).rejects.toMatchObject({
+      status: 422,
+      apiError: {
+        code: 'validation_failed',
+        message: 'jira discovery requires projectKey',
+      },
+    });
+  });
+
   it('throws typed API errors from error envelopes', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       jsonResponse(404, { error: { code: 'not_found', message: 'Project not found' } }),

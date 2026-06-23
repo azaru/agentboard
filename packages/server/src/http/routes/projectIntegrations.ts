@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import {
   createProjectIntegrationSettings,
+  discoverProjectIntegrationSettings,
   listProjectIntegrationSettings,
   syncProjectIntegration,
   updateProjectIntegrationSettings,
@@ -61,6 +62,28 @@ export function registerProjectIntegrationRoutes(
         discoverCapabilityForProvider: provider => getAdapter(provider)?.capabilities.discover,
       });
       return reply.code(201).send(integration);
+    } catch (e) {
+      return mapError(e, reply);
+    }
+  });
+
+  app.post('/v1/projects/:id/integrations/discover', { preHandler: auth('projects:integrations:discover') }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = req.body as {
+      provider?: unknown;
+      config?: unknown;
+      credentials?: unknown;
+    };
+    if (typeof body?.provider !== 'string') return err(reply, 400, 'bad_request', 'provider is required');
+
+    try {
+      return await discoverProjectIntegrationSettings(pool, {
+        projectId: id,
+        provider: body.provider,
+        config: asRecord(body.config),
+        credentials: parseCredentials(body, true),
+        discoverCapabilityForProvider: provider => getAdapter(provider)?.capabilities.discover,
+      });
     } catch (e) {
       return mapError(e, reply);
     }

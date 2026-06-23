@@ -576,6 +576,86 @@ describe.skipIf(!DB_URL)('server integration', () => {
     expect(patched.credentials).toBeUndefined();
   });
 
+  it('POST project integration discovery suggests mappings without persisting credentials or integrations', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const href = String(url);
+      if (href.endsWith('/rest/api/3/project/AB')) {
+        return new Response(JSON.stringify({
+          id: '10000',
+          key: 'AB',
+          name: 'AgentBoard',
+          self: 'https://jira.example.test/rest/api/3/project/AB',
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (href.endsWith('/rest/api/3/project/AB/statuses')) {
+        return new Response(JSON.stringify([
+          { statuses: [{ name: 'Backlog' }, { name: 'Review' }] },
+          { statuses: [{ name: 'Done' }, { name: 'Blocked' }] },
+        ]), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    const beforeListRes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectId}/integrations`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    const beforeIntegrations = JSON.parse(beforeListRes.body);
+
+    const forbiddenRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/integrations/discover`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        provider: 'jira',
+        config: { projectKey: 'AB' },
+        credentials: {
+          baseUrl: 'https://jira.example.test',
+          email: 'agent@example.test',
+          apiToken: 'jira-token',
+        },
+      }),
+    });
+    expect(forbiddenRes.statusCode).toBe(403);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/integrations/discover`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        provider: 'jira',
+        config: { projectKey: 'AB' },
+        credentials: {
+          baseUrl: 'https://jira.example.test',
+          email: 'agent@example.test',
+          apiToken: 'jira-token',
+          webhookSecret: 'jira-secret',
+        },
+      }),
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const body = JSON.parse(res.body);
+    expect(body.provider).toBe('jira');
+    expect(body.config.statusMap).toEqual({
+      Backlog: 'intake',
+      Review: 'review',
+      Done: 'done',
+    });
+    expect(body.warnings).toEqual([
+      "jira status 'Blocked' is not mapped to a project workflow state",
+    ]);
+    expect(body.credentials).toBeUndefined();
+
+    const afterListRes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectId}/integrations`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(JSON.parse(afterListRes.body)).toHaveLength(beforeIntegrations.length);
+  });
+
   it('POST project integration can discover Jira project metadata and statuses', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       const href = String(url);

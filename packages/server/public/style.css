@@ -233,6 +233,121 @@ input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); }
   grid-column: span 2;
 }
 
+.wizard-shell {
+  max-width: 1180px;
+}
+
+.wizard-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.wizard-step-dot {
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  padding: 3px 8px;
+  border-radius: 3px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.wizard-step-dot.active {
+  color: var(--text-bright);
+  border-color: var(--accent);
+}
+
+.wizard-step-dot.done {
+  color: var(--status-succeeded-fg);
+}
+
+.wizard-step-panel {
+  display: none;
+}
+
+.wizard-step-panel.active {
+  display: block;
+}
+
+.wizard-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.provider-choice-grid,
+.wizard-connect-grid,
+.review-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.provider-choice,
+.wizard-provider-card,
+.review-card {
+  border: 1px solid var(--border);
+  background: var(--bg2);
+  border-radius: 4px;
+  padding: 8px;
+}
+
+.provider-choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 8px;
+  align-items: center;
+  cursor: pointer;
+}
+
+.provider-choice .mono-dim {
+  grid-column: 2;
+  font-size: 10px;
+}
+
+.review-card pre {
+  margin-top: 8px;
+  max-height: 280px;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 8px;
+  color: var(--text);
+  font-size: 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.warning-list {
+  color: var(--status-waiting-fg);
+  font-size: 10px;
+  padding-left: 16px;
+}
+
+.ok-msg {
+  color: var(--status-succeeded-fg);
+  font-size: 11px;
+  padding: 4px 0;
+}
+
+.activation-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.activation-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg2);
+  border-radius: 3px;
+  padding: 6px 8px;
+}
+
 .integration-row {
   border: 1px solid var(--border);
   background: var(--bg2);
@@ -255,6 +370,14 @@ input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); }
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.integration-advanced {
+  display: none;
+}
+
+.integration-advanced.open {
+  display: block;
 }
 
 .integration-result {
@@ -377,6 +500,38 @@ a:hover { text-decoration: underline; }
 
 @media (max-width: 900px) {
   .memory-layout { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 760px) {
+  #header {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  #project-area,
+  #token-area {
+    min-width: 0;
+    width: 100%;
+  }
+
+  #token-area {
+    margin-left: 0;
+  }
+
+  #project-selector,
+  #token-input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .form-grid,
+  .form-grid.compact {
+    grid-template-columns: 1fr;
+  }
+
+  .form-grid label:has(textarea) {
+    grid-column: span 1;
+  }
 }
 
 /* ── Tasks / Queues workflow ── */
