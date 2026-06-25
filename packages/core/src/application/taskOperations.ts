@@ -107,16 +107,16 @@ export async function moveTaskInProject(
 
 export async function claimProjectTaskWork(
   db: Db,
-  input: ProjectTaskRef & { worker: string; ttlSeconds?: number },
+  input: ProjectTaskRef & { worker: string; ttlSeconds?: number; source?: string },
 ): Promise<Task> {
-  return claimProjectTask(db, input, input.worker, input.ttlSeconds);
+  return claimProjectTask(db, input, input.worker, input.ttlSeconds, input.source);
 }
 
 export async function claimNextTaskInProject(
   db: Db,
-  input: { projectId: string; state: string; worker: string; ttlSeconds?: number },
+  input: { projectId: string; state: string; worker: string; ttlSeconds?: number; source?: string },
 ): Promise<Task | null> {
-  return claimNextProjectTask(db, input.projectId, input.state, input.worker, input.ttlSeconds);
+  return claimNextProjectTask(db, input.projectId, input.state, input.worker, input.ttlSeconds, input.source);
 }
 
 export async function releaseProjectTaskWork(

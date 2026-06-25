@@ -42,7 +42,17 @@ export interface ProjectIntegration {
   updatedAt: Date;
 }
 
-export type AgentExecutorType = 'remote_worker' | 'managed';
+export type AgentExecutorType = 'remote_worker';
+
+export type AgentProfileCapability =
+  | 'clarify'
+  | 'implement'
+  | 'bugfix'
+  | 'feature'
+  | 'refactor'
+  | 'test'
+  | 'documentation'
+  | 'review';
 
 export interface AgentProfile {
   id: string;
@@ -50,6 +60,7 @@ export interface AgentProfile {
   key: string;
   name: string;
   capability: string;
+  capabilities: AgentProfileCapability[];
   executorType: AgentExecutorType;
   executorKey: string;
   executorConfig: Record<string, unknown>;
@@ -65,11 +76,26 @@ export interface AgentProfileSnapshot {
   key: string;
   name: string;
   capability: string;
+  capabilities: AgentProfileCapability[];
   executorType: AgentExecutorType;
   executorKey: string;
   executorConfig: Record<string, unknown>;
   promptTemplate: string;
   modelConfig: Record<string, unknown>;
+}
+
+export interface RunUsage {
+  tokens?: {
+    input?: number;
+    output?: number;
+    total?: number;
+  };
+  cost?: {
+    amount: number;
+    currency: string;
+  };
+  latencyMs?: number;
+  source?: string;
 }
 
 export interface EnabledProjectIntegration extends ProjectIntegration {
@@ -169,6 +195,31 @@ export interface ClaimedCommentMirrorJob extends CommentMirrorJob {
   task: Task;
 }
 
+export type PrOpenJobStatus = 'pending' | 'running' | 'succeeded' | 'failed';
+
+export interface PrOpenJob {
+  id: string;
+  provider: string;
+  integrationId: string;
+  projectId: string;
+  taskId: string;
+  runId: string | null;
+  repository: string;
+  headBranch: string;
+  headSha: string;
+  baseBranch: string;
+  title: string;
+  body: string;
+  status: PrOpenJobStatus;
+  attempts: number;
+  nextAttemptAt: Date;
+  lastError: string | null;
+  externalPrNumber: number | null;
+  externalPrUrl: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface DocumentationDocument {
   id: string;
   projectId: string;
@@ -218,7 +269,30 @@ export interface ContextEvidence {
   url?: string;
   content: string;
   score?: number;
+  rawScore?: number;
+  normalizedScore?: number;
+  scoreReasons?: string[];
   metadata?: Record<string, unknown>;
+}
+
+export interface VerificationCheck {
+  id?: string;
+  name: string;
+  passed: boolean;
+  status?: 'passed' | 'failed' | 'skipped';
+  type?: 'command' | 'test' | 'manual';
+  details?: string;
+}
+
+export interface RunVerificationResult {
+  passed: boolean;
+  command?: string;
+  exitCode?: number;
+  timedOut?: boolean;
+  stdoutTail?: string;
+  stderrTail?: string;
+  durationMs?: number;
+  checks?: VerificationCheck[];
 }
 
 export type DocumentationPublishJobStatus = 'pending' | 'running' | 'succeeded' | 'failed';

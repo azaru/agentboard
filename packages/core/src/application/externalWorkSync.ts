@@ -4,6 +4,7 @@ import {
 import { appendEvent } from '../events.js';
 import {
   createTaskForProject,
+  getProjectTask,
   getTaskByExternal,
   listTasks,
   markTaskExternalDeleted,
@@ -129,6 +130,110 @@ export async function moveExternalWorkItem(
 
   const moved = await moveProjectTask(db, input.scope.projectId, task.key, input.to, input.actor);
   return { task: moved, action: existing ? 'moved' : 'created' };
+}
+
+// Move a task identified by its project-local key (not by external id). Used when
+// an agent-opened PR carries an `agentboard/<taskKey>-<runId>` head branch: the
+// originating task may belong to another provider (e.g. Jira), so we move it by
+// key instead of creating a duplicate github_prs work item.
+export async function moveExternalWorkItemByKey(
+  db: Db,
+  input: {
+    scope: Pick<ExternalWorkScope, 'projectId'>;
+    taskKey: string;
+    to: string;
+    actor: string;
+  }
+): Promise<{ task: Task | null; action: 'moved' | 'unchanged' | 'task_not_found' }> {
+  const task = await getProjectTask(db, { projectId: input.scope.projectId, taskKey: input.taskKey });
+  if (!task) return { task: null, action: 'task_not_found' };
+  if (task.state === input.to) return { task, action: 'unchanged' };
+  try {
+    const moved = await moveProjectTask(db, input.scope.projectId, task.key, input.to, input.actor);
+    return { task: moved, action: 'moved' };
+  } catch (err: unknown) {
+    if (err instanceof InvalidTransitionError) return { task, action: 'unchanged' };
+    throw err;
+  }
+}
+
+export async function getExternalWorkItemVerificationGate(
+  db: Db,
+  input: {
+    scope: Pick<ExternalWorkScope, 'projectId'>;
+    taskKey: string;
+    runIdPrefix?: string | null;
+  }
+): Promise<{
+  task: Task | null;
+  passed: boolean;
+  reason: 'task_not_found' | 'missing_verification' | 'missing_run_verification' | 'verify_failed' | null;
+  lastEventType: 'workflow.verify_passed' | 'workflow.verify_failed' | null;
+}> {
+  const task = await getProjectTask(db, {
+    projectId: input.scope.projectId,
+    taskKey: input.taskKey,
+  });
+  if (!task) {
+    return {
+      task: null,
+      passed: false,
+      reason: 'task_not_found',
+      lastEventType: null,
+    };
+  }
+
+  const runPrefix = input.runIdPrefix?.trim();
+  const latest = runPrefix
+    ? await db.query<{ type: 'workflow.verify_passed' | 'workflow.verify_failed' }>(
+      `SELECT e.type
+       FROM events e
+       WHERE e.project_id = $1
+         AND e.task_id = $2
+         AND e.type IN ('workflow.verify_passed', 'workflow.verify_failed')
+         AND (
+           e.run_id IN (
+             SELECT r.id
+             FROM runs r
+             WHERE r.task_id = $2
+               AND replace(r.id::text, '-', '') LIKE $3
+           )
+           OR e.payload->>'runIdPrefix' = $4
+         )
+       ORDER BY e.id DESC
+       LIMIT 1`,
+      [input.scope.projectId, task.id, `${runPrefix}%`, runPrefix]
+    )
+    : await db.query<{ type: 'workflow.verify_passed' | 'workflow.verify_failed' }>(
+      `SELECT type
+       FROM events
+       WHERE project_id = $1
+         AND task_id = $2
+         AND type IN ('workflow.verify_passed', 'workflow.verify_failed')
+       ORDER BY id DESC
+       LIMIT 1`,
+      [input.scope.projectId, task.id]
+    );
+  const lastEventType = latest.rows[0]?.type ?? null;
+  if (lastEventType === 'workflow.verify_passed') {
+    return {
+      task,
+      passed: true,
+      reason: null,
+      lastEventType,
+    };
+  }
+
+  return {
+    task,
+    passed: false,
+    reason: lastEventType === 'workflow.verify_failed'
+      ? 'verify_failed'
+      : runPrefix
+        ? 'missing_run_verification'
+        : 'missing_verification',
+    lastEventType,
+  };
 }
 
 export async function alignExternalWorkItemState(

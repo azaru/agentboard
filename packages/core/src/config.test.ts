@@ -106,6 +106,35 @@ describe('parseConfig', () => {
     expect(result.errors.some(e => e.startsWith('YAML parse error'))).toBe(true);
   });
 
+  it('parses declarative agent profile routing', () => {
+    const result = parseConfig(`
+name: routed
+initial_state: ready
+done_state: done
+states:
+  ready:
+    on_enter:
+      run_workflow: implement
+      agent_profile: codex-cli
+      agent_profile_routing:
+        fallback_agent_profile: codex-cli
+        rules:
+          - task_type: bug
+            agent_profile: claude-code
+          - task_types: [feature, enhancement]
+            agent_profile: cursor-cli
+  done: {}
+`);
+    expect(result.valid).toBe(true);
+    expect(result.config?.states.ready?.onEnter?.agentProfileRouting).toEqual({
+      fallbackAgentProfile: 'codex-cli',
+      rules: [
+        { taskType: 'bug', taskTypes: undefined, agentProfile: 'claude-code' },
+        { taskType: undefined, taskTypes: ['feature', 'enhancement'], agentProfile: 'cursor-cli' },
+      ],
+    });
+  });
+
   it('errors on unknown top-level key (typo protection)', () => {
     const result = parseConfig(`
 name: test
@@ -136,6 +165,222 @@ states:
 `);
     expect(result.valid).toBe(false);
     expect(result.errors.some(e => e.includes('actions') || e.includes('Invalid'))).toBe(true);
+  });
+
+  it('parses artifact.validate with acceptance artifacts', () => {
+    const result = parseConfig(`
+name: test
+initial_state: start
+done_state: done
+states:
+  start:
+    on_run_finished:
+      actions:
+        - type: artifact.validate
+          required: [tech-spec.md, acceptance.json]
+          acceptance: [acceptance.json]
+    transitions: [done]
+  done: {}
+`);
+    expect(result.valid).toBe(true);
+    expect(result.config?.states.start?.onRunFinished?.actions?.[0]).toEqual({
+      type: 'artifact.validate',
+      required: ['tech-spec.md', 'acceptance.json'],
+      acceptance: ['acceptance.json'],
+    });
+  });
+
+  it('parses decision.check block mode while keeping warn as the default', () => {
+    const legacy = parseConfig(`
+name: test
+initial_state: start
+done_state: done
+states:
+  start:
+    on_enter:
+      actions:
+        - type: decision.check
+          areas: [security]
+    transitions: [done]
+  done: {}
+`);
+    expect(legacy.valid).toBe(true);
+    expect(legacy.config?.states.start?.onEnter?.actions?.[0]).toEqual({
+      type: 'decision.check',
+      areas: ['security'],
+    });
+
+    const blocking = parseConfig(`
+name: test
+initial_state: start
+done_state: done
+states:
+  start:
+    on_enter:
+      actions:
+        - type: decision.check
+          mode: block
+          areas: [security]
+    transitions: [done]
+  done: {}
+`);
+    expect(blocking.valid).toBe(true);
+    expect(blocking.config?.states.start?.onEnter?.actions?.[0]).toEqual({
+      type: 'decision.check',
+      mode: 'block',
+      areas: ['security'],
+    });
+  });
+
+  it('rejects blocking decision.check without areas', () => {
+    const result = parseConfig(`
+name: test
+initial_state: start
+done_state: done
+states:
+  start:
+    on_enter:
+      actions:
+        - type: decision.check
+          mode: block
+    transitions: [done]
+  done: {}
+`);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(e => e.includes('decision.check') && e.includes('requires at least one area'))).toBe(true);
+  });
+
+  it('rejects unknown keys in artifact.validate actions', () => {
+    const result = parseConfig(`
+name: test
+initial_state: start
+done_state: done
+states:
+  start:
+    on_run_finished:
+      actions:
+        - type: artifact.validate
+          required: [tech-spec.md]
+          unknown_key: true
+    transitions: [done]
+  done: {}
+`);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(e => e.includes('unknown_key') || e.includes('Unrecognized'))).toBe(true);
+  });
+
+  it('parses artifact.verify actions', () => {
+    const result = parseConfig(`
+name: test
+initial_state: start
+done_state: done
+states:
+  start:
+    on_run_finished:
+      actions:
+        - type: artifact.verify
+          required: false
+          acceptance: acceptance.json
+    transitions: [done]
+  done: {}
+`);
+    expect(result.valid).toBe(true);
+    expect(result.config?.states.start?.onRunFinished?.actions?.[0]).toEqual({
+      type: 'artifact.verify',
+      required: false,
+      acceptance: 'acceptance.json',
+    });
+  });
+
+  it('rejects unknown keys in artifact.verify actions', () => {
+    const result = parseConfig(`
+name: test
+initial_state: start
+done_state: done
+states:
+  start:
+    on_run_finished:
+      actions:
+        - type: artifact.verify
+          unknown_key: true
+    transitions: [done]
+  done: {}
+`);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(e => e.includes('unknown_key') || e.includes('Unrecognized'))).toBe(true);
+  });
+
+  it('parses repair config to camelCase', () => {
+    const result = parseConfig(`
+name: test
+initial_state: start
+done_state: done
+states:
+  start:
+    repair:
+      enabled: true
+      max_attempts: 2
+      agent_profile: repair-agent
+    transitions: [done]
+  done: {}
+`);
+    expect(result.valid).toBe(true);
+    expect(result.config?.states.start?.repair).toEqual({
+      enabled: true,
+      maxAttempts: 2,
+      agentProfile: 'repair-agent',
+    });
+  });
+
+  it('rejects repair max_attempts 0', () => {
+    const result = parseConfig(`
+name: test
+initial_state: start
+done_state: done
+states:
+  start:
+    repair:
+      enabled: true
+      max_attempts: 0
+    transitions: [done]
+  done: {}
+`);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(e => e.includes('max_attempts'))).toBe(true);
+  });
+
+  it('rejects repair max_attempts -1', () => {
+    const result = parseConfig(`
+name: test
+initial_state: start
+done_state: done
+states:
+  start:
+    repair:
+      enabled: true
+      max_attempts: -1
+    transitions: [done]
+  done: {}
+`);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(e => e.includes('max_attempts'))).toBe(true);
+  });
+
+  it('rejects unknown keys in repair config', () => {
+    const result = parseConfig(`
+name: test
+initial_state: start
+done_state: done
+states:
+  start:
+    repair:
+      enabled: true
+      unknown_key: true
+    transitions: [done]
+  done: {}
+`);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(e => e.includes('unknown_key') || e.includes('Unrecognized'))).toBe(true);
   });
 
   it('errors on undeclared initial_state', () => {
@@ -292,6 +537,47 @@ adapters:
 `);
     expect(result.valid).toBe(false);
     expect(result.errors.some(e => e.includes('ghost'))).toBe(true);
+  });
+
+  it('parses explicit policy gates without introducing a generic DSL', () => {
+    const result = parseConfig(`
+name: test
+initial_state: review
+done_state: done
+policy_gates:
+  require_green_verify: true
+  require_human_approval: true
+  target_states: [done]
+states:
+  review:
+    transitions: [done]
+  done: {}
+`);
+
+    expect(result.valid).toBe(true);
+    expect(result.config?.policyGates).toEqual({
+      requireGreenVerify: true,
+      requireHumanApproval: true,
+      targetStates: ['done'],
+    });
+  });
+
+  it('errors when policy gate target states are undeclared', () => {
+    const result = parseConfig(`
+name: test
+initial_state: review
+done_state: done
+policy_gates:
+  require_green_verify: true
+  target_states: [released]
+states:
+  review:
+    transitions: [done]
+  done: {}
+`);
+
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(e => e.includes("policy_gates.target_states: 'released'"))).toBe(true);
   });
 });
 

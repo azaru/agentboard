@@ -6,6 +6,7 @@ import type {
   Task,
 } from './types.js';
 import { appendEvent } from './events.js';
+import { MAX_OUTBOX_ATTEMPTS, OUTBOX_STALE_RUNNING_INTERVAL } from './outboxIssues.js';
 
 type CommentMirrorJobRow = {
   id: string;
@@ -168,9 +169,11 @@ export async function claimCommentMirrorJobs(
        SELECT id
        FROM comment_mirror_jobs
        WHERE provider = $1
-         AND status in ('pending', 'failed')
-         AND next_attempt_at <= now()
-         AND attempts < 5
+         AND attempts < ${MAX_OUTBOX_ATTEMPTS}
+         AND (
+           (status in ('pending', 'failed') AND next_attempt_at <= now())
+           OR (status = 'running' AND updated_at < now() - interval '${OUTBOX_STALE_RUNNING_INTERVAL}')
+         )
        ORDER BY created_at
        FOR UPDATE SKIP LOCKED
        LIMIT $2

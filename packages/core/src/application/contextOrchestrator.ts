@@ -10,8 +10,13 @@ import {
   getContextEvidenceCache,
   setContextEvidenceCache,
 } from '../contextEvidenceCache.js';
+import { createEmbeddingProviderFromEnv } from '../embeddingProvider.js';
 import { listDesignDecisions } from '../designDecisions.js';
 import { searchDocumentation } from '../documentation.js';
+import {
+  findSimilarTasksByText,
+  findSimilarTasksSemantically,
+} from '../semanticMemory.js';
 import type {
   AdapterRuntime,
   CapabilityAdapter,
@@ -87,146 +92,25 @@ function queryForWorkItem(task: Task, comments: Array<{ body: string }>): string
   ].filter(Boolean).join('\n');
 }
 
-type SimilarTaskRow = {
-  id: string;
-  key: string;
-  title: string;
-  description: string;
-  state: string;
-  created_at: Date;
-  updated_at: Date;
-  score: number;
-};
-
-type ContextDocRow = {
-  name: string;
-  version: number;
-  content: string;
-  created_by: string;
-  created_at: Date;
-};
-
-function doneStateFromConfig(config: unknown): string {
-  const record = asRecord(config);
-  return typeof record['doneState'] === 'string' && record['doneState'].trim()
-    ? record['doneState']
-    : 'done';
-}
-
-function queryPatterns(query: string): string[] {
-  const terms = query
-    .split(/[^a-zA-Z0-9áéíóúüñÁÉÍÓÚÜÑ]+/)
-    .filter(term => term.length > 2)
-    .slice(0, 12);
-  return terms.length > 0 ? terms.map(term => `%${term}%`) : ['%%'];
-}
-
-async function latestContextDocs(db: Db, taskId: string): Promise<ContextDoc[]> {
-  const res = await db.query<ContextDocRow>(
-    `SELECT name, version, content, created_by, created_at
-     FROM context_docs
-     WHERE task_id = $1
-       AND version = (
-         SELECT max(version)
-         FROM context_docs latest
-         WHERE latest.task_id = context_docs.task_id
-           AND latest.name = context_docs.name
-       )
-     ORDER BY name`,
-    [taskId]
-  );
-  return res.rows.map(row => ({
-    name: row.name,
-    version: row.version,
-    content: row.content,
-    createdBy: row.created_by,
-    createdAt: row.created_at,
-  }));
-}
-
-function renderSimilarTask(row: SimilarTaskRow, docs: ContextDoc[]): string {
-  const lines = [
-    `Task: ${row.key}`,
-    `State: ${row.state}`,
-    `Updated: ${row.updated_at.toISOString()}`,
-    '',
-    row.description || 'No description.',
-  ];
-  if (docs.length > 0) {
-    lines.push('', 'Context docs:');
-    for (const doc of docs) {
-      lines.push('', `## ${doc.name} v${doc.version}`, doc.content);
-    }
-  }
-  return lines.join('\n');
-}
-
 async function findSimilarTasks(input: {
   db: Db;
   task: Task;
   query: string;
   limit: number;
 }): Promise<ContextEvidence[]> {
-  const workflowRes = await input.db.query<{ config: unknown }>(
-    'SELECT config FROM project_workflow WHERE project_id = $1',
-    [input.task.projectId]
-  );
-  const doneState = doneStateFromConfig(workflowRes.rows[0]?.config);
-  const patterns = queryPatterns(input.query);
-
-  const matched = await input.db.query<SimilarTaskRow>(
-    `SELECT id, key, title, description, state, created_at, updated_at,
-            CASE
-              WHEN title ILIKE ANY($4) THEN 1::float
-              WHEN description ILIKE ANY($4) THEN 0.5::float
-              ELSE 0.01::float
-            END AS score
-     FROM tasks
-     WHERE project_id = $1
-       AND id <> $2
-       AND state = $3
-       AND external_deleted_at IS NULL
-       AND (title ILIKE ANY($4) OR description ILIKE ANY($4))
-     ORDER BY score DESC, updated_at DESC
-     LIMIT $5`,
-    [input.task.projectId, input.task.id, doneState, patterns, input.limit]
-  );
-
-  const rows = matched.rows.length > 0
-    ? matched.rows
-    : (await input.db.query<SimilarTaskRow>(
-      `SELECT id, key, title, description, state, created_at, updated_at, 0.01::float AS score
-       FROM tasks
-       WHERE project_id = $1
-         AND id <> $2
-         AND state = $3
-         AND external_deleted_at IS NULL
-       ORDER BY updated_at DESC
-       LIMIT $4`,
-      [input.task.projectId, input.task.id, doneState, input.limit]
-    )).rows;
-
-  const evidence: ContextEvidence[] = [];
-  for (const row of rows) {
-    const docs = await latestContextDocs(input.db, row.id);
-    evidence.push({
-      sourceKey: 'similar_tasks',
-      provider: 'agentboard-context',
-      kind: 'task',
-      id: row.id,
-      title: `${row.key}: ${row.title}`,
-      content: renderSimilarTask(row, docs),
-      score: row.score,
-      metadata: {
-        taskKey: row.key,
-        state: row.state,
-        createdAt: row.created_at.toISOString(),
-        updatedAt: row.updated_at.toISOString(),
-        contextDocNames: docs.map(doc => doc.name),
-      },
-    });
+  const embeddingProvider = createEmbeddingProviderFromEnv();
+  if (embeddingProvider) {
+    try {
+      const semantic = await findSimilarTasksSemantically({
+        ...input,
+        embeddingProvider,
+      });
+      if (semantic.length > 0) return semantic;
+    } catch {
+      // Fall back to lexical search when optional semantic memory is unavailable.
+    }
   }
-  return evidence;
+  return findSimilarTasksByText(input);
 }
 
 function truncateEvidence(evidence: ContextEvidence): ContextEvidence {

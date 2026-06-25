@@ -74,12 +74,13 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
           audience: 'technical',
           context_sources: ['task.description', 'context.refined-spec', 'project.docs', 'similar_tasks', 'project.decisions'],
           decision_areas: ['context', 'workflow-actions', 'adapters'],
+          output_artifacts: ['tech-spec.md', 'acceptance.json'],
           output_artifact: 'tech-spec.md',
         },
       },
       onRunFinished: {
         actions: [
-          { type: 'artifact.validate', required: ['tech-spec.md'] },
+          { type: 'artifact.validate', required: ['tech-spec.md', 'acceptance.json'], acceptance: ['acceptance.json'] },
           { type: 'documentation.publish', artifacts: ['tech-spec.md'] },
         ],
       },

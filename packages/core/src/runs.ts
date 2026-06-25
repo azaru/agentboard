@@ -4,6 +4,12 @@ import { NotFoundError, ConflictError, ValidationError } from './errors.js';
 import { appendEvent } from './events.js';
 import { withTransaction } from './db.js';
 import { resolveAgentProfileForTask } from './agentProfiles.js';
+import {
+  loadStateAgentProfileRouting,
+  selectAgentProfileByRouting,
+  type AgentProfileRoutingDecision,
+} from './agentProfileRouting.js';
+import { outputWithNormalizedUsage } from './runUsage.js';
 import type { ProjectTaskRef } from './tasks.js';
 
 type RunRow = {
@@ -23,7 +29,7 @@ type RunRow = {
   created_at: Date;
 };
 
-type PendingRunTask = Pick<Task, 'id' | 'projectId' | 'key'>;
+type PendingRunTask = Pick<Task, 'id' | 'projectId' | 'key' | 'title' | 'description' | 'state'>;
 
 export type PendingRunAgentProfile = {
   profileId: string | null;
@@ -36,6 +42,7 @@ export type CreatePendingRunInput = {
   workflow: string;
   workflowConfig?: unknown;
   agentProfileKey?: string;
+  agentProfileFallbackKey?: string;
   dedupKey?: string | null;
   actor?: string;
   agentProfile?: PendingRunAgentProfile;
@@ -64,8 +71,15 @@ function rowToRun(row: RunRow): Run {
 async function getPendingRunTask(db: Db, input: CreatePendingRunInput): Promise<PendingRunTask> {
   if (input.task) return input.task;
   if (input.taskRef) {
-    const taskRes = await db.query<{ id: string; project_id: string; key: string }>(
-      'SELECT id, project_id, key FROM tasks WHERE project_id = $1 AND key = $2',
+    const taskRes = await db.query<{
+      id: string;
+      project_id: string;
+      key: string;
+      title: string;
+      description: string;
+      state: string;
+    }>(
+      'SELECT id, project_id, key, title, description, state FROM tasks WHERE project_id = $1 AND key = $2',
       [input.taskRef.projectId, input.taskRef.taskKey]
     );
     if (taskRes.rows.length === 0) {
@@ -76,6 +90,9 @@ async function getPendingRunTask(db: Db, input: CreatePendingRunInput): Promise<
       id: task.id,
       projectId: task.project_id,
       key: task.key,
+      title: task.title,
+      description: task.description,
+      state: task.state,
     };
   }
   throw new NotFoundError('Task project scope is required');
@@ -83,14 +100,43 @@ async function getPendingRunTask(db: Db, input: CreatePendingRunInput): Promise<
 
 async function resolvePendingRunAgentProfile(
   db: Db,
-  taskId: string,
+  task: PendingRunTask,
   input: CreatePendingRunInput
-): Promise<PendingRunAgentProfile> {
+): Promise<PendingRunAgentProfile & { routingDecision?: AgentProfileRoutingDecision }> {
   if (input.agentProfile) return input.agentProfile;
-  const agentProfile = await resolveAgentProfileForTask(db, taskId, input.workflow, input.agentProfileKey);
+  if (input.agentProfileKey) {
+    const agentProfile = await resolveAgentProfileForTask(db, task.id, input.workflow, input.agentProfileKey);
+    return {
+      profileId: agentProfile.profileId,
+      snapshot: agentProfile.snapshot,
+      routingDecision: {
+        agentProfileKey: input.agentProfileKey,
+        reason: 'explicit',
+        taskType: null,
+      },
+    };
+  }
+
+  const stateRouting = await loadStateAgentProfileRouting(db, {
+    projectId: task.projectId,
+    state: task.state,
+  });
+  const routingDecision = selectAgentProfileByRouting({
+    task,
+    workflowConfig: input.workflowConfig,
+    routing: stateRouting.routing,
+    fallbackAgentProfile: input.agentProfileFallbackKey ?? stateRouting.fallbackAgentProfile,
+  });
+  const agentProfile = await resolveAgentProfileForTask(
+    db,
+    task.id,
+    input.workflow,
+    routingDecision.agentProfileKey
+  );
   return {
     profileId: agentProfile.profileId,
     snapshot: agentProfile.snapshot,
+    routingDecision,
   };
 }
 
@@ -102,7 +148,7 @@ function snapshotStringValue(snapshot: AgentProfileSnapshot | Record<string, unk
 async function doCreatePendingRun(db: Db, input: CreatePendingRunInput): Promise<Run | null> {
   const task = await getPendingRunTask(db, input);
   try {
-    const agentProfile = await resolvePendingRunAgentProfile(db, task.id, input);
+    const agentProfile = await resolvePendingRunAgentProfile(db, task, input);
     const res = await db.query<RunRow>(
       `INSERT INTO runs (
          task_id, workflow, dedup_key, status, workflow_config, agent_profile_id, agent_profile_snapshot
@@ -133,6 +179,9 @@ async function doCreatePendingRun(db: Db, input: CreatePendingRunInput): Promise
         dedupKey: input.dedupKey ?? null,
         ...(profileKey ? { agentProfile: profileKey } : {}),
         ...(capability ? { capability } : {}),
+        ...(agentProfile.routingDecision && agentProfile.routingDecision.reason !== 'none'
+          ? { agentProfileRouting: agentProfile.routingDecision }
+          : {}),
         ...(input.eventPayload ?? {}),
       },
     });
@@ -287,8 +336,9 @@ export async function startRun(db: Db, id: string, worker: string): Promise<Run>
 async function doFinishRun(
   tx: pg.PoolClient,
   id: string,
-  r: { worker: string; status: 'succeeded' | 'failed' | 'waiting_on_human'; output?: unknown; error?: string }
+  r: { worker: string; status: 'succeeded' | 'failed' | 'waiting_on_human'; output?: unknown; error?: string; usage?: unknown }
 ): Promise<Run> {
+  const normalized = outputWithNormalizedUsage(r.output, r.usage);
   const res = await tx.query<RunRow>(
     `UPDATE runs
      SET status = $1, output = $2, error = $3, finished_at = now()
@@ -296,7 +346,7 @@ async function doFinishRun(
        AND status = 'running'
        AND worker = $5
      RETURNING *`,
-    [r.status, JSON.stringify(r.output ?? {}), r.error ?? null, id, r.worker]
+    [r.status, JSON.stringify(normalized.output ?? {}), r.error ?? null, id, r.worker]
   );
 
   if (res.rows.length === 0) {
@@ -317,17 +367,34 @@ async function doFinishRun(
     'SELECT project_id FROM tasks WHERE id = $1',
     [run.taskId]
   );
+  const projectId = taskRes.rows[0]?.project_id;
 
   const eventType = r.status === 'waiting_on_human' ? 'run.waiting_on_human' : 'run.finished';
 
   await appendEvent(tx, {
     type: eventType,
-    projectId: taskRes.rows[0]?.project_id,
+    projectId,
     taskId: run.taskId,
     runId: run.id,
     actor: r.worker,
     payload: { status: r.status, error: r.error ?? null },
   });
+
+  if (normalized.usage) {
+    const profile = run.agentProfileSnapshot as Record<string, unknown>;
+    await appendEvent(tx, {
+      type: 'run.usage_reported',
+      projectId,
+      taskId: run.taskId,
+      runId: run.id,
+      actor: r.worker,
+      payload: {
+        usage: normalized.usage,
+        agentProfile: typeof profile['key'] === 'string' ? profile['key'] : null,
+        executorKey: typeof profile['executorKey'] === 'string' ? profile['executorKey'] : null,
+      },
+    });
+  }
 
   // waiting_on_human: release the task lease atomically within the same transaction
   if (r.status === 'waiting_on_human') {
@@ -345,7 +412,7 @@ async function doFinishRun(
 export async function finishRun(
   db: Db,
   id: string,
-  r: { worker: string; status: 'succeeded' | 'failed' | 'waiting_on_human'; output?: unknown; error?: string }
+  r: { worker: string; status: 'succeeded' | 'failed' | 'waiting_on_human'; output?: unknown; error?: string; usage?: unknown }
 ): Promise<Run> {
   if ('totalCount' in db) {
     return withTransaction(db as pg.Pool, (tx) => doFinishRun(tx, id, r));

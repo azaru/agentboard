@@ -13,10 +13,17 @@ const WorkflowActionSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('decision.check'),
     areas: z.array(z.string()).optional(),
+    mode: z.enum(['warn', 'block']).optional(),
   }).strict(),
   z.object({
     type: z.literal('artifact.validate'),
     required: z.array(z.string()),
+    acceptance: z.array(z.string()).optional(),
+  }).strict(),
+  z.object({
+    type: z.literal('artifact.verify'),
+    required: z.boolean().optional(),
+    acceptance: z.string().optional(),
   }).strict(),
   z.object({
     type: z.literal('documentation.publish'),
@@ -27,9 +34,21 @@ const WorkflowActionSchema = z.discriminatedUnion('type', [
   }).strict(),
 ]);
 
+const AgentProfileRoutingRuleSchema = z.object({
+  task_type: z.string().optional(),
+  task_types: z.array(z.string()).optional(),
+  agent_profile: z.string(),
+}).strict();
+
+const AgentProfileRoutingSchema = z.object({
+  fallback_agent_profile: z.string().optional(),
+  rules: z.array(AgentProfileRoutingRuleSchema),
+}).strict();
+
 const OnEnterSchema = z.object({
   run_workflow: z.string().optional(),
   agent_profile: z.string().optional(),
+  agent_profile_routing: AgentProfileRoutingSchema.optional(),
   workflow_config: WorkflowConfigSchema.optional(),
   mode: z.literal('queue').optional(),
   workers: z.array(z.enum(['human', 'agent'])).optional(),
@@ -53,6 +72,11 @@ const StateConfigSchema = z.object({
   on_run_finished: OnRunFinishedSchema.optional(),
   exit: ExitSchema.optional(),
   transitions: z.array(z.string()).optional(),
+  repair: z.object({
+    enabled: z.boolean().optional(),
+    max_attempts: z.number().int().positive().optional(),
+    agent_profile: z.string().optional(),
+  }).strict().optional(),
 }).strict();
 
 const JiraAdapterConfigSchema = z.object({
@@ -64,12 +88,19 @@ const AdaptersSchema = z.object({
   jira: JiraAdapterConfigSchema.optional(),
 }).strict();
 
+const PolicyGatesSchema = z.object({
+  require_green_verify: z.boolean().optional(),
+  require_human_approval: z.boolean().optional(),
+  target_states: z.array(z.string()).optional(),
+}).strict();
+
 const WorkflowDslSchema = z.object({
   name: z.string(),
   initial_state: z.string(),
   done_state: z.string(),
   states: z.record(StateConfigSchema),
   adapters: AdaptersSchema.optional(),
+  policy_gates: PolicyGatesSchema.optional(),
 }).strict();
 
 // ---- TypeScript types (camelCase) ----
@@ -80,12 +111,18 @@ export interface WorkflowConfig {
   doneState: string;
   states: Record<string, StateConfig>;
   adapters?: { jira?: JiraAdapterConfig };
+  policyGates?: {
+    requireGreenVerify?: boolean;
+    requireHumanApproval?: boolean;
+    targetStates?: string[];
+  };
 }
 
 export interface StateConfig {
   onEnter?: {
     runWorkflow?: string;
     agentProfile?: string;
+    agentProfileRouting?: AgentProfileRouting;
     workflowConfig?: Record<string, unknown>;
     mode?: 'queue';
     workers?: ('human' | 'agent')[];
@@ -99,12 +136,25 @@ export interface StateConfig {
     to?: string;
   };
   transitions?: string[];
+  repair?: { enabled?: boolean; maxAttempts?: number; agentProfile?: string };
+}
+
+export interface AgentProfileRouting {
+  fallbackAgentProfile?: string;
+  rules: AgentProfileRoutingRule[];
+}
+
+export interface AgentProfileRoutingRule {
+  taskType?: string;
+  taskTypes?: string[];
+  agentProfile: string;
 }
 
 export type WorkflowAction =
   | { type: 'context.prepare'; sources?: string[] }
-  | { type: 'decision.check'; areas?: string[] }
-  | { type: 'artifact.validate'; required: string[] }
+  | { type: 'decision.check'; areas?: string[]; mode?: 'warn' | 'block' }
+  | { type: 'artifact.validate'; required: string[]; acceptance?: string[] }
+  | { type: 'artifact.verify'; required?: boolean; acceptance?: string }
   | { type: 'documentation.publish'; artifacts?: string[] }
   | { type: 'comment.mirror' };
 
@@ -128,6 +178,16 @@ function convertStateConfig(raw: z.infer<typeof StateConfigSchema>): StateConfig
     result.onEnter = {};
     if (raw.on_enter.run_workflow !== undefined) result.onEnter.runWorkflow = raw.on_enter.run_workflow;
     if (raw.on_enter.agent_profile !== undefined) result.onEnter.agentProfile = raw.on_enter.agent_profile;
+    if (raw.on_enter.agent_profile_routing !== undefined) {
+      result.onEnter.agentProfileRouting = {
+        fallbackAgentProfile: raw.on_enter.agent_profile_routing.fallback_agent_profile,
+        rules: raw.on_enter.agent_profile_routing.rules.map(rule => ({
+          taskType: rule.task_type,
+          taskTypes: rule.task_types,
+          agentProfile: rule.agent_profile,
+        })),
+      };
+    }
     if (raw.on_enter.workflow_config !== undefined) result.onEnter.workflowConfig = raw.on_enter.workflow_config as Record<string, unknown>;
     if (raw.on_enter.mode !== undefined) result.onEnter.mode = raw.on_enter.mode;
     if (raw.on_enter.workers !== undefined) result.onEnter.workers = raw.on_enter.workers;
@@ -145,6 +205,13 @@ function convertStateConfig(raw: z.infer<typeof StateConfigSchema>): StateConfig
     if (raw.exit.to !== undefined) result.exit.to = raw.exit.to;
   }
   if (raw.transitions !== undefined) result.transitions = raw.transitions;
+  if (raw.repair) {
+    result.repair = {
+      enabled: raw.repair.enabled,
+      maxAttempts: raw.repair.max_attempts,
+      agentProfile: raw.repair.agent_profile,
+    };
+  }
   return result;
 }
 
@@ -169,6 +236,13 @@ function convertDslToConfig(raw: z.infer<typeof WorkflowDslSchema>): WorkflowCon
         statusMap: raw.adapters.jira.status_map,
       };
     }
+  }
+  if (raw.policy_gates) {
+    config.policyGates = {
+      requireGreenVerify: raw.policy_gates.require_green_verify,
+      requireHumanApproval: raw.policy_gates.require_human_approval,
+      targetStates: raw.policy_gates.target_states,
+    };
   }
 
   return config;
@@ -238,6 +312,19 @@ export function parseConfig(yamlSource: string): ValidationResult {
   const config = convertDslToConfig(dsl);
   const stateIds = new Set(Object.keys(dsl.states));
 
+  for (const [stateId, state] of Object.entries(config.states)) {
+    const actionGroups = [
+      ...(state.onEnter?.actions ?? []),
+      ...(state.onRunFinished?.actions ?? []),
+    ];
+    for (const action of actionGroups) {
+      if (action.type !== 'decision.check') continue;
+      if (action.mode === 'block' && (!action.areas || action.areas.length === 0)) {
+        errors.push(`decision.check in state '${stateId}' with mode 'block' requires at least one area`);
+      }
+    }
+  }
+
   // 3. initial_state declared
   if (!stateIds.has(dsl.initial_state)) {
     errors.push(`initial_state '${dsl.initial_state}' is not declared in states`);
@@ -249,6 +336,14 @@ export function parseConfig(yamlSource: string): ValidationResult {
   }
 
   // 5. exit.to refs
+  if (dsl.policy_gates?.target_states) {
+    for (const target of dsl.policy_gates.target_states) {
+      if (!stateIds.has(target)) {
+        errors.push(`policy_gates.target_states: '${target}' is not a declared state`);
+      }
+    }
+  }
+
   for (const [id, state] of Object.entries(dsl.states)) {
     if (state.exit?.to && !stateIds.has(state.exit.to)) {
       errors.push(`State '${id}': exit.to '${state.exit.to}' is not a declared state`);

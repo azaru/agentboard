@@ -1,12 +1,15 @@
 import type pg from 'pg';
 import type { Db, Task } from './types.js';
-import type { WorkflowConfig } from './config.js';
-import { NotFoundError, ConflictError, InvalidTransitionError, ValidationError } from './errors.js';
+import type { WorkflowAction, WorkflowConfig } from './config.js';
+import { NotFoundError, ClaimConflictError, ConflictError, InvalidTransitionError, ValidationError } from './errors.js';
 import { appendEvent } from './events.js';
 import { allowedTransitions } from './config.js';
 import { onStateEntered } from './policy.js';
 import { withTransaction } from './db.js';
 import { getProject } from './projects.js';
+import { listDesignDecisions } from './designDecisions.js';
+import { enqueueSemanticMemoryIndexJob } from './semanticMemory.js';
+import { evaluatePolicyGates } from './policyGates.js';
 
 type TaskRow = {
   id: string;
@@ -112,6 +115,13 @@ async function doCreateTask(
      t.externalProvider ?? null, t.externalId ?? null]
   );
   const task = rowToTask(taskRes.rows[0]!);
+  await enqueueSemanticMemoryIndexJob({
+    db: tx,
+    projectId: project.id,
+    sourceType: 'task',
+    sourceId: task.id,
+    reason: 'task.created',
+  });
 
   const event = await appendEvent(tx, {
     type: 'task.created',
@@ -278,12 +288,130 @@ async function projectConfig(
   return res.rows[0]!.config;
 }
 
+type DecisionCheckAction = Extract<WorkflowAction, { type: 'decision.check' }>;
+
+type DecisionGateBlock = {
+  blocked: true;
+  error: InvalidTransitionError;
+};
+
+function decisionCheckActionsForExit(config: WorkflowConfig, state: string): DecisionCheckAction[] {
+  const stateConfig = config.states[state];
+  return [
+    ...(stateConfig?.onEnter?.actions ?? []),
+    ...(stateConfig?.onRunFinished?.actions ?? []),
+  ].filter((action): action is DecisionCheckAction => action.type === 'decision.check');
+}
+
+async function missingDecisionAreas(
+  db: Db,
+  projectId: string,
+  areas: string[]
+): Promise<string[]> {
+  const missing: string[] = [];
+  for (const area of [...new Set(areas.map(value => value.trim()).filter(Boolean))]) {
+    const accepted = await listDesignDecisions(db, projectId, {
+      area,
+      status: 'accepted',
+      limit: 1,
+    });
+    if (accepted.length === 0) missing.push(area);
+  }
+  return missing;
+}
+
+async function evaluateDecisionChecksForExit(
+  tx: pg.PoolClient,
+  input: {
+    task: Task;
+    from: string;
+    to: string;
+    actor: string;
+    actions: DecisionCheckAction[];
+  }
+): Promise<DecisionGateBlock | null> {
+  for (const action of input.actions) {
+    const missingAreas = await missingDecisionAreas(tx, input.task.projectId, action.areas ?? []);
+    if (missingAreas.length === 0) continue;
+
+    const mode = action.mode ?? 'warn';
+    const payload = {
+      mode,
+      from: input.from,
+      to: input.to,
+      missingAreas,
+      area: missingAreas[0],
+      reason: 'No accepted design decision covers required areas',
+    };
+    await appendEvent(tx, {
+      type: mode === 'block' ? 'decision.check_blocked' : 'decision.check_warning',
+      projectId: input.task.projectId,
+      taskId: input.task.id,
+      actor: input.actor,
+      payload,
+    });
+
+    if (mode === 'block') {
+      return {
+        blocked: true,
+        error: new InvalidTransitionError(
+          `Transition from '${input.from}' to '${input.to}' blocked by decision.check: missing accepted ADRs for ${missingAreas.join(', ')}`
+        ),
+      };
+    }
+  }
+
+  return null;
+}
+
+async function evaluatePolicyGatesForTransition(
+  tx: pg.PoolClient,
+  input: {
+    config: WorkflowConfig;
+    task: Task;
+    from: string;
+    to: string;
+    actor: string;
+  }
+): Promise<DecisionGateBlock | null> {
+  const decision = await evaluatePolicyGates({
+    db: tx,
+    config: input.config,
+    task: input.task,
+    from: input.from,
+    to: input.to,
+    actor: input.actor,
+  });
+  if (!decision.enabled) return null;
+
+  await appendEvent(tx, {
+    type: decision.allowed ? 'policy.allowed' : 'policy.blocked',
+    projectId: input.task.projectId,
+    taskId: input.task.id,
+    actor: input.actor,
+    payload: {
+      from: input.from,
+      to: input.to,
+      reasons: decision.reasons,
+      evidence: decision.evidence,
+    },
+  });
+
+  if (decision.allowed) return null;
+  return {
+    blocked: true,
+    error: new InvalidTransitionError(
+      `Transition from '${input.from}' to '${input.to}' blocked by policy: ${decision.reasons.join(', ')}`
+    ),
+  };
+}
+
 async function doMoveTask(
   tx: pg.PoolClient,
   lookup: ProjectTaskRef,
   to: string,
   actor: string
-): Promise<Task> {
+): Promise<Task | DecisionGateBlock> {
   const taskRow = await queryProjectTaskRow(tx, lookup, 'FOR UPDATE');
   if (!taskRow) throw new NotFoundError(taskNotFoundMessage(lookup));
   const task = rowToTask(taskRow);
@@ -302,6 +430,22 @@ async function doMoveTask(
   }
 
   const from = task.state;
+  const decisionGateBlock = await evaluateDecisionChecksForExit(tx, {
+    task,
+    from,
+    to,
+    actor,
+    actions: decisionCheckActionsForExit(config, from),
+  });
+  if (decisionGateBlock) return decisionGateBlock;
+  const policyGateBlock = await evaluatePolicyGatesForTransition(tx, {
+    config,
+    task,
+    from,
+    to,
+    actor,
+  });
+  if (policyGateBlock) return policyGateBlock;
 
   const updated = await tx.query<TaskRow>(
     `UPDATE tasks SET state = $1, updated_at = now() WHERE id = $2 RETURNING *`,
@@ -330,22 +474,27 @@ export async function moveProjectTask(
   to: string,
   actor: string
 ): Promise<Task> {
-  const moveInTransaction = async (tx: pg.PoolClient): Promise<Task> => {
+  const moveInTransaction = async (tx: pg.PoolClient): Promise<Task | DecisionGateBlock> => {
     const project = await getProject(tx, projectIdOrSlug);
     if (!project) throw new NotFoundError(`Project '${projectIdOrSlug}' not found`);
     return doMoveTask(tx, { projectId: project.id, taskKey: key }, to, actor);
   };
+  let result: Task | DecisionGateBlock;
   if ('totalCount' in db) {
-    return withTransaction(db as pg.Pool, moveInTransaction);
+    result = await withTransaction(db as pg.Pool, moveInTransaction);
+  } else {
+    result = await moveInTransaction(db as pg.PoolClient);
   }
-  return moveInTransaction(db as pg.PoolClient);
+  if ('blocked' in result) throw result.error;
+  return result;
 }
 
 export async function claimProjectTask(
   db: Db,
   lookup: ProjectTaskRef,
   worker: string,
-  ttlSeconds?: number
+  ttlSeconds?: number,
+  source?: string
 ): Promise<Task> {
   const ttl = ttlSeconds ?? 3600;
   const key = lookup.taskKey;
@@ -367,8 +516,19 @@ export async function claimProjectTask(
   );
 
   if (updated.rows.length === 0) {
-    // Row exists but claim condition failed — someone else holds the lease
-    throw new ConflictError(`Task '${key}' is already claimed by '${existing.claimed_by ?? 'unknown'}'`);
+    const current = await queryProjectTaskRow(db, lookup);
+    const currentOwner = current?.claimed_by ?? existing.claimed_by ?? 'unknown';
+    const existingLeaseExpired = existing.lease_expires_at !== null && existing.lease_expires_at < new Date();
+    if (existingLeaseExpired) {
+      throw new ClaimConflictError(
+        `Task '${key}' lease expired and was claimed by '${currentOwner}'. Re-run next or claim another task.`,
+        'lease_lost',
+      );
+    }
+    throw new ClaimConflictError(
+      `Task '${key}' is already claimed by '${currentOwner}'. Wait for the lease to expire or ask the owner to release it.`,
+      'claim_taken',
+    );
   }
 
   const claimed = rowToTask(updated.rows[0]!);
@@ -378,7 +538,7 @@ export async function claimProjectTask(
     projectId: claimed.projectId,
     taskId: claimed.id,
     actor: worker,
-    payload: { worker, ttlSeconds: ttl },
+    payload: { worker, ttlSeconds: ttl, ...(source ? { source } : {}) },
   });
 
   return claimed;
@@ -389,7 +549,8 @@ export async function claimNext(
   projectId: string,
   state: string,
   worker: string,
-  ttlSeconds?: number
+  ttlSeconds?: number,
+  source?: string
 ): Promise<Task | null> {
   const ttl = ttlSeconds ?? 3600;
 
@@ -417,7 +578,7 @@ export async function claimNext(
     projectId: task.projectId,
     taskId: task.id,
     actor: worker,
-    payload: { worker, ttlSeconds: ttl },
+    payload: { worker, ttlSeconds: ttl, ...(source ? { source } : {}) },
   });
 
   return task;
@@ -428,11 +589,12 @@ export async function claimNextProjectTask(
   projectIdOrSlug: string,
   state: string,
   worker: string,
-  ttlSeconds?: number
+  ttlSeconds?: number,
+  source?: string
 ): Promise<Task | null> {
   const project = await getProject(db, projectIdOrSlug);
   if (!project) throw new NotFoundError(`Project '${projectIdOrSlug}' not found`);
-  return claimNext(db, project.id, state, worker, ttlSeconds);
+  return claimNext(db, project.id, state, worker, ttlSeconds, source);
 }
 
 export async function releaseProjectTask(

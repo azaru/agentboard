@@ -1,6 +1,7 @@
 import { appendEvent } from '../events.js';
 import { recordWorkflowActionRun } from '../workflowActionRuns.js';
 import { ValidationError } from '../errors.js';
+import { parseAcceptance } from '../acceptance.js';
 import { enqueueArtifactPublishJobs } from './publicationOutbox.js';
 import type {
   AdapterArtifact,
@@ -9,6 +10,7 @@ import type {
 import type {
   Db,
   Run,
+  RunVerificationResult,
   Task,
 } from '../types.js';
 import type { WorkflowAction } from '../config.js';
@@ -106,16 +108,107 @@ export async function executeRunFinishedActions(
     run: Run;
     actor: string;
     status: 'succeeded' | 'failed' | 'waiting_on_human';
+    verification?: RunVerificationResult;
     artifacts: AdapterArtifact[];
     comments: Array<{ body: string }>;
     actions: WorkflowAction[];
     artifactAdapters: CapabilityAdapter[];
   }
-): Promise<{ publishJobs: Array<{ provider: string; integrationId: string }>; handledDocumentationPublish: boolean }> {
+): Promise<{
+  publishJobs: Array<{ provider: string; integrationId: string }>;
+  handledDocumentationPublish: boolean;
+  verifyGateFailed: boolean;
+}> {
   const publishJobs: Array<{ provider: string; integrationId: string }> = [];
   let handledDocumentationPublish = false;
+  let verifyGateFailed = false;
 
   for (const action of input.actions) {
+    if (action.type === 'artifact.verify') {
+      const required = action.required ?? true;
+      const verification = input.verification;
+
+      if (verification?.passed === true) {
+        await recordWorkflowActionRun(db, {
+          projectId: input.projectId,
+          taskId: input.task.id,
+          runId: input.run.id,
+          state: input.task.state,
+          actionType: action.type,
+          status: 'succeeded',
+          input: action as unknown as Record<string, unknown>,
+          output: {
+            passed: true,
+            exitCode: verification.exitCode,
+            checks: verification.checks ?? [],
+          },
+        });
+        await appendEvent(db, {
+          type: 'workflow.verify_passed',
+          projectId: input.task.projectId,
+          taskId: input.task.id,
+          runId: input.run.id,
+          actor: input.actor,
+          payload: {
+            checks: verification.checks ?? [],
+            exitCode: verification.exitCode,
+          },
+        });
+        continue;
+      }
+
+      if (required) {
+        const reason = verification ? 'verify failed' : 'missing verification';
+        await recordWorkflowActionRun(db, {
+          projectId: input.projectId,
+          taskId: input.task.id,
+          runId: input.run.id,
+          state: input.task.state,
+          actionType: action.type,
+          status: 'failed',
+          input: action as unknown as Record<string, unknown>,
+          output: {
+            passed: false,
+            reason,
+            exitCode: verification?.exitCode ?? null,
+            checks: verification?.checks ?? [],
+            stdoutTail: verification?.stdoutTail ?? null,
+            stderrTail: verification?.stderrTail ?? null,
+          },
+          error: reason,
+        });
+        await appendEvent(db, {
+          type: 'workflow.verify_failed',
+          projectId: input.task.projectId,
+          taskId: input.task.id,
+          runId: input.run.id,
+          actor: input.actor,
+          payload: {
+            checks: verification?.checks ?? [],
+            exitCode: verification?.exitCode ?? null,
+            reason,
+          },
+        });
+        verifyGateFailed = true;
+        continue;
+      }
+
+      await recordWorkflowActionRun(db, {
+        projectId: input.projectId,
+        taskId: input.task.id,
+        runId: input.run.id,
+        state: input.task.state,
+        actionType: action.type,
+        status: 'skipped',
+        input: action as unknown as Record<string, unknown>,
+        output: {
+          reason: 'verify not required',
+          passed: verification?.passed ?? null,
+        },
+      });
+      continue;
+    }
+
     if (action.type === 'artifact.validate') {
       if (input.status !== 'succeeded') {
         await recordWorkflowActionRun(db, {
@@ -156,6 +249,58 @@ export async function executeRunFinishedActions(
           payload: { actionType: action.type, missing },
         });
         throw new ValidationError(`Missing required artifacts: ${missing.join(', ')}`, missing);
+      }
+      for (const name of action.acceptance ?? []) {
+        const artifact = artifactsByName.get(name);
+        if (!artifact || artifact.content.trim().length === 0) {
+          await recordWorkflowActionRun(db, {
+            projectId: input.projectId,
+            taskId: input.task.id,
+            runId: input.run.id,
+            state: input.task.state,
+            actionType: action.type,
+            status: 'failed',
+            input: action as unknown as Record<string, unknown>,
+            output: { artifact: name, message: 'Missing acceptance artifact', fieldPath: name },
+            error: `Missing acceptance artifact: ${name}`,
+          });
+          await appendEvent(db, {
+            type: 'workflow.action_failed',
+            projectId: input.task.projectId,
+            taskId: input.task.id,
+            runId: input.run.id,
+            actor: input.actor,
+            payload: { actionType: action.type, artifact: name, fieldPath: name },
+          });
+          throw new ValidationError(`Missing acceptance artifact: ${name}`, [name]);
+        }
+        try {
+          parseAcceptance(artifact.content);
+        } catch (error: unknown) {
+          if (!(error instanceof ValidationError)) throw error;
+          const fieldPath = error.errors[0] ?? name;
+          const message = `${name}: ${fieldPath}: ${error.message}`;
+          await recordWorkflowActionRun(db, {
+            projectId: input.projectId,
+            taskId: input.task.id,
+            runId: input.run.id,
+            state: input.task.state,
+            actionType: action.type,
+            status: 'failed',
+            input: action as unknown as Record<string, unknown>,
+            output: { artifact: name, message: error.message, fieldPath },
+            error: message,
+          });
+          await appendEvent(db, {
+            type: 'workflow.action_failed',
+            projectId: input.task.projectId,
+            taskId: input.task.id,
+            runId: input.run.id,
+            actor: input.actor,
+            payload: { actionType: action.type, artifact: name, fieldPath },
+          });
+          throw new ValidationError(message, [fieldPath]);
+        }
       }
       await recordWorkflowActionRun(db, {
         projectId: input.projectId,
@@ -291,5 +436,5 @@ export async function executeRunFinishedActions(
     }
   }
 
-  return { publishJobs, handledDocumentationPublish };
+  return { publishJobs, handledDocumentationPublish, verifyGateFailed };
 }

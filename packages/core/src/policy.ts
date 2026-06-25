@@ -25,6 +25,7 @@ export async function onStateEntered(
         onEnter?: {
           runWorkflow?: string;
           agentProfile?: string;
+          agentProfileRouting?: unknown;
           workflowConfig?: Record<string, unknown>;
         }
       }>
@@ -40,7 +41,6 @@ export async function onStateEntered(
   if (!stateConfig?.onEnter?.runWorkflow) return;
 
   const workflow = stateConfig.onEnter.runWorkflow;
-  const agentProfileKey = stateConfig.onEnter.agentProfile;
   const workflowConfig = stateConfig.onEnter.workflowConfig ?? {};
   const dedupKey = `${task.id}:${stateChangedEventId}:${workflow}`;
 
@@ -48,7 +48,7 @@ export async function onStateEntered(
     task,
     workflow,
     workflowConfig,
-    agentProfileKey,
+    agentProfileFallbackKey: stateConfig.onEnter.agentProfile,
     dedupKey,
     actor: 'system',
   });

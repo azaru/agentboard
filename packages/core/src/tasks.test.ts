@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ClaimConflictError,
+  claimProjectTask,
   getTaskByExternal,
+  moveProjectTask,
   type Db,
 } from './index.js';
 
@@ -35,3 +38,200 @@ describe('task external lookup', () => {
     );
   });
 });
+
+describe('claimProjectTask', () => {
+  it('renews a lease for the same worker and records source', async () => {
+    const now = new Date('2026-06-22T10:00:00Z');
+    const row = taskRow({
+      claimed_by: 'worker-1',
+      lease_expires_at: new Date('2026-06-22T11:00:00Z'),
+      created_at: now,
+      updated_at: now,
+    });
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [row] })
+      .mockResolvedValueOnce({ rows: [row], rowCount: 1 })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: '1',
+          occurred_at: now,
+          type: 'task.claimed',
+          project_id: 'project-id',
+          task_id: 'task-id',
+          run_id: null,
+          actor: 'worker-1',
+          payload: { worker: 'worker-1', ttlSeconds: 600, source: 'attended-cli' },
+        }],
+      });
+    const db = { query } as unknown as Db;
+
+    const task = await claimProjectTask(db, { projectId: 'project-id', taskKey: 'AB-1' }, 'worker-1', 600, 'attended-cli');
+
+    expect(task.claimedBy).toBe('worker-1');
+    expect(query.mock.calls[2]?.[1]?.[5]).toEqual(JSON.stringify({
+      worker: 'worker-1',
+      ttlSeconds: 600,
+      source: 'attended-cli',
+    }));
+  });
+
+  it('throws claim_taken when another worker still owns the lease', async () => {
+    const now = new Date('2026-06-22T10:00:00Z');
+    const row = taskRow({
+      claimed_by: 'worker-a',
+      lease_expires_at: new Date('2099-06-22T11:00:00Z'),
+      created_at: now,
+      updated_at: now,
+    });
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [row] })
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+      .mockResolvedValueOnce({ rows: [row] });
+    const db = { query } as unknown as Db;
+
+    await expect(
+      claimProjectTask(db, { projectId: 'project-id', taskKey: 'AB-1' }, 'worker-b')
+    ).rejects.toMatchObject({ code: 'claim_taken' });
+  });
+
+  it('throws lease_lost when an expired lease was claimed by another worker first', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-22T10:00:00Z'));
+    try {
+      const expired = taskRow({
+        claimed_by: 'worker-a',
+        lease_expires_at: new Date('2026-06-22T09:00:00Z'),
+        created_at: new Date('2026-06-22T08:00:00Z'),
+        updated_at: new Date('2026-06-22T09:00:00Z'),
+      });
+      const current = taskRow({
+        claimed_by: 'worker-c',
+        lease_expires_at: new Date('2026-06-22T11:00:00Z'),
+        created_at: new Date('2026-06-22T08:00:00Z'),
+        updated_at: new Date('2026-06-22T10:00:00Z'),
+      });
+      const query = vi.fn()
+        .mockResolvedValueOnce({ rows: [expired] })
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+        .mockResolvedValueOnce({ rows: [current] });
+      const db = { query } as unknown as Db;
+
+      const result = claimProjectTask(db, { projectId: 'project-id', taskKey: 'AB-1' }, 'worker-b');
+
+      await expect(result).rejects.toBeInstanceOf(ClaimConflictError);
+      await expect(result).rejects.toMatchObject({ code: 'lease_lost' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('moveProjectTask policy gates', () => {
+  it('blocks transition to done before updating state when verify is missing', async () => {
+    const now = new Date('2026-06-22T10:00:00Z');
+    const config = {
+      name: 'policy-test',
+      initialState: 'review',
+      doneState: 'done',
+      states: {
+        review: { transitions: ['done'] },
+        done: {},
+      },
+      policyGates: {
+        requireGreenVerify: true,
+        requireHumanApproval: true,
+        targetStates: ['done'],
+      },
+    };
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [projectRow({ config, updated_at: now, created_at: now })] })
+      .mockResolvedValueOnce({ rows: [taskRow({ state: 'review', created_at: now, updated_at: now })] })
+      .mockResolvedValueOnce({ rows: [{ config }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'event-1',
+          occurred_at: now,
+          type: 'policy.blocked',
+          project_id: 'project-id',
+          task_id: 'task-id',
+          run_id: null,
+          actor: 'alice',
+          payload: { reasons: ['missing_green_verify'] },
+        }],
+      });
+    const db = { query } as unknown as Db;
+
+    await expect(moveProjectTask(db, 'project-id', 'AB-1', 'done', 'alice')).rejects.toThrow(
+      'blocked by policy'
+    );
+
+    expect(query.mock.calls.some(call => String(call[0]).includes('UPDATE tasks SET state'))).toBe(false);
+    expect(query.mock.calls[4]?.[1]?.[0]).toBe('policy.blocked');
+    expect(JSON.parse(String(query.mock.calls[4]?.[1]?.[5]))).toMatchObject({
+      from: 'review',
+      to: 'done',
+      reasons: ['missing_green_verify'],
+    });
+  });
+});
+
+function taskRow(overrides: Partial<{
+  id: string;
+  project_id: string;
+  key: string;
+  title: string;
+  description: string;
+  state: string;
+  external_provider: string | null;
+  external_id: string | null;
+  external_deleted_at: Date | null;
+  claimed_by: string | null;
+  lease_expires_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}> = {}) {
+  const now = new Date('2026-06-22T10:00:00Z');
+  return {
+    id: 'task-id',
+    project_id: 'project-id',
+    key: 'AB-1',
+    title: 'Task',
+    description: '',
+    state: 'todo',
+    external_provider: null,
+    external_id: null,
+    external_deleted_at: null,
+    claimed_by: null,
+    lease_expires_at: null,
+    created_at: now,
+    updated_at: now,
+    ...overrides,
+  };
+}
+
+function projectRow(overrides: Partial<{
+  id: string;
+  organization_id: string;
+  name: string;
+  slug: string;
+  template_key: string | null;
+  config: object;
+  config_yaml: string;
+  created_at: Date;
+  updated_at: Date;
+}> = {}) {
+  const now = new Date('2026-06-22T10:00:00Z');
+  return {
+    id: 'project-id',
+    organization_id: 'org-id',
+    name: 'Project',
+    slug: 'project',
+    template_key: null,
+    config: {},
+    config_yaml: '',
+    created_at: now,
+    updated_at: now,
+    ...overrides,
+  };
+}

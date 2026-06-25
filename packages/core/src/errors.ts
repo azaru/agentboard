@@ -12,6 +12,16 @@ export class ConflictError extends Error {
   }
 }
 
+export class ClaimConflictError extends ConflictError {
+  constructor(
+    message: string,
+    public readonly code: 'claim_taken' | 'lease_lost',
+  ) {
+    super(message);
+    this.name = 'ClaimConflictError';
+  }
+}
+
 export class InvalidTransitionError extends Error {
   constructor(message: string) {
     super(message);

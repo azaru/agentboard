@@ -2,8 +2,9 @@ import type pg from 'pg';
 import { addComment, listComments } from '../comments.js';
 import { attachContext, getContext } from '../context.js';
 import { withTransaction } from '../db.js';
+import { appendEvent } from '../events.js';
 import { NotFoundError } from '../errors.js';
-import { finishRun, getRun, listRuns, startRun } from '../runs.js';
+import { createPendingRun, finishRun, getRun, listRuns, startRun } from '../runs.js';
 import {
   createRunContextEvidenceSnapshot,
   getRunContextEvidenceSnapshot,
@@ -11,9 +12,11 @@ import {
 import { getProjectTask } from '../tasks.js';
 import { enqueueCommentMirrorJobsForComment } from './commentMirroring.js';
 import { enqueueArtifactPublishJobs } from './publicationOutbox.js';
+import { enqueuePrOpenJobs } from './pullRequestOutbox.js';
 import type {
   AdapterArtifact,
   CapabilityAdapter,
+  RunHead,
 } from '../adapters.js';
 import type {
   Comment,
@@ -22,6 +25,7 @@ import type {
   ContextEvidence,
   Db,
   Run,
+  RunVerificationResult,
   RunStatus,
   Task,
 } from '../types.js';
@@ -30,6 +34,7 @@ import {
   documentationFromEvidence,
   gatherContextEvidence,
 } from './contextOrchestrator.js';
+import { selectContextEvidence } from '../contextScoring.js';
 import {
   contextPrepareSources,
   decisionCheckAreas,
@@ -37,6 +42,7 @@ import {
   recordWorkItemActions,
   workflowActionContextForTask,
 } from './workflowActionEngine.js';
+import { decideRepair } from './repairPolicy.js';
 
 export interface RunWorkItem {
   run: Run;
@@ -113,7 +119,7 @@ export async function getRunWorkItem(
   const previousRuns = runs.filter(candidate => candidate.id !== run.id);
   const actionContext = await workflowActionContextForTask(db, task);
   const snapshot = await getRunContextEvidenceSnapshot(db, run.id);
-  const contextEvidence = snapshot?.evidence ?? await gatherContextEvidence({
+  const gatheredEvidence = snapshot?.evidence ?? await gatherContextEvidence({
       db,
       projectId: input.projectId,
       actor: input.actor,
@@ -128,8 +134,29 @@ export async function getRunWorkItem(
       extraSources: contextPrepareSources(actionContext.onEnterActions),
       decisionAreas: decisionCheckAreas(actionContext.onEnterActions),
     });
+  const selection = snapshot ? null : selectContextEvidence({
+    evidence: gatheredEvidence,
+    agentProfileSnapshot: run.agentProfileSnapshot,
+  });
+  const contextEvidence = snapshot?.evidence ?? selection!.evidence;
   const documentation = snapshot?.documentation ?? documentationFromEvidence(contextEvidence);
   if (!snapshot) {
+    if (selection!.discarded.length > 0) {
+      await appendEvent(db, {
+        type: 'context.evidence_discarded',
+        projectId: input.projectId,
+        taskId: task.id,
+        runId: run.id,
+        actor: input.actor,
+        payload: {
+          count: selection!.discarded.length,
+          discarded: selection!.discarded,
+          budgetTokens: selection!.budgetTokens,
+          estimatedTokens: selection!.estimatedTokens,
+          charsPerToken: selection!.charsPerToken,
+        },
+      });
+    }
     await createRunContextEvidenceSnapshot(db, {
       projectId: input.projectId,
       runId: run.id,
@@ -143,6 +170,13 @@ export async function getRunWorkItem(
       metadata: {
         workflow: run.workflow,
         actor: input.actor,
+        contextSelection: {
+          budgetTokens: selection!.budgetTokens,
+          estimatedTokens: selection!.estimatedTokens,
+          charsPerToken: selection!.charsPerToken,
+          discardedCount: selection!.discarded.length,
+          discarded: selection!.discarded,
+        },
       },
     });
     await recordWorkItemActions(db, {
@@ -176,17 +210,22 @@ export async function finishRunWorkItem(
     worker: string;
     status: 'succeeded' | 'failed' | 'waiting_on_human';
     output?: unknown;
+    usage?: unknown;
     error?: string;
     artifacts: AdapterArtifact[];
     comments: Array<{ body: string }>;
     artifactAdapters: CapabilityAdapter[];
     commentAdapters: CapabilityAdapter[];
+    head?: RunHead;
+    prAdapters?: CapabilityAdapter[];
+    verification?: RunVerificationResult;
   }
 ): Promise<{
   result: Run;
   task: Task;
   publishJobs: Array<{ provider: string; integrationId: string }>;
   commentMirrorJobs: CommentMirrorJob[];
+  prOpenJobs: Array<{ provider: string; integrationId: string }>;
 }> {
   const taskRef = { projectId: input.projectId, taskKey: input.taskKey };
   const task = await getProjectTask(db, taskRef);
@@ -202,11 +241,52 @@ export async function finishRunWorkItem(
       run: runBeforeFinish,
       actor: input.worker,
       status: input.status,
+      verification: input.verification,
       artifacts: input.artifacts,
       comments: input.comments,
       actions: actionContext.onRunFinishedActions,
       artifactAdapters: input.artifactAdapters,
     });
+    const stateCfg = (actionContext.workflowConfig as any).states?.[task.state];
+    const repairCfg = stateCfg?.repair;
+    const currentAttempt = Number((runBeforeFinish.workflowConfig as Record<string, unknown> | undefined)?.['repair_attempt'] ?? 0);
+    const decision = decideRepair({ verifyGateFailed: actionResult.verifyGateFailed, repair: repairCfg, currentAttempt });
+    if (decision.action === 'create') {
+      const repairWorkflow = stateCfg?.onEnter?.runWorkflow ?? runBeforeFinish.workflow;
+      const v = input.verification;
+      await createPendingRun(tx, {
+        taskRef,
+        workflow: repairWorkflow,
+        dedupKey: `repair:${input.runId}`,
+        workflowConfig: {
+          repair_from: input.runId,
+          repair_attempt: decision.nextAttempt,
+          verification: {
+            passed: false,
+            exitCode: v?.exitCode ?? null,
+            stdoutTail: v?.stdoutTail ?? null,
+            stderrTail: v?.stderrTail ?? null,
+            failedChecks: (v?.checks ?? []).filter((c: any) => !c.passed),
+          },
+        },
+        agentProfileKey: repairCfg?.agentProfile,
+        actor: 'system',
+        eventPayload: { repairFrom: input.runId, repairAttempt: decision.nextAttempt },
+      });
+    } else if (decision.action === 'exhausted') {
+      await appendEvent(tx, {
+        type: 'repair.budget_exhausted',
+        projectId: input.projectId,
+        taskId: task.id,
+        runId: input.runId,
+        actor: 'system',
+        payload: { attempts: decision.attempts, maxAttempts: decision.maxAttempts },
+      });
+      await addComment(tx, taskRef, {
+        author: 'system',
+        body: `Repair budget exhausted after ${decision.maxAttempts} attempts on run ${input.runId}; human intervention required.`,
+      });
+    }
     for (const artifact of input.artifacts) {
       await attachContext(tx, taskRef, {
         name: artifact.name,
@@ -254,12 +334,41 @@ export async function finishRunWorkItem(
         })));
       }
     }
+    const prOpenJobs: Array<{ provider: string; integrationId: string }> = [];
+    if (input.status === 'succeeded' && input.head && !actionResult.verifyGateFailed) {
+      for (const adapter of input.prAdapters ?? []) {
+        const prCapability = adapter.capabilities.pullRequests;
+        if (!prCapability?.planPullRequest) continue;
+        const jobs = await enqueuePrOpenJobs(tx, {
+          provider: adapter.provider,
+          projectId: input.projectId,
+          taskKey: input.taskKey,
+          runId: input.runId,
+          head: input.head,
+          actor: input.worker,
+          plan: planInput => prCapability.planPullRequest!(planInput),
+        });
+        prOpenJobs.push(...jobs.map(job => ({
+          provider: adapter.provider,
+          integrationId: job.integrationId,
+        })));
+      }
+    }
+    const output = input.verification === undefined
+      ? input.output
+      : {
+        ...(typeof input.output === 'object' && input.output !== null && !Array.isArray(input.output)
+          ? input.output as Record<string, unknown>
+          : {}),
+        verification: input.verification,
+      };
     const result = await finishRun(tx, input.runId, {
       worker: input.worker,
       status: input.status,
-      output: input.output,
+      output,
+      usage: input.usage,
       error: input.error,
     });
-    return { result, task, publishJobs, commentMirrorJobs };
+    return { result, task, publishJobs, commentMirrorJobs, prOpenJobs };
   });
 }

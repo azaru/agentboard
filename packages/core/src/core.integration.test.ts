@@ -8,10 +8,14 @@ import { createPool, migrate, parseConfig,
   createProject, createProjectIntegration, deleteProject, getProject, listProjectIntegrations,
   listEnabledProjectIntegrationsByProvider, listProjects, listProjectTemplates, updateProjectIntegration,
   getProjectIntegrationCredentials,
+  enqueuePrOpenJob, claimPrOpenJobs, markPrOpenJobSucceeded,
+  listProjectOutboxIssues, retryProjectOutboxIssue,
   createProjectWithIntegrations,
+  finishRunWorkItem, listWorkflowActionRuns,
   createDesignDecision, getDesignDecision, listDesignDecisions, updateDesignDecision,
-  ConflictError, NotFoundError, ValidationError } from './index.js';
+  ConflictError, InvalidTransitionError, NotFoundError, ValidationError } from './index.js';
 import type pg from 'pg';
+import type { CapabilityAdapter } from './index.js';
 
 const DB_URL = process.env['DATABASE_URL'];
 const taskRef = (task: { projectId: string; key: string }) => ({
@@ -60,6 +64,11 @@ states:
     'scoped-keys-a',
     'scoped-keys-b',
     'delete-cascade-project',
+    'pr-open-project',
+    'verify-gate-project',
+    'outbox-issues-project',
+    'repair-trigger-project',
+    'decision-gate-project',
   ];
 
   beforeEach(async () => {
@@ -86,6 +95,23 @@ states:
     });
     const run = await createRun(pool, { projectId: project.id, taskKey: task.key, workflow: 'implement' });
     expect(run).not.toBeNull();
+    const integration = await createProjectIntegration(pool, project.id, {
+      provider: 'github_prs',
+      config: { repository: 'acme/api' },
+    });
+    const prJob = await enqueuePrOpenJob(pool, {
+      provider: 'github_prs',
+      integrationId: integration.id,
+      projectId: project.id,
+      taskId: task.id,
+      runId: run!.id,
+      repository: 'acme/api',
+      headBranch: `agentboard/${task.key}-deadbeef`,
+      headSha: 'deadbeef',
+      baseBranch: 'main',
+      title: `${task.key}: doomed task`,
+      body: 'body',
+    });
 
     const deleted = await deleteProject(pool, project.slug);
     expect(deleted).toBe(true);
@@ -94,11 +120,475 @@ states:
     const tasksLeft = await pool.query('SELECT 1 FROM tasks WHERE project_id = $1', [project.id]);
     const runsLeft = await pool.query('SELECT 1 FROM runs WHERE id = $1', [run!.id]);
     const eventsLeft = await pool.query('SELECT 1 FROM events WHERE project_id = $1', [project.id]);
+    const prJobsLeft = await pool.query('SELECT 1 FROM pr_open_jobs WHERE id = $1', [prJob.id]);
     expect(tasksLeft.rowCount).toBe(0);
     expect(runsLeft.rowCount).toBe(0);
     expect(eventsLeft.rowCount).toBe(0);
+    expect(prJobsLeft.rowCount).toBe(0);
 
     expect(await deleteProject(pool, 'delete-cascade-project')).toBe(false);
+  });
+
+  it('pr open jobs enqueue, claim and mark succeeded', async () => {
+    const project = await createProject(pool, {
+      name: 'pr-open-project',
+      config: parseConfig(WORKFLOW_YAML).config!,
+    });
+    const task = await createTaskForProject(pool, project.id, { title: 'pr task', actor: 'tester' });
+    const run = await createRun(pool, { projectId: project.id, taskKey: task.key, workflow: 'implement' });
+    const integration = await createProjectIntegration(pool, project.id, {
+      provider: 'github_prs',
+      config: { repository: 'acme/api' },
+    });
+    const branch = `agentboard/${task.key}-cafebabe`;
+    const job = await enqueuePrOpenJob(pool, {
+      provider: 'github_prs',
+      integrationId: integration.id,
+      projectId: project.id,
+      taskId: task.id,
+      runId: run!.id,
+      repository: 'acme/api',
+      headBranch: branch,
+      headSha: 'cafebabe',
+      baseBranch: 'main',
+      title: `${task.key}: pr task`,
+      body: 'body',
+    });
+
+    // Re-enqueue for the same (integration, branch) is idempotent.
+    const again = await enqueuePrOpenJob(pool, {
+      provider: 'github_prs',
+      integrationId: integration.id,
+      projectId: project.id,
+      taskId: task.id,
+      runId: run!.id,
+      repository: 'acme/api',
+      headBranch: branch,
+      headSha: 'cafebabe',
+      baseBranch: 'main',
+      title: `${task.key}: pr task`,
+      body: 'body',
+    });
+    expect(again.id).toBe(job.id);
+
+    const claimed = await claimPrOpenJobs(pool, integration.id);
+    expect(claimed.map(j => j.id)).toContain(job.id);
+    const claimedJob = claimed.find(j => j.id === job.id)!;
+    expect(claimedJob.status).toBe('running');
+    expect(claimedJob.headBranch).toBe(branch);
+
+    await markPrOpenJobSucceeded(pool, job.id, { number: 7, url: 'https://github.com/acme/api/pull/7' });
+    const row = await pool.query('SELECT status, external_pr_number FROM pr_open_jobs WHERE id = $1', [job.id]);
+    expect(row.rows[0]).toMatchObject({ status: 'succeeded', external_pr_number: 7 });
+
+    await deleteProject(pool, project.slug);
+  });
+
+  it('artifact.verify failure blocks PR-open enqueue but records action and event', async () => {
+    const project = await createProject(pool, {
+      name: 'Verify Gate Project',
+      config: parseConfig(`
+name: verify-gate-project
+initial_state: in-progress
+done_state: done
+states:
+  in-progress:
+    on_run_finished:
+      actions:
+        - type: artifact.verify
+    transitions: [review]
+  review:
+    transitions: [done]
+  done: {}
+`).config!,
+    });
+    await createProjectIntegration(pool, project.id, {
+      provider: 'github_prs',
+      config: { repository: 'acme/api' },
+    });
+    const task = await createTaskForProject(pool, project.id, {
+      title: 'verify gated task',
+      state: 'in-progress',
+      actor: 'tester',
+    });
+    const run = await createRun(pool, {
+      projectId: project.id,
+      taskKey: task.key,
+      workflow: 'implement',
+    });
+    await startRun(pool, run!.id, 'worker-1');
+
+    const prAdapters: CapabilityAdapter[] = [{
+      provider: 'github_prs',
+      displayName: 'GitHub PRs',
+      kind: 'source_control',
+      supportsProjectIntegration: true,
+      capabilities: {
+        pullRequests: {
+          planPullRequest: ({ task: planTask, head }) => ({
+            repository: 'acme/api',
+            baseBranch: 'main',
+            headBranch: head.branch,
+            title: `${planTask.taskKey}: ${planTask.taskTitle}`,
+            body: 'body',
+          }),
+        },
+      },
+    }];
+
+    const finished = await finishRunWorkItem(pool, {
+      runId: run!.id,
+      taskKey: task.key,
+      projectId: project.id,
+      worker: 'worker-1',
+      status: 'succeeded',
+      output: { ok: true },
+      artifacts: [],
+      comments: [],
+      artifactAdapters: [],
+      commentAdapters: [],
+      prAdapters,
+      head: {
+        branch: `agentboard/${task.key}-${run!.id}`,
+        sha: 'deadbeef',
+        remoteUrl: 'https://github.com/acme/api.git',
+      },
+      verification: {
+        passed: false,
+        command: 'npm test',
+        exitCode: 1,
+        timedOut: false,
+        stdoutTail: 'stdout',
+        stderrTail: 'stderr',
+        checks: [{ name: 'unit', passed: false, details: 'failed' }],
+      },
+    });
+
+    expect(finished.prOpenJobs).toEqual([]);
+    const prJobs = await pool.query('SELECT 1 FROM pr_open_jobs WHERE run_id = $1', [run!.id]);
+    expect(prJobs.rowCount).toBe(0);
+
+    const actionRuns = await listWorkflowActionRuns(pool, { runId: run!.id });
+    expect(actionRuns[0]).toMatchObject({
+      actionType: 'artifact.verify',
+      status: 'failed',
+      output: {
+        passed: false,
+        reason: 'verify failed',
+        exitCode: 1,
+        stdoutTail: 'stdout',
+        stderrTail: 'stderr',
+      },
+    });
+
+    const event = await pool.query(
+      `SELECT payload FROM events WHERE type = 'workflow.verify_failed' AND run_id = $1`,
+      [run!.id]
+    );
+    expect(event.rows[0]?.payload).toMatchObject({
+      reason: 'verify failed',
+      exitCode: 1,
+      checks: [{ name: 'unit', passed: false, details: 'failed' }],
+    });
+
+    await deleteProject(pool, project.slug);
+  });
+
+  describe('repair trigger', () => {
+    it('creates exactly one pending repair run when verification fails and repair is enabled', async () => {
+      const project = await createProject(pool, {
+        name: 'Repair Trigger Project',
+        config: parseConfig(`
+name: repair-trigger-project
+initial_state: in-progress
+done_state: done
+states:
+  in-progress:
+    on_enter:
+      run_workflow: repair-implement
+    on_run_finished:
+      actions:
+        - type: artifact.verify
+    repair:
+      enabled: true
+      max_attempts: 2
+    transitions: [done]
+  done: {}
+`).config!,
+      });
+      const task = await createTaskForProject(pool, project.id, {
+        title: 'repairable task',
+        state: 'in-progress',
+        actor: 'tester',
+      });
+      const run = await createRun(pool, {
+        projectId: project.id,
+        taskKey: task.key,
+        workflow: 'implement',
+      });
+      await startRun(pool, run!.id, 'worker-1');
+
+      await finishRunWorkItem(pool, {
+        runId: run!.id,
+        taskKey: task.key,
+        projectId: project.id,
+        worker: 'worker-1',
+        status: 'succeeded',
+        output: { ok: true },
+        artifacts: [],
+        comments: [],
+        artifactAdapters: [],
+        commentAdapters: [],
+        verification: {
+          passed: false,
+          command: 'npm test',
+          exitCode: 1,
+          timedOut: false,
+          stdoutTail: 'stdout',
+          stderrTail: 'stderr',
+          checks: [
+            { name: 'unit', passed: false, details: 'failed' },
+            { name: 'lint', passed: true },
+          ],
+        },
+      });
+
+      const repairRuns = await pool.query<{
+        workflow: string;
+        dedup_key: string | null;
+        status: string;
+        workflow_config: Record<string, unknown>;
+      }>(
+        `SELECT workflow, dedup_key, status, workflow_config
+         FROM runs
+         WHERE task_id = $1 AND id <> $2 AND dedup_key = $3
+         ORDER BY created_at ASC`,
+        [task.id, run!.id, `repair:${run!.id}`]
+      );
+      expect(repairRuns.rowCount).toBe(1);
+      expect(repairRuns.rows[0]).toMatchObject({
+        workflow: 'repair-implement',
+        dedup_key: `repair:${run!.id}`,
+        status: 'pending',
+      });
+      expect(repairRuns.rows[0]!.workflow_config).toMatchObject({
+        repair_from: run!.id,
+        repair_attempt: 1,
+        verification: {
+          passed: false,
+          exitCode: 1,
+          stdoutTail: 'stdout',
+          stderrTail: 'stderr',
+          failedChecks: [{ name: 'unit', passed: false, details: 'failed' }],
+        },
+      });
+
+      await deleteProject(pool, project.slug);
+    });
+
+    it('emits repair.budget_exhausted without creating a new run at the default maxAttempts', async () => {
+      const project = await createProject(pool, {
+        name: 'Repair Trigger Project',
+        config: parseConfig(`
+name: repair-trigger-project
+initial_state: in-progress
+done_state: done
+states:
+  in-progress:
+    on_run_finished:
+      actions:
+        - type: artifact.verify
+    repair:
+      enabled: true
+    transitions: [done]
+  done: {}
+`).config!,
+      });
+      const task = await createTaskForProject(pool, project.id, {
+        title: 'exhausted repair task',
+        state: 'in-progress',
+        actor: 'tester',
+      });
+      const run = await createRun(pool, {
+        projectId: project.id,
+        taskKey: task.key,
+        workflow: 'implement',
+        workflowConfig: { repair_attempt: 3 },
+      });
+      await startRun(pool, run!.id, 'worker-1');
+
+      await finishRunWorkItem(pool, {
+        runId: run!.id,
+        taskKey: task.key,
+        projectId: project.id,
+        worker: 'worker-1',
+        status: 'succeeded',
+        output: { ok: true },
+        artifacts: [],
+        comments: [],
+        artifactAdapters: [],
+        commentAdapters: [],
+        verification: {
+          passed: false,
+          command: 'npm test',
+          exitCode: 1,
+          timedOut: false,
+          stdoutTail: 'stdout',
+          stderrTail: 'stderr',
+          checks: [{ name: 'unit', passed: false, details: 'failed' }],
+        },
+      });
+
+      const repairRuns = await pool.query(
+        `SELECT 1 FROM runs WHERE task_id = $1 AND id <> $2`,
+        [task.id, run!.id]
+      );
+      expect(repairRuns.rowCount).toBe(0);
+
+      const event = await pool.query(
+        `SELECT actor, payload FROM events WHERE type = 'repair.budget_exhausted' AND run_id = $1`,
+        [run!.id]
+      );
+      expect(event.rowCount).toBe(1);
+      expect(event.rows[0]).toMatchObject({
+        actor: 'system',
+        payload: { attempts: 3, maxAttempts: 3 },
+      });
+
+      await deleteProject(pool, project.slug);
+    });
+  });
+
+  it('surfaces dead-lettered outbox jobs and retries them, scoped to the project', async () => {
+    const project = await createProject(pool, {
+      name: 'outbox-issues-project',
+      config: parseConfig(WORKFLOW_YAML).config!,
+    });
+    const task = await createTaskForProject(pool, project.id, { title: 'pr task', actor: 'tester' });
+    const run = await createRun(pool, { projectId: project.id, taskKey: task.key, workflow: 'implement' });
+    const integration = await createProjectIntegration(pool, project.id, {
+      provider: 'github_prs',
+      config: { repository: 'acme/api' },
+    });
+
+    // A healthy job still inside its retry budget is NOT an outbox issue.
+    const healthy = await enqueuePrOpenJob(pool, {
+      provider: 'github_prs',
+      integrationId: integration.id,
+      projectId: project.id,
+      taskId: task.id,
+      runId: run!.id,
+      repository: 'acme/api',
+      headBranch: `agentboard/${task.key}-healthy`,
+      headSha: 'aaaaaaa',
+      baseBranch: 'main',
+      title: `${task.key}: pr task`,
+      body: 'body',
+    });
+    await pool.query(`UPDATE pr_open_jobs SET status = 'failed', attempts = 2, last_error = 'transient' WHERE id = $1`, [healthy.id]);
+
+    // A job that exhausted its retries is a dead-letter.
+    const dead = await enqueuePrOpenJob(pool, {
+      provider: 'github_prs',
+      integrationId: integration.id,
+      projectId: project.id,
+      taskId: task.id,
+      runId: run!.id,
+      repository: 'acme/api',
+      headBranch: `agentboard/${task.key}-dead`,
+      headSha: 'bbbbbbb',
+      baseBranch: 'main',
+      title: `${task.key}: pr task`,
+      body: 'body',
+    });
+    await pool.query(`UPDATE pr_open_jobs SET status = 'failed', attempts = 5, last_error = 'permanent boom' WHERE id = $1`, [dead.id]);
+
+    const issues = await listProjectOutboxIssues(pool, { projectId: project.id });
+    expect(issues.map(i => i.id)).toContain(dead.id);
+    expect(issues.map(i => i.id)).not.toContain(healthy.id);
+    const issue = issues.find(i => i.id === dead.id)!;
+    expect(issue).toMatchObject({
+      kind: 'pr_open',
+      projectId: project.id,
+      provider: 'github_prs',
+      integrationId: integration.id,
+      taskId: task.id,
+      attempts: 5,
+      lastError: 'permanent boom',
+    });
+
+    // Retrying from a foreign project must not touch the job.
+    const other = await createProject(pool, {
+      name: 'pr-open-project',
+      config: parseConfig(WORKFLOW_YAML).config!,
+    });
+    await expect(
+      retryProjectOutboxIssue(pool, { projectId: other.id, kind: 'pr_open', jobId: dead.id })
+    ).rejects.toBeInstanceOf(NotFoundError);
+
+    const retried = await retryProjectOutboxIssue(pool, {
+      projectId: project.id,
+      kind: 'pr_open',
+      jobId: dead.id,
+      actor: 'admin',
+    });
+    expect(retried).toMatchObject({ id: dead.id, attempts: 0 });
+
+    const row = await pool.query(`SELECT status, attempts, last_error FROM pr_open_jobs WHERE id = $1`, [dead.id]);
+    expect(row.rows[0]).toMatchObject({ status: 'pending', attempts: 0, last_error: null });
+
+    const event = await pool.query(
+      `SELECT actor, payload FROM events WHERE type = 'outbox.issue_retried' AND project_id = $1`,
+      [project.id]
+    );
+    expect(event.rows[0]?.actor).toBe('admin');
+    expect(event.rows[0]?.payload).toMatchObject({ kind: 'pr_open', jobId: dead.id });
+
+    // Once reset, it is no longer a dead-letter.
+    expect((await listProjectOutboxIssues(pool, { projectId: project.id })).map(i => i.id)).not.toContain(dead.id);
+
+    await deleteProject(pool, project.slug);
+    await deleteProject(pool, other.slug);
+  });
+
+  it('reclaims orphaned running outbox jobs after the stale interval, but not fresh ones', async () => {
+    const project = await createProject(pool, {
+      name: 'outbox-issues-project',
+      config: parseConfig(WORKFLOW_YAML).config!,
+    });
+    const task = await createTaskForProject(pool, project.id, { title: 'pr task', actor: 'tester' });
+    const run = await createRun(pool, { projectId: project.id, taskKey: task.key, workflow: 'implement' });
+    const integration = await createProjectIntegration(pool, project.id, {
+      provider: 'github_prs',
+      config: { repository: 'acme/api' },
+    });
+    const mkJob = (suffix: string) => enqueuePrOpenJob(pool, {
+      provider: 'github_prs',
+      integrationId: integration.id,
+      projectId: project.id,
+      taskId: task.id,
+      runId: run!.id,
+      repository: 'acme/api',
+      headBranch: `agentboard/${task.key}-${suffix}`,
+      headSha: suffix,
+      baseBranch: 'main',
+      title: `${task.key}: pr task`,
+      body: 'body',
+    });
+
+    const stale = await mkJob('stale01');
+    const fresh = await mkJob('fresh01');
+    // A crashed worker leaves the job 'running'. Stale one is well past the interval; fresh one is not.
+    await pool.query(`UPDATE pr_open_jobs SET status = 'running', attempts = 1, updated_at = now() - interval '20 minutes' WHERE id = $1`, [stale.id]);
+    await pool.query(`UPDATE pr_open_jobs SET status = 'running', attempts = 1, updated_at = now() WHERE id = $1`, [fresh.id]);
+
+    const claimed = await claimPrOpenJobs(pool, integration.id);
+    const claimedIds = claimed.map(j => j.id);
+    expect(claimedIds).toContain(stale.id);
+    expect(claimedIds).not.toContain(fresh.id);
+    expect(claimed.find(j => j.id === stale.id)!.attempts).toBe(2);
+
+    await deleteProject(pool, project.slug);
   });
 
   // ---- migrate idempotency ----
@@ -501,6 +991,139 @@ states:
     expect(runsAfterMove2).toHaveLength(2);
     const dedupKey2 = runsAfterMove2.find(r => r.dedupKey !== dedupKey1)!.dedupKey!;
     expect(dedupKey1).not.toBe(dedupKey2);
+  });
+
+  describe('decision.check transition gate', () => {
+    async function createDecisionGateProject(actions: string) {
+      return createProject(pool, {
+        name: 'Decision Gate Project',
+        config: parseConfig(`
+name: decision-gate-project
+initial_state: backlog
+done_state: done
+states:
+  backlog:
+    on_enter:
+      actions:
+${actions}
+    transitions: [review]
+  review:
+    transitions: [done]
+  done: {}
+`).config!,
+      });
+    }
+
+    it('keeps default warning mode non-blocking and records missing areas', async () => {
+      const project = await createDecisionGateProject(`
+        - type: decision.check
+          areas: [security]
+`);
+      const task = await createTaskForProject(pool, project.id, {
+        title: 'warning-only decision gate',
+        state: 'backlog',
+      });
+
+      const moved = await moveProjectTask(pool, project.id, task.key, 'review', 'tester');
+      expect(moved.state).toBe('review');
+
+      const event = await pool.query(
+        `SELECT payload FROM events
+         WHERE type = 'decision.check_warning' AND task_id = $1
+         ORDER BY id DESC
+         LIMIT 1`,
+        [task.id]
+      );
+      expect(event.rows[0]?.payload).toMatchObject({
+        mode: 'warn',
+        from: 'backlog',
+        to: 'review',
+        missingAreas: ['security'],
+      });
+    });
+
+    it('blocks a transition when block mode lacks accepted ADR coverage', async () => {
+      const project = await createDecisionGateProject(`
+        - type: decision.check
+          mode: block
+          areas: [security]
+`);
+      const task = await createTaskForProject(pool, project.id, {
+        title: 'blocked decision gate',
+        state: 'backlog',
+      });
+
+      await expect(
+        moveProjectTask(pool, project.id, task.key, 'review', 'tester')
+      ).rejects.toBeInstanceOf(InvalidTransitionError);
+      expect((await getProjectTask(pool, taskRef(task)))?.state).toBe('backlog');
+
+      const event = await pool.query(
+        `SELECT payload FROM events
+         WHERE type = 'decision.check_blocked' AND task_id = $1
+         ORDER BY id DESC
+         LIMIT 1`,
+        [task.id]
+      );
+      expect(event.rows[0]?.payload).toMatchObject({
+        mode: 'block',
+        from: 'backlog',
+        to: 'review',
+        missingAreas: ['security'],
+      });
+    });
+
+    it('allows block mode when an accepted ADR covers the required area', async () => {
+      const project = await createDecisionGateProject(`
+        - type: decision.check
+          mode: block
+          areas: [security]
+`);
+      await createDesignDecision(pool, project.id, {
+        key: 'adr-security',
+        title: 'Security gate decision',
+        status: 'accepted',
+        decisionType: 'security',
+        areaKeys: ['security'],
+      });
+      const task = await createTaskForProject(pool, project.id, {
+        title: 'covered decision gate',
+        state: 'backlog',
+      });
+
+      const moved = await moveProjectTask(pool, project.id, task.key, 'review', 'tester');
+      expect(moved.state).toBe('review');
+      const blocked = await pool.query(
+        `SELECT 1 FROM events WHERE type = 'decision.check_blocked' AND task_id = $1`,
+        [task.id]
+      );
+      expect(blocked.rowCount).toBe(0);
+    });
+
+    it('reports all missing areas for blocking decision checks', async () => {
+      const project = await createDecisionGateProject(`
+        - type: decision.check
+          mode: block
+          areas: [security, operations]
+`);
+      const task = await createTaskForProject(pool, project.id, {
+        title: 'multi-area decision gate',
+        state: 'backlog',
+      });
+
+      await expect(
+        moveProjectTask(pool, project.id, task.key, 'review', 'tester')
+      ).rejects.toThrow('security, operations');
+
+      const event = await pool.query(
+        `SELECT payload FROM events
+         WHERE type = 'decision.check_blocked' AND task_id = $1
+         ORDER BY id DESC
+         LIMIT 1`,
+        [task.id]
+      );
+      expect(event.rows[0]?.payload?.missingAreas).toEqual(['security', 'operations']);
+    });
   });
 
   // ---- Replaying the SAME dedup key → null (no duplicate run) ----

@@ -7,6 +7,13 @@ import type {
 } from './types.js';
 import { NotFoundError, ValidationError } from './errors.js';
 import { appendEvent } from './events.js';
+import { createEmbeddingProviderFromEnv, type EmbeddingProvider } from './embeddingProvider.js';
+import { withTransaction } from './db.js';
+import { MAX_OUTBOX_ATTEMPTS, OUTBOX_STALE_RUNNING_INTERVAL } from './outboxIssues.js';
+import {
+  enqueueSemanticMemoryIndexJob,
+  searchDocumentationSemantically,
+} from './semanticMemory.js';
 
 type DocumentationDocumentRow = {
   id: string;
@@ -150,43 +157,58 @@ export async function upsertDocumentationDocument(
   if (!doc.title.trim()) throw new ValidationError('title is required', ['title is required']);
   if (!doc.spaceKey.trim()) throw new ValidationError('spaceKey is required', ['spaceKey is required']);
 
-  const res = await db.query<DocumentationDocumentRow>(
-    `INSERT INTO documentation_documents (
-       project_id, integration_id, external_id, space_key, title, url, labels,
-       version_number, source_updated_at, body_storage, body_markdown, metadata, publish_key
-     )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-     ON CONFLICT (integration_id, external_id) DO UPDATE
-       SET space_key = EXCLUDED.space_key,
-           title = EXCLUDED.title,
-           url = EXCLUDED.url,
-           labels = EXCLUDED.labels,
-           version_number = EXCLUDED.version_number,
-           source_updated_at = EXCLUDED.source_updated_at,
-           body_storage = EXCLUDED.body_storage,
-           body_markdown = EXCLUDED.body_markdown,
-           metadata = EXCLUDED.metadata,
-           publish_key = COALESCE(EXCLUDED.publish_key, documentation_documents.publish_key),
-           deleted_at = NULL,
-           updated_at = now()
-     RETURNING *`,
-    [
-      doc.projectId,
-      doc.integrationId,
-      doc.externalId,
-      doc.spaceKey,
-      doc.title,
-      doc.url,
-      JSON.stringify(doc.labels ?? []),
-      doc.versionNumber ?? 0,
-      doc.sourceUpdatedAt ?? null,
-      doc.bodyStorage ?? '',
-      doc.bodyMarkdown ?? '',
-      JSON.stringify(doc.metadata ?? {}),
-      doc.publishKey ?? null,
-    ]
-  );
-  return rowToDocument(res.rows[0]!);
+  const upsert = async (tx: Db): Promise<DocumentationDocument> => {
+    const res = await tx.query<DocumentationDocumentRow>(
+      `INSERT INTO documentation_documents (
+         project_id, integration_id, external_id, space_key, title, url, labels,
+         version_number, source_updated_at, body_storage, body_markdown, metadata, publish_key
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+       ON CONFLICT (integration_id, external_id) DO UPDATE
+         SET space_key = EXCLUDED.space_key,
+             title = EXCLUDED.title,
+             url = EXCLUDED.url,
+             labels = EXCLUDED.labels,
+             version_number = EXCLUDED.version_number,
+             source_updated_at = EXCLUDED.source_updated_at,
+             body_storage = EXCLUDED.body_storage,
+             body_markdown = EXCLUDED.body_markdown,
+             metadata = EXCLUDED.metadata,
+             publish_key = COALESCE(EXCLUDED.publish_key, documentation_documents.publish_key),
+             deleted_at = NULL,
+             updated_at = now()
+       RETURNING *`,
+      [
+        doc.projectId,
+        doc.integrationId,
+        doc.externalId,
+        doc.spaceKey,
+        doc.title,
+        doc.url,
+        JSON.stringify(doc.labels ?? []),
+        doc.versionNumber ?? 0,
+        doc.sourceUpdatedAt ?? null,
+        doc.bodyStorage ?? '',
+        doc.bodyMarkdown ?? '',
+        JSON.stringify(doc.metadata ?? {}),
+        doc.publishKey ?? null,
+      ]
+    );
+    const document = rowToDocument(res.rows[0]!);
+    await enqueueSemanticMemoryIndexJob({
+      db: tx,
+      projectId: document.projectId,
+      sourceType: 'documentation_document',
+      sourceId: document.id,
+      reason: 'documentation.upserted',
+    });
+    return document;
+  };
+
+  if ('totalCount' in db) {
+    return withTransaction(db, upsert);
+  }
+  return upsert(db);
 }
 
 export async function markMissingDocumentationDeleted(
@@ -234,7 +256,7 @@ export async function updateDocumentationSyncState(
 export async function searchDocumentation(
   db: Db,
   projectIdOrSlug: string,
-  input: { query?: string; limit?: number }
+  input: { query?: string; limit?: number; embeddingProvider?: EmbeddingProvider | null }
 ): Promise<DocumentationSearchResult[]> {
   const projectId = await getProjectId(db, projectIdOrSlug);
   const limit = Math.min(Math.max(input.limit ?? 5, 1), 20);
@@ -257,6 +279,21 @@ export async function searchDocumentation(
       score: Number(row.score),
       content: row.body_markdown,
     }));
+  }
+
+  const embeddingProvider = input.embeddingProvider ?? createEmbeddingProviderFromEnv();
+  if (embeddingProvider) {
+    try {
+      const semanticRows = await searchDocumentationSemantically(db, projectId, {
+        query,
+        limit,
+        embeddingProvider,
+      });
+      if (semanticRows.length > 0) return semanticRows;
+    } catch {
+      // Fall back to lexical search. Context gathering must keep working when
+      // the optional BYO embedding endpoint is unavailable.
+    }
   }
 
   const res = await db.query<DocumentationDocumentRow & { score: number }>(
@@ -378,9 +415,11 @@ export async function claimDocumentationPublishJobs(
        SELECT id
        FROM documentation_publish_jobs
        WHERE integration_id = $1
-         AND status in ('pending', 'failed')
-         AND next_attempt_at <= now()
-         AND attempts < 5
+         AND attempts < ${MAX_OUTBOX_ATTEMPTS}
+         AND (
+           (status in ('pending', 'failed') AND next_attempt_at <= now())
+           OR (status = 'running' AND updated_at < now() - interval '${OUTBOX_STALE_RUNNING_INTERVAL}')
+         )
        ORDER BY created_at
        FOR UPDATE SKIP LOCKED
        LIMIT $2

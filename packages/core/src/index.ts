@@ -9,9 +9,11 @@ export type {
   ProjectTemplate,
   AgentExecutorType,
   AgentProfile,
+  AgentProfileCapability,
   AgentProfileSnapshot,
   Task,
   Run,
+  RunUsage,
   RunStatus,
   EventRow,
   ContextDoc,
@@ -33,8 +35,12 @@ export type {
   DocumentationSearchResult,
   DocumentationPublishJob,
   DocumentationPublishJobStatus,
+  PrOpenJob,
+  PrOpenJobStatus,
   WorkflowActionRun,
   WorkflowActionStatus,
+  VerificationCheck,
+  RunVerificationResult,
   Db,
 } from './types.js';
 
@@ -51,6 +57,9 @@ export type {
   CapabilityAdapter,
   CatalogCapability,
   CommentMirrorCapability,
+  OpenPullRequestCapability,
+  PullRequestPlan,
+  RunHead,
   ContextSourceCapability,
   DocumentationSyncDocumentInput,
   DocumentationSyncRuntime,
@@ -81,6 +90,13 @@ export type {
 } from './config.js';
 export { parseConfig, allowedTransitions } from './config.js';
 
+export {
+  ACCEPTANCE_SCHEMA_VERSION,
+  parseAcceptance,
+  type AcceptanceCriterion,
+  type AcceptanceSpec,
+} from './acceptance.js';
+
 export { createPool, withTransaction } from './db.js';
 
 export { appendEvent, listEvents } from './events.js';
@@ -106,10 +122,13 @@ export {
 } from './projectWorkflow.js';
 
 export {
+  AGENT_PROFILE_CAPABILITIES,
   createAgentProfile,
+  DEFAULT_AGENT_PROFILES,
   ensureDefaultAgentProfiles,
   fallbackAgentProfileSnapshot,
   listAgentProfiles,
+  REFERENCE_BYO_AGENT_PROFILE_KEYS,
   resolveAgentProfileForTask,
   snapshotAgentProfile,
   updateAgentProfile,
@@ -163,6 +182,59 @@ export {
 } from './contextEvidenceCache.js';
 
 export {
+  contextBudgetFromAgentProfile,
+  selectContextEvidence,
+  type ContextDiscardReason,
+  type ContextEvidenceDiscard,
+  type ContextEvidenceSelection,
+} from './contextScoring.js';
+
+export {
+  normalizeRunUsage,
+  outputWithNormalizedUsage,
+} from './runUsage.js';
+
+export {
+  createEmbeddingProviderFromEnv,
+  createOpenAICompatibleEmbeddingProvider,
+  EmbeddingProviderError,
+  type EmbeddingProvider,
+  type OpenAICompatibleEmbeddingProviderConfig,
+} from './embeddingProvider.js';
+
+export {
+  chunkSemanticText,
+  claimSemanticMemoryIndexJobs,
+  enqueueSemanticMemoryIndexJob,
+  findSimilarTasksByText,
+  findSimilarTasksSemantically,
+  hashSemanticContent,
+  indexDocumentationSemanticMemory,
+  indexTaskSemanticMemory,
+  processSemanticMemoryIndexJob,
+  processSemanticMemoryIndexJobs,
+  searchDocumentationSemantically,
+  type ChunkTextOptions,
+  type SemanticMemoryIndexJob,
+  type SemanticMemoryIndexJobStatus,
+  type SemanticMemoryIndexResult,
+  type SemanticMemorySourceType,
+  type SemanticSearchOptions,
+} from './semanticMemory.js';
+
+export {
+  evaluateSemanticMemoryRecall,
+  type SemanticMemoryEvaluationCase,
+  type SemanticMemoryEvaluationResult,
+} from './semanticMemoryEvaluation.js';
+
+export {
+  evaluatePolicyGates,
+  type PolicyGateDecision,
+  type PolicyGateReason,
+} from './policyGates.js';
+
+export {
   listWorkflowActionRuns,
   recordWorkflowActionRun,
 } from './workflowActionRuns.js';
@@ -194,6 +266,10 @@ export {
 } from './application/runUseCases.js';
 
 export {
+  recordAttendedVerification,
+} from './application/taskVerification.js';
+
+export {
   createProjectWithIntegrations,
   type ProjectIntegrationProvisionInput,
   type ProjectProvisionInput,
@@ -204,6 +280,33 @@ export {
   syncProjectIntegration,
   type ProjectIntegrationSyncInput,
 } from './application/projectIntegrationSync.js';
+
+export {
+  computeProjectMetrics,
+  getProjectMetrics,
+  type ComputeMetricsOptions,
+  type MetricsEvent,
+  type ProjectMetrics,
+} from './application/projectMetrics.js';
+
+export {
+  getProjectDashboard,
+  type ProjectDashboard,
+} from './application/projectDashboard.js';
+
+export {
+  computeProjectAdoption,
+  getProjectAdoption,
+  type AdoptionEvent,
+  type ProjectAdoption,
+} from './application/projectAdoption.js';
+
+export {
+  exportProjectAuditEvents,
+  type AuditResult,
+  type ProjectAuditEvent,
+  type ProjectAuditExportInput,
+} from './application/projectAudit.js';
 
 export {
   createProjectIntegrationSettings,
@@ -257,6 +360,16 @@ export {
 } from './application/projectMemoryQueries.js';
 
 export {
+  MAX_OUTBOX_ATTEMPTS,
+  listProjectOutboxIssues,
+  retryProjectOutboxIssue,
+  type ListProjectOutboxIssuesInput,
+  type OutboxIssue,
+  type OutboxIssueKind,
+  type RetryProjectOutboxIssueInput,
+} from './outboxIssues.js';
+
+export {
   attachTaskContextDoc,
   claimNextTaskInProject,
   claimProjectTaskWork,
@@ -287,8 +400,10 @@ export {
   addExternalComment,
   alignExternalWorkItemState,
   deleteExternalWorkItem,
+  getExternalWorkItemVerificationGate,
   listExternalWorkItems,
   moveExternalWorkItem,
+  moveExternalWorkItemByKey,
   recordExternalDelivery,
   recordExternalWorkEvent,
   recordIntegrationEvent,
@@ -300,6 +415,18 @@ export {
 export {
   enqueueArtifactPublishJobs,
 } from './application/publicationOutbox.js';
+
+export {
+  enqueuePrOpenJobs,
+} from './application/pullRequestOutbox.js';
+
+export {
+  claimPrOpenJobs,
+  enqueuePrOpenJob,
+  markPrOpenJobFailed,
+  markPrOpenJobSucceeded,
+  type PrOpenJobInput,
+} from './prOpenJobs.js';
 
 export {
   resolveJiraProjectBoardMappings,
@@ -350,6 +477,7 @@ export { createApiKey, verifyToken } from './auth.js';
 
 export {
   NotFoundError,
+  ClaimConflictError,
   ConflictError,
   InvalidTransitionError,
   UnsupportedCapabilityError,

@@ -1,4 +1,10 @@
-import type { AgentExecutorType, AgentProfile, AgentProfileSnapshot, Db } from './types.js';
+import type {
+  AgentExecutorType,
+  AgentProfile,
+  AgentProfileCapability,
+  AgentProfileSnapshot,
+  Db,
+} from './types.js';
 import { NotFoundError, ValidationError } from './errors.js';
 
 type AgentProfileRow = {
@@ -7,6 +13,7 @@ type AgentProfileRow = {
   key: string;
   name: string;
   capability: string;
+  capabilities?: AgentProfileCapability[] | unknown;
   executor_type: AgentExecutorType;
   executor_key: string;
   executor_config: Record<string, unknown>;
@@ -21,6 +28,7 @@ export type AgentProfileInput = {
   key: string;
   name: string;
   capability: string;
+  capabilities?: AgentProfileCapability[];
   executorType?: AgentExecutorType;
   executorKey?: string;
   executorConfig?: Record<string, unknown>;
@@ -29,11 +37,12 @@ export type AgentProfileInput = {
   enabled?: boolean;
 };
 
-const DEFAULT_PROFILES: AgentProfileInput[] = [
+export const DEFAULT_AGENT_PROFILES: AgentProfileInput[] = [
   {
     key: 'clarify',
     name: 'Clarify Agent',
     capability: 'clarify',
+    capabilities: ['clarify'],
     executorType: 'remote_worker',
     promptTemplate:
       'Read the full work item, prior conversation, previous runs, and context docs. Ask blocking questions with waiting_on_human or attach the requested clarification artifact and succeed.',
@@ -42,6 +51,7 @@ const DEFAULT_PROFILES: AgentProfileInput[] = [
     key: 'business-clarifier',
     name: 'Business Clarifier',
     capability: 'clarify',
+    capabilities: ['clarify'],
     executorType: 'remote_worker',
     promptTemplate:
       'Clarify business intent. Review task, conversation, previous runs, and context docs before asking. If blocked, ask concise business questions and wait. If clear, attach refined-spec.md and succeed.',
@@ -50,11 +60,78 @@ const DEFAULT_PROFILES: AgentProfileInput[] = [
     key: 'technical-clarifier',
     name: 'Technical Clarifier',
     capability: 'clarify',
+    capabilities: ['clarify'],
     executorType: 'remote_worker',
     promptTemplate:
-      'Clarify technical decisions. Review refined-spec.md, task, conversation, previous runs, and context docs before asking. If blocked, ask concise technical questions and wait. If clear, attach tech-spec.md and succeed.',
+      'Clarify technical decisions. Review refined-spec.md, task, conversation, previous runs, and context docs before asking. If blocked, ask concise technical questions and wait. If clear, attach tech-spec.md plus acceptance.json using schemaVersion 1 with verifiable id/description/check criteria, and succeed.',
+  },
+  {
+    key: 'claude-code',
+    name: 'Claude Code',
+    capability: 'implement',
+    capabilities: ['implement', 'feature', 'bugfix', 'refactor', 'test'],
+    executorType: 'remote_worker',
+    executorKey: 'claude-code',
+    executorConfig: { reference: true },
+    promptTemplate:
+      'Use the AgentBoard context file as the source of truth, make the requested code change in the worktree, write artifacts under .agentboard/artifacts, and leave verification to the runner.',
+    modelConfig: { contextBudgetTokens: 120000 },
+  },
+  {
+    key: 'codex-cli',
+    name: 'Codex CLI',
+    capability: 'implement',
+    capabilities: ['implement', 'feature', 'bugfix', 'refactor', 'test'],
+    executorType: 'remote_worker',
+    executorKey: 'codex-cli',
+    executorConfig: { reference: true },
+    promptTemplate:
+      'Use the AgentBoard context file as the source of truth, make the requested code change in the worktree, write artifacts under .agentboard/artifacts, and leave verification to the runner.',
+    modelConfig: { contextBudgetTokens: 120000 },
+  },
+  {
+    key: 'cursor-cli',
+    name: 'Cursor CLI',
+    capability: 'implement',
+    capabilities: ['implement', 'feature', 'refactor'],
+    executorType: 'remote_worker',
+    executorKey: 'cursor-cli',
+    executorConfig: { reference: true },
+    promptTemplate:
+      'Use the AgentBoard context file as the source of truth, make the requested code change in the worktree, write artifacts under .agentboard/artifacts, and leave verification to the runner.',
+    modelConfig: { contextBudgetTokens: 120000 },
+  },
+  {
+    key: 'openhands',
+    name: 'OpenHands',
+    capability: 'implement',
+    capabilities: ['implement', 'feature', 'bugfix', 'test'],
+    executorType: 'remote_worker',
+    executorKey: 'openhands',
+    executorConfig: { reference: true },
+    promptTemplate:
+      'Use the AgentBoard context file as the source of truth, make the requested code change in the worktree, write artifacts under .agentboard/artifacts, and leave verification to the runner.',
+    modelConfig: { contextBudgetTokens: 120000 },
   },
 ];
+
+export const REFERENCE_BYO_AGENT_PROFILE_KEYS = [
+  'claude-code',
+  'codex-cli',
+  'cursor-cli',
+  'openhands',
+] as const;
+
+export const AGENT_PROFILE_CAPABILITIES = [
+  'clarify',
+  'implement',
+  'bugfix',
+  'feature',
+  'refactor',
+  'test',
+  'documentation',
+  'review',
+] as const satisfies readonly AgentProfileCapability[];
 
 function normalizeKey(key: string): string {
   const trimmed = key.trim();
@@ -65,16 +142,46 @@ function normalizeKey(key: string): string {
 function normalizeExecutorKey(key: string | undefined, executorType: AgentExecutorType): string {
   const trimmed = key?.trim();
   if (trimmed) return trimmed;
-  return executorType === 'remote_worker' ? 'polling-worker' : executorType;
+  return 'polling-worker';
+}
+
+function normalizeCapabilities(
+  capabilities: AgentProfileInput['capabilities'] | unknown,
+  fallbackCapability: string
+): AgentProfileCapability[] {
+  const raw = Array.isArray(capabilities) && capabilities.length > 0
+    ? capabilities
+    : [fallbackCapability];
+  const allowed = new Set<string>(AGENT_PROFILE_CAPABILITIES);
+  const normalized: AgentProfileCapability[] = [];
+  const errors: string[] = [];
+  for (const value of raw) {
+    if (typeof value !== 'string' || !value.trim()) {
+      errors.push('capabilities must contain non-empty strings');
+      continue;
+    }
+    const capability = value.trim();
+    if (!allowed.has(capability)) {
+      errors.push(`unknown agent profile capability '${capability}'`);
+      continue;
+    }
+    if (!normalized.includes(capability as AgentProfileCapability)) {
+      normalized.push(capability as AgentProfileCapability);
+    }
+  }
+  if (errors.length > 0) throw new ValidationError('invalid agent profile capabilities', errors);
+  return normalized.length > 0 ? normalized : ['implement'];
 }
 
 function rowToAgentProfile(row: AgentProfileRow): AgentProfile {
+  const capabilities = normalizeCapabilities(row.capabilities, row.capability);
   return {
     id: row.id,
     projectId: row.project_id,
     key: row.key,
     name: row.name,
     capability: row.capability,
+    capabilities,
     executorType: row.executor_type,
     executorKey: row.executor_key,
     executorConfig: row.executor_config ?? {},
@@ -92,6 +199,7 @@ export function snapshotAgentProfile(profile: AgentProfile): AgentProfileSnapsho
     key: profile.key,
     name: profile.name,
     capability: profile.capability,
+    capabilities: profile.capabilities,
     executorType: profile.executorType,
     executorKey: profile.executorKey,
     executorConfig: profile.executorConfig,
@@ -106,6 +214,7 @@ export function fallbackAgentProfileSnapshot(workflow: string): AgentProfileSnap
     key: workflow,
     name: workflow,
     capability: workflow,
+    capabilities: ['implement'],
     executorType: 'remote_worker',
     executorKey: 'polling-worker',
     executorConfig: {},
@@ -115,18 +224,19 @@ export function fallbackAgentProfileSnapshot(workflow: string): AgentProfileSnap
 }
 
 export async function ensureDefaultAgentProfiles(db: Db, projectId: string): Promise<void> {
-  for (const profile of DEFAULT_PROFILES) {
+  for (const profile of DEFAULT_AGENT_PROFILES) {
     await db.query(
       `INSERT INTO agent_profiles (
-         project_id, key, name, capability, executor_type, executor_key, executor_config, prompt_template, model_config, enabled
+         project_id, key, name, capability, capabilities, executor_type, executor_key, executor_config, prompt_template, model_config, enabled
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true)
        ON CONFLICT (project_id, key) DO NOTHING`,
       [
         projectId,
         profile.key,
         profile.name,
         profile.capability,
+        JSON.stringify(normalizeCapabilities(profile.capabilities, profile.capability)),
         profile.executorType ?? 'remote_worker',
         normalizeExecutorKey(profile.executorKey, profile.executorType ?? 'remote_worker'),
         JSON.stringify(profile.executorConfig ?? {}),
@@ -168,6 +278,7 @@ export async function createAgentProfile(
   const capability = input.capability.trim();
   const executorType = input.executorType ?? 'remote_worker';
   const executorKey = normalizeExecutorKey(input.executorKey, executorType);
+  const capabilities = normalizeCapabilities(input.capabilities, capability);
   if (!name) throw new ValidationError('agent profile name is required', ['agent profile name is required']);
   if (!capability) {
     throw new ValidationError('agent profile capability is required', ['agent profile capability is required']);
@@ -175,15 +286,16 @@ export async function createAgentProfile(
 
   const res = await db.query<AgentProfileRow>(
     `INSERT INTO agent_profiles (
-       project_id, key, name, capability, executor_type, executor_key, executor_config, prompt_template, model_config, enabled
+       project_id, key, name, capability, capabilities, executor_type, executor_key, executor_config, prompt_template, model_config, enabled
      )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
      RETURNING *`,
     [
       projectId,
       key,
       name,
       capability,
+      JSON.stringify(capabilities),
       executorType,
       executorKey,
       JSON.stringify(input.executorConfig ?? {}),
@@ -220,6 +332,9 @@ export async function updateAgentProfile(
     key: input.key !== undefined ? normalizeKey(input.key) : existing.key,
     name: input.name !== undefined ? input.name.trim() : existing.name,
     capability: input.capability !== undefined ? input.capability.trim() : existing.capability,
+    capabilities: input.capabilities !== undefined
+      ? normalizeCapabilities(input.capabilities, input.capability ?? existing.capability)
+      : existing.capabilities,
     executorType,
     executorKey,
     executorConfig: input.executorConfig ?? existing.executorConfig,
@@ -237,12 +352,13 @@ export async function updateAgentProfile(
      SET key = $3,
          name = $4,
          capability = $5,
-         executor_type = $6,
-         executor_key = $7,
-         executor_config = $8,
-         prompt_template = $9,
-         model_config = $10,
-         enabled = $11,
+         capabilities = $6,
+         executor_type = $7,
+         executor_key = $8,
+         executor_config = $9,
+         prompt_template = $10,
+         model_config = $11,
+         enabled = $12,
          updated_at = now()
      WHERE project_id = $1 AND id = $2
      RETURNING *`,
@@ -252,6 +368,7 @@ export async function updateAgentProfile(
       next.key,
       next.name,
       next.capability,
+      JSON.stringify(next.capabilities),
       next.executorType,
       next.executorKey,
       JSON.stringify(next.executorConfig),

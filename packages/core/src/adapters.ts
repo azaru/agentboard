@@ -9,6 +9,7 @@ import type {
   DocumentationSearchResult,
   EnabledProjectIntegration,
   EventRow,
+  PrOpenJob,
   Run,
   Task,
 } from './types.js';
@@ -56,6 +57,35 @@ export interface ArtifactPublishResult {
   bodyMarkdown?: string;
   metadata?: Record<string, unknown>;
   publishKey?: string | null;
+}
+
+export interface RunHead {
+  branch: string;
+  sha: string;
+  remoteUrl?: string;
+}
+
+export interface PullRequestPlan {
+  repository: string;
+  baseBranch: string;
+  headBranch: string;
+  title: string;
+  body: string;
+}
+
+export interface OpenPullRequestCapability {
+  planPullRequest?(input: {
+    task: ArtifactPublishTaskContext;
+    integration: { id: string; config: Record<string, unknown> };
+    head: RunHead;
+    evidence: ContextEvidence[];
+  }): PullRequestPlan | null;
+  openPr?(input: {
+    integration: EnabledProjectIntegration;
+    job: PrOpenJob;
+    credentials?: Record<string, unknown> | null;
+    credentialsRef?: string | null;
+  }): Promise<{ number: number; url: string }>;
 }
 
 export interface DiscoverCapability {
@@ -121,6 +151,22 @@ export interface ExternalWorkRuntime {
   move(input: ExternalWorkItemSyncInput & { to: string; createState?: string }): Promise<{
     task: Task;
     action: 'created' | 'moved' | 'unchanged';
+  }>;
+  moveByKey(input: {
+    scope: Pick<ExternalWorkScope, 'projectId'>;
+    taskKey: string;
+    to: string;
+    actor: string;
+  }): Promise<{ task: Task | null; action: 'moved' | 'unchanged' | 'task_not_found' }>;
+  verificationGate(input: {
+    scope: Pick<ExternalWorkScope, 'projectId'>;
+    taskKey: string;
+    runIdPrefix?: string | null;
+  }): Promise<{
+    task: Task | null;
+    passed: boolean;
+    reason: 'task_not_found' | 'missing_verification' | 'missing_run_verification' | 'verify_failed' | null;
+    lastEventType: 'workflow.verify_passed' | 'workflow.verify_failed' | null;
   }>;
   alignState(input: ExternalWorkItemSyncInput & { to: string; createState?: string; forcedSource?: string }): Promise<{
     task: Task;
@@ -405,6 +451,7 @@ export interface AdapterCapabilities {
   comments?: CommentMirrorCapability;
   documentation?: DocumentationCapability;
   artifacts?: ArtifactPublishCapability;
+  pullRequests?: OpenPullRequestCapability;
   contextSources?: ContextSourceCapability;
   execution?: ExecutionCapability;
 }
