@@ -151,7 +151,11 @@ export async function executeRunFinishedActions(
           actor: input.actor,
           payload: {
             checks: verification.checks ?? [],
+            command: verification.command ?? null,
             exitCode: verification.exitCode,
+            reportedBy: input.actor,
+            source: 'daemon',
+            timedOut: verification.timedOut,
           },
         });
         continue;
@@ -185,8 +189,14 @@ export async function executeRunFinishedActions(
           actor: input.actor,
           payload: {
             checks: verification?.checks ?? [],
+            command: verification?.command ?? null,
             exitCode: verification?.exitCode ?? null,
             reason,
+            reportedBy: input.actor,
+            source: 'daemon',
+            stderrTail: verification?.stderrTail ?? null,
+            stdoutTail: verification?.stdoutTail ?? null,
+            timedOut: verification?.timedOut ?? null,
           },
         });
         verifyGateFailed = true;

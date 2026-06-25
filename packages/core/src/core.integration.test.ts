@@ -391,7 +391,13 @@ states:
     );
     expect(event.rows[0]?.payload).toMatchObject({
       reason: 'verify failed',
+      reportedBy: 'worker-1',
+      source: 'daemon',
+      command: 'npm test',
       exitCode: 1,
+      timedOut: false,
+      stdoutTail: 'stdout',
+      stderrTail: 'stderr',
       checks: [{ name: 'unit', passed: false, details: 'failed' }],
     });
 
