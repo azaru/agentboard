@@ -8,3 +8,5 @@ CLAUDE.md
 .agents/
 .pnpm-store/
 .claude/
+roadmap/
+roadmap.md
