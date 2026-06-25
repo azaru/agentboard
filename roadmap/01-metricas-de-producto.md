@@ -7,9 +7,10 @@
 
 ## Intencion
 
-Medir si AgentBoard mejora la calidad del output: runs que llegan a PR, PRs con
-verify verde, reaperturas y tiempo clarify-to-PR. Sin estas metricas, la tesis de
-verify y memoria no se puede demostrar.
+Medir si AgentBoard mejora la calidad del output: runs que llegan a PR abierto
+confirmado (`pr.opened`, no solo `pr.open_queued`), PRs con verify verde,
+reaperturas y tiempo clarify-to-PR. Sin estas metricas, la tesis de verify y
+memoria no se puede demostrar.
 
 ## Arquitectura protegida
 

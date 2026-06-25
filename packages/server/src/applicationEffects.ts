@@ -227,6 +227,7 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
         await markPrOpenJobSucceeded(pool, job.id, { number: result.number, url: result.url });
         await appendEvent(pool, {
           type: 'pr.opened',
+          projectId: job.projectId,
           taskId: job.taskId,
           runId: job.runId ?? undefined,
           actor,
@@ -244,6 +245,7 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
         try {
           await appendEvent(pool, {
             type: 'pr.open_failed',
+            projectId: job.projectId,
             taskId: job.taskId,
             runId: job.runId ?? undefined,
             actor,

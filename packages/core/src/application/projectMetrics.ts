@@ -4,7 +4,7 @@ import { getProjectWorkflow } from '../projectWorkflow.js';
 
 const METRIC_EVENT_TYPES = [
   'run.created',
-  'pr.open_queued',
+  'pr.opened',
   'task.state_changed',
   'workflow.verify_passed',
   'workflow.verify_failed',
@@ -73,17 +73,17 @@ export function computeProjectMetrics(
   const runsTotal = events.filter(event => event.type === 'run.created').length;
   const reachedRunIds = new Set(
     events
-      .filter(event => event.type === 'pr.open_queued' && event.runId !== null)
+      .filter(event => event.type === 'pr.opened' && event.runId !== null)
       .map(event => event.runId as string)
   );
   const runsReachedPr = reachedRunIds.size;
-  const prsTotal = events.filter(event => event.type === 'pr.open_queued').length;
+  const prsTotal = events.filter(event => event.type === 'pr.opened').length;
   const verifyPassed = events.filter(event => event.type === 'workflow.verify_passed');
   const verifyFailed = events.filter(event => event.type === 'workflow.verify_failed');
   const verifyEventsTotal = verifyPassed.length + verifyFailed.length;
   const prRunIds = new Set(
     events
-      .filter(event => event.type === 'pr.open_queued' && event.runId !== null)
+      .filter(event => event.type === 'pr.opened' && event.runId !== null)
       .map(event => event.runId as string)
   );
   const verifiedGreenRunIds = new Set(
@@ -167,7 +167,7 @@ function countReopens(events: MetricsEvent[], opts: ComputeMetricsOptions): numb
 function computeClarifyToPrMedianSeconds(events: MetricsEvent[]): number | null {
   const latestPrByTask = new Map<string, Date>();
   for (const event of events) {
-    if (event.type !== 'pr.open_queued' || !event.taskId) continue;
+    if (event.type !== 'pr.opened' || !event.taskId) continue;
     const current = latestPrByTask.get(event.taskId);
     if (!current || event.occurredAt > current) latestPrByTask.set(event.taskId, event.occurredAt);
   }

@@ -29,14 +29,25 @@ describe('computeProjectMetrics', () => {
       event({ type: 'run.created', runId: 'run-1' }),
       event({ type: 'run.created', runId: 'run-2' }),
       event({ type: 'run.created', runId: 'run-3' }),
-      event({ type: 'pr.open_queued', runId: 'run-1' }),
-      event({ type: 'pr.open_queued', runId: 'run-2' }),
+      event({ type: 'pr.opened', runId: 'run-1' }),
+      event({ type: 'pr.opened', runId: 'run-2' }),
     ], opts);
 
     expect(metrics.runsTotal).toBe(3);
     expect(metrics.runsReachedPr).toBe(2);
     expect(metrics.runToPrRate).toBeCloseTo(2 / 3);
     expect(metrics.prsTotal).toBe(2);
+  });
+
+  it('does not count queued PR outbox jobs as opened PRs', () => {
+    const metrics = computeProjectMetrics([
+      event({ type: 'run.created', runId: 'run-1' }),
+      event({ type: 'pr.open_queued', runId: 'run-1' }),
+    ], opts);
+
+    expect(metrics.runsReachedPr).toBe(0);
+    expect(metrics.runToPrRate).toBe(0);
+    expect(metrics.prsTotal).toBe(0);
   });
 
   it('runToPrRate is null when runsTotal is 0', () => {
@@ -86,7 +97,7 @@ describe('computeProjectMetrics', () => {
         runId: 'run-1',
         payload: { workflow: 'clarify' },
       }),
-      event({ type: 'pr.open_queued', occurredAt: at(70), taskId: 'task-1', runId: 'run-1' }),
+      event({ type: 'pr.opened', occurredAt: at(70), taskId: 'task-1', runId: 'run-1' }),
     ], opts);
 
     expect(metrics.clarifyToPrMedianSeconds).toBe(60);
@@ -101,7 +112,7 @@ describe('computeProjectMetrics', () => {
         runId: 'run-1',
         payload: { workflow: 'clarify' },
       }),
-      event({ type: 'pr.open_queued', occurredAt: at(100), taskId: 'task-1', runId: 'run-1' }),
+      event({ type: 'pr.opened', occurredAt: at(100), taskId: 'task-1', runId: 'run-1' }),
       event({
         type: 'run.created',
         occurredAt: at(0),
@@ -109,7 +120,7 @@ describe('computeProjectMetrics', () => {
         runId: 'run-2',
         payload: { capability: 'clarify' },
       }),
-      event({ type: 'pr.open_queued', occurredAt: at(200), taskId: 'task-2', runId: 'run-2' }),
+      event({ type: 'pr.opened', occurredAt: at(200), taskId: 'task-2', runId: 'run-2' }),
     ], opts);
 
     expect(metrics.clarifyToPrMedianSeconds).toBe(100);
@@ -124,7 +135,7 @@ describe('computeProjectMetrics', () => {
         runId: 'run-1',
         payload: { workflow: 'implement' },
       }),
-      event({ type: 'pr.open_queued', occurredAt: at(100), taskId: 'task-1', runId: 'run-1' }),
+      event({ type: 'pr.opened', occurredAt: at(100), taskId: 'task-1', runId: 'run-1' }),
     ], opts);
 
     expect(metrics.clarifyToPrMedianSeconds).toBeNull();
@@ -140,14 +151,14 @@ describe('computeProjectMetrics', () => {
     expect(metrics.verifyPassRate).toBeCloseTo(2 / 3);
   });
 
-  it('prsVerifiedGreen counts verified green runs that queued PRs', () => {
+  it('prsVerifiedGreen counts verified green runs with opened PRs', () => {
     const metrics = computeProjectMetrics([
       event({ type: 'workflow.verify_passed', runId: 'run-1' }),
-      event({ type: 'pr.open_queued', runId: 'run-1' }),
+      event({ type: 'pr.opened', runId: 'run-1' }),
       event({ type: 'workflow.verify_passed', runId: 'run-2' }),
-      event({ type: 'pr.open_queued', runId: 'run-3' }),
+      event({ type: 'pr.opened', runId: 'run-3' }),
       event({ type: 'workflow.verify_failed', runId: 'run-4' }),
-      event({ type: 'pr.open_queued', runId: 'run-4' }),
+      event({ type: 'pr.opened', runId: 'run-4' }),
     ], opts);
 
     expect(metrics.prsVerifiedGreen).toBe(1);
@@ -156,7 +167,7 @@ describe('computeProjectMetrics', () => {
   it('prsVerifiedGreen and verifyPassRate are null when no verify events exist', () => {
     const metrics = computeProjectMetrics([
       event({ type: 'run.created', runId: 'run-1' }),
-      event({ type: 'pr.open_queued', runId: 'run-1' }),
+      event({ type: 'pr.opened', runId: 'run-1' }),
     ], opts);
 
     expect(metrics.prsVerifiedGreen).toBeNull();

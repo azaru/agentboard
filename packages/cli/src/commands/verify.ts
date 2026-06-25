@@ -7,6 +7,7 @@ import { runVerification } from '@agentboard/runner/verify';
 import type { RunVerificationResult } from '@agentboard/api-client';
 import {
   apiClient,
+  CliError,
   printError,
   getExitCode,
   requireProject,
@@ -31,6 +32,7 @@ export function registerVerify(program: Command, getConfig: () => Config): void 
         const runnerConfig = loadConfig(resolve(opts.config));
         const { name, workflow } = selectWorkflow(runnerConfig, opts.workflow);
         const project = requireProject(config);
+        const branch = await requireReportableAgentboardBranch(process.cwd(), key);
         const verification = await runVerification({
           verifyCommand: workflow.verifyCommand,
           verifyTimeoutMs: (
@@ -57,11 +59,10 @@ export function registerVerify(program: Command, getConfig: () => Config): void 
           return;
         }
 
-        const branch = await currentGitBranch(process.cwd());
         await apiClient(config).reportTaskVerification(project, key, {
           verification,
           reportedBy: config.worker,
-          ...(branch ? { branch } : {}),
+          branch,
         });
         printVerification(config, key, name, verification);
         process.exitCode = verification.passed ? 0 : VERIFICATION_FAILED_EXIT_CODE;
@@ -80,6 +81,40 @@ async function currentGitBranch(cwd: string): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+const AGENTBOARD_BRANCH_RE = /^agentboard\/(?<taskKey>.+)-(?<runIdPrefix>[0-9a-f]{8})$/;
+
+async function requireReportableAgentboardBranch(cwd: string, taskKey: string): Promise<string> {
+  const branch = await currentGitBranch(cwd);
+  if (!branch) {
+    throw invalidVerifyBranchError(
+      `agentboard verify must run from an AgentBoard git branch for task '${taskKey}'. ` +
+      `Checkout a branch named agentboard/${taskKey}-<8-hex-run-prefix> before running verify.`,
+    );
+  }
+
+  const match = AGENTBOARD_BRANCH_RE.exec(branch);
+  if (!match?.groups?.['taskKey'] || !match.groups['runIdPrefix']) {
+    throw invalidVerifyBranchError(
+      `Current branch '${branch}' cannot be reported as attended verification for task '${taskKey}'. ` +
+      `Expected branch pattern: agentboard/${taskKey}-<8-hex-run-prefix>.`,
+    );
+  }
+
+  const branchTaskKey = match.groups['taskKey'];
+  if (branchTaskKey !== taskKey) {
+    throw invalidVerifyBranchError(
+      `Current branch '${branch}' belongs to task '${branchTaskKey}', but verify was run for task '${taskKey}'. ` +
+      `Run agentboard verify ${branchTaskKey} or checkout agentboard/${taskKey}-<8-hex-run-prefix>.`,
+    );
+  }
+
+  return branch;
+}
+
+function invalidVerifyBranchError(message: string): CliError {
+  return new CliError({ code: 'bad_request', message }, ERROR_CODE_MAP['bad_request']);
 }
 
 function selectWorkflow(

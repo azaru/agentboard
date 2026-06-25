@@ -1,19 +1,26 @@
 import { Command } from 'commander';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ERROR_CODE_MAP, VERIFICATION_FAILED_EXIT_CODE } from '../exitCode.js';
 import type { Config } from '../client.js';
 
 const mocks = vi.hoisted(() => ({
+  execFile: vi.fn(),
   loadConfig: vi.fn(),
   runVerification: vi.fn(),
 }));
 
+vi.mock('node:child_process', () => ({ execFile: mocks.execFile }));
 vi.mock('@agentboard/runner/config', () => ({ loadConfig: mocks.loadConfig }));
 vi.mock('@agentboard/runner/verify', () => ({ runVerification: mocks.runVerification }));
 
 describe('verify command', () => {
+  beforeEach(() => {
+    mockCurrentBranch('agentboard/T-1-1234abcd');
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
+    mocks.execFile.mockReset();
     mocks.loadConfig.mockReset();
     mocks.runVerification.mockReset();
     process.exitCode = undefined;
@@ -29,7 +36,7 @@ describe('verify command', () => {
       stdoutTail: '',
       stderrTail: 'fail',
     });
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, { ok: true }));
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, { ok: true }));
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const { registerVerify } = await import('./verify.js');
 
@@ -38,6 +45,9 @@ describe('verify command', () => {
     await program.parseAsync(['node', 'agentboard', 'verify', 'T-1', '--workflow', 'implement', '--json']);
 
     expect(process.exitCode).toBe(VERIFICATION_FAILED_EXIT_CODE);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({
+      branch: 'agentboard/T-1-1234abcd',
+    });
     expect(JSON.parse(String(stdout.mock.calls[0]?.[0]))).toEqual({
       schemaVersion: 1,
       command: 'verify',
@@ -73,6 +83,83 @@ describe('verify command', () => {
     expect(output.taskKey).toBe('T-1');
     expect(output.verification).toBeNull();
     expect(output.message).toContain('Add verifyCommand');
+  });
+
+  it('fails before reporting when current branch is not an AgentBoard run branch', async () => {
+    mocks.loadConfig.mockReturnValue(runnerConfig());
+    mocks.runVerification.mockResolvedValue({
+      passed: true,
+      command: 'pnpm test',
+      exitCode: 0,
+      timedOut: false,
+    });
+    mockCurrentBranch('feature/manual-fix');
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const { registerVerify } = await import('./verify.js');
+
+    const program = commandProgram();
+    registerVerify(program, () => cliConfig());
+    await program.parseAsync(['node', 'agentboard', 'verify', 'T-1', '--workflow', 'implement', '--json']);
+
+    expect(process.exitCode).toBe(ERROR_CODE_MAP['bad_request']);
+    expect(mocks.runVerification).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    const output = JSON.parse(String(stdout.mock.calls[0]?.[0]));
+    expect(output.error.code).toBe('bad_request');
+    expect(output.error.message).toContain("Current branch 'feature/manual-fix'");
+    expect(output.error.message).toContain('agentboard/T-1-<8-hex-run-prefix>');
+  });
+
+  it('fails before reporting when current git branch cannot be read', async () => {
+    mocks.loadConfig.mockReturnValue(runnerConfig());
+    mocks.runVerification.mockResolvedValue({
+      passed: true,
+      command: 'pnpm test',
+      exitCode: 0,
+      timedOut: false,
+    });
+    mockCurrentBranch(undefined);
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const { registerVerify } = await import('./verify.js');
+
+    const program = commandProgram();
+    registerVerify(program, () => cliConfig());
+    await program.parseAsync(['node', 'agentboard', 'verify', 'T-1', '--workflow', 'implement', '--json']);
+
+    expect(process.exitCode).toBe(ERROR_CODE_MAP['bad_request']);
+    expect(mocks.runVerification).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    const output = JSON.parse(String(stdout.mock.calls[0]?.[0]));
+    expect(output.error.code).toBe('bad_request');
+    expect(output.error.message).toContain("AgentBoard git branch for task 'T-1'");
+    expect(output.error.message).toContain('agentboard/T-1-<8-hex-run-prefix>');
+  });
+
+  it('fails before reporting when current AgentBoard branch belongs to a different task', async () => {
+    mocks.loadConfig.mockReturnValue(runnerConfig());
+    mocks.runVerification.mockResolvedValue({
+      passed: true,
+      command: 'pnpm test',
+      exitCode: 0,
+      timedOut: false,
+    });
+    mockCurrentBranch('agentboard/T-2-1234abcd');
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const { registerVerify } = await import('./verify.js');
+
+    const program = commandProgram();
+    registerVerify(program, () => cliConfig());
+    await program.parseAsync(['node', 'agentboard', 'verify', 'T-1', '--workflow', 'implement', '--json']);
+
+    expect(process.exitCode).toBe(ERROR_CODE_MAP['bad_request']);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const output = JSON.parse(String(stdout.mock.calls[0]?.[0]));
+    expect(output.error.code).toBe('bad_request');
+    expect(output.error.message).toContain("belongs to task 'T-2'");
+    expect(output.error.message).toContain("verify was run for task 'T-1'");
   });
 });
 
@@ -117,6 +204,26 @@ function runnerConfig() {
       pushOnSuccess: true,
     },
   };
+}
+
+type ExecFileMockCallback = (
+  error: Error | null,
+  result?: { stdout: string; stderr: string },
+) => void;
+
+function mockCurrentBranch(branch: string | undefined): void {
+  mocks.execFile.mockImplementation((
+    _cmd: string,
+    _args: string[],
+    _opts: Record<string, unknown>,
+    callback: ExecFileMockCallback,
+  ) => {
+    if (branch === undefined) {
+      callback(new Error('not a git repository'));
+      return;
+    }
+    callback(null, { stdout: `${branch}\n`, stderr: '' });
+  });
 }
 
 function jsonResponse(status: number, body: unknown): Response {
