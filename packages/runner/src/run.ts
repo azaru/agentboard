@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import {
   mkdirSync,
   writeFileSync,
@@ -8,17 +7,29 @@ import {
 } from 'node:fs';
 import { join, basename } from 'node:path';
 
+import type { RunUsage, RunVerificationResult } from '@agentboard/api-client';
+
 import type { ApiClient, PendingRun } from './api.js';
-import type { RunnerConfig, WorkflowConfig } from './config.js';
-import { addWorktree, removeWorktree } from './worktree.js';
+import {
+  resolveWorkflowExecution,
+  selectRunnerRepo,
+  type RunnerConfig,
+  type RunnerRepoConfig,
+  type WorkflowConfig,
+} from './config.js';
+import { runCommand } from './executor.js';
+import { runVerification } from './verify.js';
+import { addWorktree, commitAndPushBranch, removeWorktree } from './worktree.js';
 
-const LEASE_TTL = 7200;
-const TAIL_LINES = 50;
-
-function tailLines(text: string): string {
-  const lines = text.split('\n');
-  if (lines.length <= TAIL_LINES) return text;
-  return lines.slice(-TAIL_LINES).join('\n');
+function renderCommitMessage(
+  template: string,
+  vars: { taskKey: string; taskTitle: string; runId: string; workflow: string },
+): string {
+  return template
+    .replace(/\{taskKey\}/g, vars.taskKey)
+    .replace(/\{taskTitle\}/g, vars.taskTitle)
+    .replace(/\{runId\}/g, vars.runId)
+    .replace(/\{workflow\}/g, vars.workflow);
 }
 
 function collectArtifacts(worktreeDir: string): Array<{ name: string; content: string; mimeType?: string }> {
@@ -37,9 +48,20 @@ function collectArtifacts(worktreeDir: string): Array<{ name: string; content: s
   return artifacts;
 }
 
-async function cleanupWorktree(config: RunnerConfig, worktreeDir: string): Promise<void> {
+function collectUsage(worktreeDir: string): RunUsage | undefined {
+  const usagePath = join(worktreeDir, '.agentboard', 'usage.json');
+  if (!existsSync(usagePath)) return undefined;
   try {
-    await removeWorktree({ repoPath: config.repo, worktreeDir });
+    return JSON.parse(readFileSync(usagePath, 'utf8')) as RunUsage;
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { source: `invalid usage.json: ${msg}` };
+  }
+}
+
+async function cleanupWorktree(repo: RunnerRepoConfig, worktreeDir: string): Promise<void> {
+  try {
+    await removeWorktree({ repoPath: repo.path, worktreeDir });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`[runner] Failed to remove worktree ${worktreeDir}: ${msg}`);
@@ -57,11 +79,14 @@ export async function executeRun(
   api: ApiClient,
   config: RunnerConfig,
   run: PendingRun,
+  signal?: AbortSignal,
 ): Promise<void> {
   const taskKey = run.task.key;
   let projectId = run.task.projectId;
   const runId = run.id;
   const workflowCfg: WorkflowConfig = config.workflows[run.workflow];
+  let selectedRepo: RunnerRepoConfig;
+  let selectedRepoReason: string;
   if (!projectId) {
     await api.finishRun(runId, {
       worker: config.worker,
@@ -71,15 +96,51 @@ export async function executeRun(
     return;
   }
 
+  let workflowConfigForEnv: unknown = run.workflowConfig ?? {};
+  let agentProfileForEnv: unknown = run.agentProfileSnapshot ?? {};
+  let taskTitle = taskKey;
+  let workItem: Awaited<ReturnType<ApiClient['getWorkItem']>>;
+  try {
+    workItem = await api.getWorkItem(runId);
+    const task = workItem.task;
+    if (!task.projectId) {
+      throw new Error('work item task is missing projectId');
+    }
+    projectId = task.projectId;
+    taskTitle = task.title;
+    workflowConfigForEnv = workItem.workflowConfig ?? workItem.run.workflowConfig ?? {};
+    agentProfileForEnv = workItem.agentProfileSnapshot ?? workItem.run.agentProfileSnapshot ?? {};
+    const selection = selectRunnerRepo(config, {
+      workflow: run.workflow,
+      workflowConfig: workflowConfigForEnv,
+      task,
+    });
+    selectedRepo = selection.repo;
+    selectedRepoReason = selection.reason;
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    await api.finishRun(runId, {
+      worker: config.worker,
+      status: 'failed',
+      error: `context fetch failed: ${msg}`,
+    });
+    await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
+    return;
+  }
+
   // Prepare git worktree
   let worktreeDir: string;
+  let branch: string;
+  let baseBranch: string;
   try {
-    worktreeDir = await addWorktree({
-      repoPath: config.repo,
-      worktreesDir: config.worktrees,
+    ({ worktreeDir, branch, baseBranch } = await addWorktree({
+      repoPath: selectedRepo.path,
+      worktreesDir: selectedRepo.worktrees,
       taskKey,
       runId,
-    });
+      branchTemplate: selectedRepo.git.branchTemplate,
+      repoKey: selectedRepo.key,
+    }));
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     await api.finishRun(runId, { worker: config.worker, status: 'failed', error: `worktree setup failed: ${msg}` });
@@ -92,19 +153,10 @@ export async function executeRun(
   mkdirSync(contextDir, { recursive: true });
 
   let contextMdPath: string;
-  let workflowConfigForEnv: unknown = run.workflowConfig ?? {};
-  let agentProfileForEnv: unknown = run.agentProfileSnapshot ?? {};
   try {
-    const workItem = await api.getWorkItem(runId);
     const task = workItem.task;
-    if (!task.projectId) {
-      throw new Error('work item task is missing projectId');
-    }
-    projectId = task.projectId;
     const ctx = { docs: workItem.contextDocs };
     const comments = workItem.comments;
-    workflowConfigForEnv = workItem.workflowConfig ?? workItem.run.workflowConfig ?? {};
-    agentProfileForEnv = workItem.agentProfileSnapshot ?? workItem.run.agentProfileSnapshot ?? {};
     // Write each doc as its own file — use basename to prevent path traversal
     for (const doc of ctx.docs) {
       writeFileSync(join(contextDir, basename(doc.name)), doc.content, 'utf8');
@@ -119,6 +171,7 @@ export async function executeRun(
       '',
       `Run: ${runId}`,
       `Workflow: ${run.workflow}`,
+      `Repository: ${selectedRepo.key} (${selectedRepoReason})`,
       `Workflow config: ${JSON.stringify(workflowConfigForEnv)}`,
       `Agent profile: ${JSON.stringify(agentProfileForEnv)}`,
       '',
@@ -170,9 +223,12 @@ export async function executeRun(
       status: 'failed',
       error: `context fetch failed: ${msg}`,
     });
+    await cleanupWorktree(selectedRepo, worktreeDir);
     await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
     return;
   }
+
+  const executionCfg = resolveWorkflowExecution(config, workflowCfg, agentProfileForEnv);
 
   // Build env vars for child process
   const childEnv: Record<string, string> = {
@@ -183,34 +239,70 @@ export async function executeRun(
     AGENTBOARD_TASK: taskKey,
     AGENTBOARD_RUN: runId,
     AGENTBOARD_CONTEXT_FILE: contextMdPath,
+    AGENTBOARD_REPO_KEY: selectedRepo.key,
+    AGENTBOARD_REPO_PATH: selectedRepo.path,
+    AGENTBOARD_REPO_REASON: selectedRepoReason,
+    AGENTBOARD_COMMAND_SOURCE: executionCfg.commandSource,
+    AGENTBOARD_AGENT_EXECUTOR_KEY: executionCfg.agentExecutorKey ?? '',
     AGENTBOARD_WORKFLOW_CONFIG: JSON.stringify(workflowConfigForEnv),
     AGENTBOARD_AGENT_PROFILE: JSON.stringify(agentProfileForEnv),
   };
 
-  // Spawn workflow command via sh -c
-  const stdoutChunks: Buffer[] = [];
-  const stderrChunks: Buffer[] = [];
-
-  const exitCode = await new Promise<number>((resolve) => {
-    const child = spawn('sh', ['-c', workflowCfg.command], {
-      cwd: worktreeDir,
-      env: childEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-
-    child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
-    child.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
-
-    child.on('close', (code: number | null) => resolve(code ?? 1));
-    child.on('error', () => resolve(1));
+  const result = await runCommand({
+    command: executionCfg.command,
+    cwd: worktreeDir,
+    env: childEnv,
+    timeoutMs: (executionCfg.timeoutSeconds ?? config.timeoutSeconds) * 1000,
+    graceMs: (executionCfg.graceSeconds ?? config.graceSeconds) * 1000,
+    maxOutputBytes: executionCfg.maxOutputBytes ?? config.maxOutputBytes,
+    signal,
   });
 
-  const stdoutFull = Buffer.concat(stdoutChunks).toString('utf8');
-  const stderrFull = Buffer.concat(stderrChunks).toString('utf8');
+  const exitCode = result.exitCode;
+  const stdoutTail = result.stdoutTail;
+  const stderrTail = result.stderrTail;
 
-  const stdoutTail = tailLines(stdoutFull);
-  const stderrTail = tailLines(stderrFull);
+  if (result.cancelled) {
+    await api.finishRun(runId, {
+      worker: config.worker,
+      status: 'failed',
+      error: 'cancelled by runner shutdown',
+      output: {
+        exit_code: exitCode,
+        stdout_tail: stdoutTail,
+        stderr_tail: stderrTail,
+        truncated: result.truncated,
+        timed_out: false,
+        cancelled: true,
+      },
+    });
+    await cleanupWorktree(selectedRepo, worktreeDir);
+    await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
+    return;
+  }
+
+  if (result.timedOut) {
+    const seconds = executionCfg.timeoutSeconds ?? config.timeoutSeconds;
+    await api.finishRun(runId, {
+      worker: config.worker,
+      status: 'failed',
+      error: `timed out after ${seconds}s`,
+      output: {
+        exit_code: exitCode,
+        stdout_tail: stdoutTail,
+        stderr_tail: stderrTail,
+        truncated: result.truncated,
+        timed_out: true,
+        cancelled: false,
+      },
+    });
+    await cleanupWorktree(selectedRepo, worktreeDir);
+    await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
+    return;
+  }
+
   const artifacts = collectArtifacts(worktreeDir);
+  const usage = collectUsage(worktreeDir);
 
   // Check for waiting-on-human file
   const waitingFile = join(worktreeDir, '.agentboard', 'waiting-on-human');
@@ -229,29 +321,134 @@ export async function executeRun(
       status: 'waiting_on_human',
       comments: question ? [{ body: question }] : [],
       artifacts,
+      usage,
       output: {
         exit_code: exitCode,
         stdout_tail: stdoutTail,
         stderr_tail: stderrTail,
+        truncated: result.truncated,
+        timed_out: false,
+        cancelled: false,
       },
     });
-    await cleanupWorktree(config, worktreeDir);
+    await cleanupWorktree(selectedRepo, worktreeDir);
     // waiting_on_human releases lease server-side; skip explicit release
     return;
   }
 
   if (exitCode === 0) {
+    let verification: RunVerificationResult | undefined;
+    verification = await runVerification({
+      verifyCommand: executionCfg.verifyCommand,
+      verifyTimeoutMs: (
+        executionCfg.verifyTimeoutSeconds ??
+        executionCfg.timeoutSeconds ??
+        config.timeoutSeconds
+      ) * 1000,
+      graceMs: (executionCfg.graceSeconds ?? config.graceSeconds) * 1000,
+      maxOutputBytes: executionCfg.maxOutputBytes ?? config.maxOutputBytes,
+      cwd: worktreeDir,
+      env: childEnv,
+      contextDir: join(worktreeDir, '.agentboard', 'context'),
+      signal,
+    });
+    if (verification !== undefined) {
+      if (!verification.passed) {
+        await api.finishRun(runId, {
+          worker: config.worker,
+          status: 'failed',
+          error: verification.timedOut
+            ? 'verification timed out'
+            : signal?.aborted
+              ? 'cancelled by runner shutdown'
+              : 'verification failed',
+          artifacts,
+          usage,
+          verification,
+          output: {
+            exit_code: exitCode,
+            stdout_tail: stdoutTail,
+            stderr_tail: stderrTail,
+            truncated: result.truncated,
+            timed_out: false,
+            cancelled: false,
+          },
+        });
+        await cleanupWorktree(selectedRepo, worktreeDir);
+        await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
+        return;
+      }
+    }
+
+    // Commit (rich message) + push the branch before reporting success, so the
+    // server can open a PR for the pushed head. A push failure fails the run.
+    let head;
+    try {
+      const commitMessage = renderCommitMessage(selectedRepo.git.commitMessageTemplate, {
+        taskKey,
+        taskTitle,
+        runId,
+        workflow: run.workflow,
+      });
+      head = await commitAndPushBranch({
+        worktreeDir,
+        branch,
+        baseBranch,
+        remote: selectedRepo.git.remote,
+        message: commitMessage,
+        push: selectedRepo.git.pushOnSuccess,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await api.finishRun(runId, {
+        worker: config.worker,
+        status: 'failed',
+        error: `commit/push failed: ${msg}`,
+        artifacts,
+        usage,
+        ...(verification ? { verification } : {}),
+        output: {
+          exit_code: exitCode,
+          stdout_tail: stdoutTail,
+          stderr_tail: stderrTail,
+          truncated: result.truncated,
+          timed_out: false,
+          cancelled: false,
+        },
+      });
+      await cleanupWorktree(selectedRepo, worktreeDir);
+      await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
+      return;
+    }
+
     await api.finishRun(runId, {
       worker: config.worker,
       status: 'succeeded',
       artifacts,
+      usage,
+      ...(head ? { head } : {}),
+      ...(verification ? { verification } : {}),
       output: {
         exit_code: exitCode,
         stdout_tail: stdoutTail,
         stderr_tail: stderrTail,
+        truncated: result.truncated,
+        timed_out: false,
+        cancelled: false,
+        selected_repo: {
+          key: selectedRepo.key,
+          path: selectedRepo.path,
+          reason: selectedRepoReason,
+        },
+        selected_agent_executor: executionCfg.agentExecutorKey
+          ? {
+            key: executionCfg.agentExecutorKey,
+            source: executionCfg.commandSource,
+          }
+          : undefined,
       },
     });
-    await cleanupWorktree(config, worktreeDir);
+    await cleanupWorktree(selectedRepo, worktreeDir);
     // Agent itself may have called done/move; release is best-effort
     await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
   } else {
@@ -259,10 +456,15 @@ export async function executeRun(
       worker: config.worker,
       status: 'failed',
       error: `exit code ${exitCode}`,
+      artifacts,
+      usage,
       output: {
         exit_code: exitCode,
         stdout_tail: stdoutTail,
         stderr_tail: stderrTail,
+        truncated: result.truncated,
+        timed_out: false,
+        cancelled: false,
       },
     });
     await releaseRunTask(api, { projectId, taskKey, worker: config.worker });

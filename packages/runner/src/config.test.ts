@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { validate } from './config.js';
+import {
+  LEASE_TTL_SECONDS,
+  resolveRepoForWorkflow,
+  resolveWorkflowExecution,
+  selectRunnerRepo,
+  validate,
+} from './config.js';
 
 describe('validate()', () => {
   const validInput = {
@@ -35,6 +41,218 @@ describe('validate()', () => {
     const cfg = validate(validInput);
     expect(cfg.poll_interval_seconds).toBe(5);
     expect(cfg.max_parallel).toBe(1);
+    expect(cfg.timeoutSeconds).toBe(3600);
+    expect(cfg.graceSeconds).toBe(10);
+    expect(cfg.maxOutputBytes).toBe(5_000_000);
+  });
+
+  it('accepts a per-workflow timeoutSeconds override', () => {
+    const cfg = validate({
+      ...validInput,
+      workflows: {
+        'implement-ticket': { command: 'echo hello', timeoutSeconds: 300 },
+      },
+    });
+    expect(cfg.workflows['implement-ticket'].timeoutSeconds).toBe(300);
+  });
+
+  it('accepts per-workflow verify command config', () => {
+    const cfg = validate({
+      ...validInput,
+      workflows: {
+        'implement-ticket': {
+          command: 'echo hello',
+          verifyCommand: 'pnpm test',
+          verifyTimeoutSeconds: 300,
+        },
+      },
+    });
+    expect(cfg.workflows['implement-ticket'].verifyCommand).toBe('pnpm test');
+    expect(cfg.workflows['implement-ticket'].verifyTimeoutSeconds).toBe(300);
+  });
+
+  it('accepts local agent executor commands keyed by agent profile executorKey', () => {
+    const cfg = validate({
+      ...validInput,
+      agentExecutors: {
+        'codex-cli': {
+          command: 'codex exec --cd "$PWD" "$(cat "$AGENTBOARD_CONTEXT_FILE")"',
+          timeoutSeconds: 900,
+          verifyCommand: 'pnpm test',
+        },
+        'claude-code': {
+          command: 'claude -p --permission-mode acceptEdits "$(cat "$AGENTBOARD_CONTEXT_FILE")"',
+        },
+      },
+    });
+
+    expect(cfg.agentExecutors?.['codex-cli']).toMatchObject({
+      command: expect.stringContaining('codex exec'),
+      timeoutSeconds: 900,
+      verifyCommand: 'pnpm test',
+    });
+    expect(resolveWorkflowExecution(
+      cfg,
+      cfg.workflows['implement-ticket'],
+      { executorKey: 'codex-cli' },
+    )).toMatchObject({
+      command: expect.stringContaining('codex exec'),
+      commandSource: 'agent_executor',
+      agentExecutorKey: 'codex-cli',
+      timeoutSeconds: 900,
+      verifyCommand: 'pnpm test',
+    });
+  });
+
+  it('falls back to the workflow command when no matching agent executor is configured', () => {
+    const cfg = validate(validInput);
+    expect(resolveWorkflowExecution(
+      cfg,
+      cfg.workflows['implement-ticket'],
+      { executorKey: 'missing-local-command' },
+    )).toMatchObject({
+      command: 'echo hello',
+      commandSource: 'workflow',
+    });
+  });
+
+  it('rejects malformed agent executor commands', () => {
+    expect(() => validate({
+      ...validInput,
+      agentExecutors: {
+        'codex-cli': { command: '' },
+      },
+    })).toThrow(/agentExecutors.codex-cli.command is required/);
+  });
+
+  it('applies git defaults when no git block is provided', () => {
+    const cfg = validate(validInput);
+    expect(cfg.git).toEqual({
+      remote: 'origin',
+      branchTemplate: 'agentboard/{taskKey}-{runId}',
+      commitMessageTemplate: '{taskKey}: {taskTitle}\n\nAgentBoard run {runId} ({workflow}).',
+      pushOnSuccess: true,
+    });
+  });
+
+  it('respects explicit git config', () => {
+    const cfg = validate({
+      ...validInput,
+      git: { remote: 'upstream', branchTemplate: 'ab/{taskKey}', pushOnSuccess: false },
+    });
+    expect(cfg.git.remote).toBe('upstream');
+    expect(cfg.git.branchTemplate).toBe('ab/{taskKey}');
+    expect(cfg.git.pushOnSuccess).toBe(false);
+  });
+
+  it('accepts multiple repos and resolves repo per workflow', () => {
+    const cfg = validate({
+      ...validInput,
+      repo: undefined,
+      defaultRepo: 'api',
+      repos: [
+        { key: 'api', path: '/repos/api' },
+        {
+          key: 'web',
+          path: '/repos/web',
+          worktrees: '/tmp/web-worktrees',
+          git: { remote: 'upstream', branchTemplate: 'web/{taskKey}-{runId}' },
+        },
+      ],
+      workflows: {
+        api: { command: 'pnpm test' },
+        web: { command: 'pnpm test', repo: 'web' },
+      },
+    });
+
+    expect(cfg.repo).toBe('/repos/api');
+    expect(resolveRepoForWorkflow(cfg, 'api')).toMatchObject({
+      key: 'api',
+      path: '/repos/api',
+      worktrees: '/tmp/worktrees/api',
+      git: { remote: 'origin' },
+    });
+    expect(resolveRepoForWorkflow(cfg, 'web')).toMatchObject({
+      key: 'web',
+      path: '/repos/web',
+      worktrees: '/tmp/web-worktrees',
+      git: {
+        remote: 'upstream',
+        branchTemplate: 'web/{taskKey}-{runId}',
+      },
+    });
+  });
+
+  it('selects repo by task metadata, workflow config, workflow mapping, then default', () => {
+    const cfg = validate({
+      ...validInput,
+      repo: undefined,
+      defaultRepo: 'api',
+      repos: [
+        { key: 'api', path: '/repos/api', workflows: ['mapped'] },
+        { key: 'web', path: '/repos/web' },
+        { key: 'mobile', path: '/repos/mobile' },
+      ],
+      workflows: {
+        mapped: { command: 'pnpm test' },
+        explicit: { command: 'pnpm test', repo: 'web' },
+        fallback: { command: 'pnpm test' },
+      },
+    });
+
+    expect(selectRunnerRepo(cfg, {
+      workflow: 'explicit',
+      workflowConfig: { repo: 'web' },
+      task: { metadata: { repo: 'mobile' } },
+    })).toMatchObject({ repo: { key: 'mobile' }, reason: 'task_metadata' });
+    expect(selectRunnerRepo(cfg, {
+      workflow: 'mapped',
+      workflowConfig: { repository: 'web' },
+    })).toMatchObject({ repo: { key: 'web' }, reason: 'workflow_config' });
+    expect(selectRunnerRepo(cfg, { workflow: 'explicit' }))
+      .toMatchObject({ repo: { key: 'web' }, reason: 'workflow' });
+    expect(selectRunnerRepo(cfg, { workflow: 'mapped' }))
+      .toMatchObject({ repo: { key: 'api' }, reason: 'workflow' });
+    expect(selectRunnerRepo(cfg, { workflow: 'fallback' }))
+      .toMatchObject({ repo: { key: 'api' }, reason: 'default' });
+  });
+
+  it('rejects ambiguous multi-repo workflow ownership and missing repo worktrees', () => {
+    expect(() => validate({
+      ...validInput,
+      repo: undefined,
+      repos: [
+        { key: 'api', path: '/repos/api', workflows: ['build'] },
+        { key: 'web', path: '/repos/web', workflows: ['build'] },
+      ],
+    })).toThrow(/workflow 'build' is declared for multiple repos/);
+
+    expect(() => validate({
+      ...validInput,
+      repo: undefined,
+      worktrees: undefined,
+      repos: [{ key: 'api', path: '/repos/api' }],
+    })).toThrow(/repos\[0\]\.worktrees is required/);
+  });
+
+  it('throws when workflow references an undeclared repo', () => {
+    expect(() => validate({
+      ...validInput,
+      repos: [{ key: 'api', path: '/repos/api' }],
+      workflows: { web: { command: 'pnpm test', repo: 'web' } },
+    })).toThrow(/workflow "web": repo 'web' is not declared in repos/);
+  });
+
+  it('throws when defaultRepo is not declared', () => {
+    expect(() => validate({
+      ...validInput,
+      defaultRepo: 'missing',
+      repos: [{ key: 'api', path: '/repos/api' }],
+    })).toThrow(/defaultRepo 'missing' is not declared in repos/);
+  });
+
+  it('throws when git.pushOnSuccess is not a boolean', () => {
+    expect(() => validate({ ...validInput, git: { pushOnSuccess: 'yes' } })).toThrow(/git.pushOnSuccess must be a boolean/);
   });
 
   it('respects explicit poll_interval_seconds and max_parallel', () => {
@@ -108,5 +326,98 @@ describe('validate()', () => {
     expect(() => validate({ ...validInput, max_parallel: 0 })).toThrow(
       /max_parallel must be a positive integer/,
     );
+  });
+
+  it('throws when timeoutSeconds is negative', () => {
+    expect(() => validate({ ...validInput, timeoutSeconds: -1 })).toThrow(
+      /timeoutSeconds must be a positive number/,
+    );
+  });
+
+  it('throws when timeoutSeconds is greater than or equal to LEASE_TTL_SECONDS', () => {
+    expect(() => validate({ ...validInput, timeoutSeconds: LEASE_TTL_SECONDS })).toThrow(
+      /timeoutSeconds must be less than LEASE_TTL_SECONDS \(7200\)/,
+    );
+  });
+
+  it('throws when graceSeconds is not a number', () => {
+    expect(() => validate({ ...validInput, graceSeconds: '10' })).toThrow(
+      /graceSeconds must be a positive number/,
+    );
+  });
+
+  it('throws when maxOutputBytes is not positive', () => {
+    expect(() => validate({ ...validInput, maxOutputBytes: 0 })).toThrow(
+      /maxOutputBytes must be a positive number/,
+    );
+  });
+
+  it('throws when per-workflow resource limits are invalid', () => {
+    expect(() =>
+      validate({
+        ...validInput,
+        workflows: { test: { command: 'echo hello', timeoutSeconds: -1 } },
+      }),
+    ).toThrow(/workflow "test": timeoutSeconds must be a positive number/);
+
+    expect(() =>
+      validate({
+        ...validInput,
+        workflows: { test: { command: 'echo hello', graceSeconds: '10' } },
+      }),
+    ).toThrow(/workflow "test": graceSeconds must be a positive number/);
+
+    expect(() =>
+      validate({
+        ...validInput,
+        workflows: { test: { command: 'echo hello', maxOutputBytes: 0 } },
+      }),
+    ).toThrow(/workflow "test": maxOutputBytes must be a positive number/);
+
+    expect(() =>
+      validate({
+        ...validInput,
+        workflows: { test: { command: 'echo hello', timeoutSeconds: LEASE_TTL_SECONDS } },
+      }),
+    ).toThrow(/workflow "test": timeoutSeconds must be less than LEASE_TTL_SECONDS \(7200\)/);
+  });
+
+  it('throws when per-workflow verifyCommand is not a string', () => {
+    expect(() =>
+      validate({
+        ...validInput,
+        workflows: { test: { command: 'echo hello', verifyCommand: 42 } },
+      }),
+    ).toThrow(/workflow "test": verifyCommand must be a string/);
+  });
+
+  it('throws when per-workflow verifyTimeoutSeconds is greater than or equal to LEASE_TTL_SECONDS', () => {
+    expect(() =>
+      validate({
+        ...validInput,
+        workflows: {
+          test: {
+            command: 'echo hello',
+            verifyCommand: 'pnpm test',
+            verifyTimeoutSeconds: LEASE_TTL_SECONDS,
+          },
+        },
+      }),
+    ).toThrow(/workflow "test": verifyTimeoutSeconds must be less than LEASE_TTL_SECONDS \(7200\)/);
+  });
+
+  it('throws when per-workflow verifyTimeoutSeconds is negative', () => {
+    expect(() =>
+      validate({
+        ...validInput,
+        workflows: {
+          test: {
+            command: 'echo hello',
+            verifyCommand: 'pnpm test',
+            verifyTimeoutSeconds: -1,
+          },
+        },
+      }),
+    ).toThrow(/workflow "test": verifyTimeoutSeconds must be a positive number/);
   });
 });

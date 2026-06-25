@@ -36,21 +36,43 @@ export async function detectDefaultBranch(repoPath: string): Promise<string> {
   }
 }
 
+export interface WorktreeInfo {
+  worktreeDir: string;
+  branch: string;
+  baseBranch: string;
+}
+
+function renderBranchTemplate(template: string, input: { taskKey: string; runId8: string; repoKey?: string }): string {
+  return template
+    .replace(/\{taskKey\}/g, input.taskKey)
+    .replace(/\{runId\}/g, input.runId8)
+    .replace(/\{repo\}/g, input.repoKey ?? '');
+}
+
+function safePathSegment(value: string): string {
+  return value.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'repo';
+}
+
 /**
  * Add a git worktree for a run.
- * Returns the path to the created worktree.
+ * Returns the worktree path, its branch, and the base branch it was cut from.
  */
 export async function addWorktree(opts: {
   repoPath: string;
   worktreesDir: string;
   taskKey: string;
   runId: string;
-}): Promise<string> {
+  branchTemplate?: string;
+  repoKey?: string;
+}): Promise<WorktreeInfo> {
   const { repoPath, worktreesDir, taskKey, runId } = opts;
 
   const runId8 = runId.replace(/-/g, '').slice(0, 8);
-  const slug = `${taskKey}-${runId8}`;
-  const branch = `agentboard/${slug}`;
+  const slug = `${safePathSegment(opts.repoKey ?? 'default')}-${taskKey}-${runId8}`;
+  const branch = renderBranchTemplate(
+    opts.branchTemplate ?? 'agentboard/{taskKey}-{runId}',
+    { taskKey, runId8, repoKey: opts.repoKey },
+  );
   const worktreeDir = join(worktreesDir, slug);
 
   // Ensure worktrees base dir exists
@@ -64,7 +86,66 @@ export async function addWorktree(opts: {
     { cwd: repoPath },
   );
 
-  return worktreeDir;
+  return { worktreeDir, branch, baseBranch: defaultBranch };
+}
+
+export interface RunnerHead {
+  branch: string;
+  sha: string;
+  remoteUrl?: string;
+}
+
+/**
+ * Commit the agent's worktree changes (idempotently) and push the branch.
+ * Returns the pushed head, or null when the agent produced no code (no commits
+ * ahead of the base branch) — in which case there is nothing to open a PR for.
+ */
+export async function commitAndPushBranch(opts: {
+  worktreeDir: string;
+  branch: string;
+  baseBranch: string;
+  remote: string;
+  message: string;
+  push: boolean;
+}): Promise<RunnerHead | null> {
+  const { worktreeDir, branch, baseBranch, remote, message, push } = opts;
+
+  const status = await git(['status', '--porcelain'], worktreeDir);
+  if (status.length > 0) {
+    await git(['add', '-A'], worktreeDir);
+    await git(['commit', '-m', message], worktreeDir);
+  }
+
+  const aheadCount = await git(['rev-list', '--count', `${baseBranch}..HEAD`], worktreeDir);
+  if (aheadCount === '0') return null;
+
+  const sha = await git(['rev-parse', 'HEAD'], worktreeDir);
+  let remoteUrl: string | undefined;
+  try {
+    remoteUrl = await git(['remote', 'get-url', remote], worktreeDir);
+  } catch {
+    remoteUrl = undefined;
+  }
+
+  if (push && !(await isBranchPushed(worktreeDir, remote, branch, sha))) {
+    await git(['push', '-u', remote, branch], worktreeDir);
+  }
+
+  return { branch, sha, remoteUrl };
+}
+
+async function isBranchPushed(
+  worktreeDir: string,
+  remote: string,
+  branch: string,
+  sha: string,
+): Promise<boolean> {
+  try {
+    const remoteSha = await git(['rev-parse', `${remote}/${branch}`], worktreeDir);
+    return remoteSha === sha;
+  } catch {
+    return false;
+  }
 }
 
 /**

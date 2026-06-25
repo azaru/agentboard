@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { EventEmitter } from 'node:events';
 
 /**
  * Unit tests for run.ts logic.
@@ -180,7 +179,8 @@ describe('runId8 slug', () => {
 describe('executeRun()', () => {
   let addWorktree: ReturnType<typeof vi.fn>;
   let removeWorktree: ReturnType<typeof vi.fn>;
-  let spawn: ReturnType<typeof vi.fn>;
+  let commitAndPushBranch: ReturnType<typeof vi.fn>;
+  let runCommand: ReturnType<typeof vi.fn>;
   let existsSync: ReturnType<typeof vi.fn>;
   let readFileSync: ReturnType<typeof vi.fn>;
   let readdirSync: ReturnType<typeof vi.fn>;
@@ -195,8 +195,17 @@ describe('executeRun()', () => {
     worktrees: '/tmp/wt',
     poll_interval_seconds: 5,
     max_parallel: 1,
+    timeoutSeconds: 3600,
+    graceSeconds: 10,
+    maxOutputBytes: 5_000_000,
     workflows: {
       implement: { command: 'echo hi' },
+    },
+    git: {
+      remote: 'origin',
+      branchTemplate: 'agentboard/{taskKey}-{runId}',
+      commitMessageTemplate: '{taskKey}: {taskTitle}\n\nAgentBoard run {runId} ({workflow}).',
+      pushOnSuccess: true,
     },
   };
 
@@ -210,32 +219,57 @@ describe('executeRun()', () => {
     status: 'running',
   };
 
-  function mockSpawnExit(exitCode: number) {
-    spawn.mockImplementation(() => {
-      const child = new EventEmitter() as EventEmitter & {
-        stdout: EventEmitter;
-        stderr: EventEmitter;
-      };
-      child.stdout = new EventEmitter();
-      child.stderr = new EventEmitter();
-      process.nextTick(() => child.emit('close', exitCode));
-      return child;
+  function mockCommandResult(exitCode: number) {
+    runCommand.mockResolvedValue({
+      exitCode,
+      stdoutTail: '',
+      stderrTail: '',
+      timedOut: false,
+      cancelled: false,
+      truncated: false,
     });
+  }
+
+  function commandResult(input: {
+    exitCode: number;
+    stdoutTail?: string;
+    stderrTail?: string;
+    timedOut?: boolean;
+    cancelled?: boolean;
+    truncated?: boolean;
+  }) {
+    return {
+      exitCode: input.exitCode,
+      stdoutTail: input.stdoutTail ?? '',
+      stderrTail: input.stderrTail ?? '',
+      timedOut: input.timedOut ?? false,
+      cancelled: input.cancelled ?? false,
+      truncated: input.truncated ?? false,
+    };
   }
 
   async function loadExecuteRun() {
     vi.resetModules();
-    addWorktree = vi.fn().mockResolvedValue('/tmp/wt/SOFT-1-550e8400');
+    addWorktree = vi.fn().mockResolvedValue({
+      worktreeDir: '/tmp/wt/SOFT-1-550e8400',
+      branch: 'agentboard/SOFT-1-550e8400',
+      baseBranch: 'main',
+    });
     removeWorktree = vi.fn().mockResolvedValue(undefined);
-    spawn = vi.fn();
+    commitAndPushBranch = vi.fn().mockResolvedValue({
+      branch: 'agentboard/SOFT-1-550e8400',
+      sha: 'abc1234',
+      remoteUrl: 'https://github.com/acme/api.git',
+    });
+    runCommand = vi.fn();
     existsSync = vi.fn().mockReturnValue(false);
     readFileSync = vi.fn();
     readdirSync = vi.fn().mockReturnValue([]);
     mkdirSync = vi.fn();
     writeFileSync = vi.fn();
 
-    vi.doMock('./worktree.js', () => ({ addWorktree, removeWorktree }));
-    vi.doMock('node:child_process', () => ({ spawn }));
+    vi.doMock('./worktree.js', () => ({ addWorktree, removeWorktree, commitAndPushBranch }));
+    vi.doMock('./executor.js', () => ({ runCommand }));
     vi.doMock('node:fs', () => ({
       mkdirSync,
       writeFileSync,
@@ -275,7 +309,7 @@ describe('executeRun()', () => {
   it('sends worker and removes worktree after a succeeded run', async () => {
     const { executeRun } = await loadExecuteRun();
     const api = makeApi();
-    mockSpawnExit(0);
+    mockCommandResult(0);
 
     await executeRun(api as never, config, run);
 
@@ -288,6 +322,470 @@ describe('executeRun()', () => {
       worktreeDir: '/tmp/wt/SOFT-1-550e8400',
     });
     expect(api.releaseProjectTask).toHaveBeenCalledWith('project-1', 'SOFT-1', 'runner-1');
+  });
+
+  it('commits, pushes and reports head on a succeeded run', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    mockCommandResult(0);
+
+    await executeRun(api as never, config, run);
+
+    expect(commitAndPushBranch).toHaveBeenCalledWith(expect.objectContaining({
+      worktreeDir: '/tmp/wt/SOFT-1-550e8400',
+      branch: 'agentboard/SOFT-1-550e8400',
+      baseBranch: 'main',
+      remote: 'origin',
+      push: true,
+    }));
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      status: 'succeeded',
+      head: { branch: 'agentboard/SOFT-1-550e8400', sha: 'abc1234', remoteUrl: 'https://github.com/acme/api.git' },
+    }));
+  });
+
+  it('selects repo per task metadata for worktree, push, command env and cleanup', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    api.getWorkItem.mockResolvedValueOnce({
+      run,
+      task: {
+        key: 'SOFT-1',
+        projectId: 'project-1',
+        title: 'Task title',
+        description: 'Task description',
+        metadata: { repo: 'web' },
+      },
+      workflowConfig: {},
+      agentProfileSnapshot: {},
+      contextDocs: [],
+      comments: [],
+      conversation: [],
+      previousRuns: [],
+    });
+    mockCommandResult(0);
+    const multiRepoConfig = {
+      ...config,
+      repos: [
+        { key: 'api', path: '/repos/api', worktrees: '/tmp/wt/api', workflows: [], git: config.git },
+        {
+          key: 'web',
+          path: '/repos/web',
+          worktrees: '/tmp/wt/web',
+          workflows: [],
+          git: {
+            ...config.git,
+            remote: 'upstream',
+            branchTemplate: 'web/{taskKey}-{runId}',
+            pushOnSuccess: false,
+          },
+        },
+      ],
+      defaultRepo: 'api',
+      workflows: {
+        implement: { command: 'echo hi' },
+      },
+    };
+
+    await executeRun(api as never, multiRepoConfig, run);
+
+    expect(addWorktree).toHaveBeenCalledWith(expect.objectContaining({
+      repoPath: '/repos/web',
+      worktreesDir: '/tmp/wt/web',
+      repoKey: 'web',
+      branchTemplate: 'web/{taskKey}-{runId}',
+    }));
+    expect(commitAndPushBranch).toHaveBeenCalledWith(expect.objectContaining({
+      remote: 'upstream',
+      push: false,
+    }));
+    expect(removeWorktree).toHaveBeenCalledWith({
+      repoPath: '/repos/web',
+      worktreeDir: '/tmp/wt/SOFT-1-550e8400',
+    });
+    expect(runCommand).toHaveBeenCalledWith(expect.objectContaining({
+      env: expect.objectContaining({
+        AGENTBOARD_REPO_KEY: 'web',
+        AGENTBOARD_REPO_PATH: '/repos/web',
+        AGENTBOARD_REPO_REASON: 'task_metadata',
+      }),
+    }));
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      output: expect.objectContaining({
+        selected_repo: expect.objectContaining({
+          key: 'web',
+          path: '/repos/web',
+          reason: 'task_metadata',
+        }),
+      }),
+    }));
+  });
+
+  it('runs verify before push and includes passed verification on success', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    const verifyConfig = {
+      ...config,
+      workflows: {
+        implement: {
+          command: 'echo hi',
+          verifyCommand: 'pnpm test',
+          verifyTimeoutSeconds: 120,
+        },
+      },
+    };
+    runCommand
+      .mockResolvedValueOnce(commandResult({ exitCode: 0, stdoutTail: 'agent ok' }))
+      .mockResolvedValueOnce(commandResult({ exitCode: 0, stdoutTail: 'verify ok' }));
+
+    await executeRun(api as never, verifyConfig, run);
+
+    expect(runCommand).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      command: 'pnpm test',
+      cwd: '/tmp/wt/SOFT-1-550e8400',
+      timeoutMs: 120_000,
+      graceMs: 10_000,
+      maxOutputBytes: 5_000_000,
+    }));
+    expect(commitAndPushBranch).toHaveBeenCalledOnce();
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      status: 'succeeded',
+      head: { branch: 'agentboard/SOFT-1-550e8400', sha: 'abc1234', remoteUrl: 'https://github.com/acme/api.git' },
+      verification: expect.objectContaining({
+        passed: true,
+        command: 'pnpm test',
+        exitCode: 0,
+        timedOut: false,
+        stdoutTail: 'verify ok',
+        stderrTail: '',
+        durationMs: expect.any(Number),
+      }),
+    }));
+  });
+
+  it('runs the command selected by agent profile executorKey for the same workflow', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    api.getWorkItem.mockResolvedValueOnce({
+      run,
+      task: { key: 'SOFT-1', projectId: 'project-1', title: 'Task title', description: 'Task description' },
+      workflowConfig: {},
+      agentProfileSnapshot: {
+        key: 'codex-cli',
+        executorKey: 'codex-cli',
+      },
+      contextDocs: [],
+      comments: [],
+      conversation: [],
+      previousRuns: [],
+    });
+    mockCommandResult(0);
+    const byoAgentConfig = {
+      ...config,
+      workflows: {
+        implement: {
+          command: 'node scripts/default-agent.js',
+          verifyCommand: 'pnpm test',
+        },
+      },
+      agentExecutors: {
+        'codex-cli': {
+          command: 'codex exec --cd "$PWD" "$(cat "$AGENTBOARD_CONTEXT_FILE")"',
+          timeoutSeconds: 900,
+        },
+      },
+    };
+
+    await executeRun(api as never, byoAgentConfig, run);
+
+    expect(runCommand).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      command: 'codex exec --cd "$PWD" "$(cat "$AGENTBOARD_CONTEXT_FILE")"',
+      timeoutMs: 900_000,
+      env: expect.objectContaining({
+        AGENTBOARD_COMMAND_SOURCE: 'agent_executor',
+        AGENTBOARD_AGENT_EXECUTOR_KEY: 'codex-cli',
+        AGENTBOARD_AGENT_PROFILE: JSON.stringify({
+          key: 'codex-cli',
+          executorKey: 'codex-cli',
+        }),
+      }),
+    }));
+    expect(runCommand).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      command: 'pnpm test',
+    }));
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      status: 'succeeded',
+      output: expect.objectContaining({
+        selected_agent_executor: {
+          key: 'codex-cli',
+          source: 'agent_executor',
+        },
+      }),
+    }));
+  });
+
+  it('reports usage from .agentboard/usage.json', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    mockCommandResult(0);
+    existsSync.mockImplementation((file: string) => file.endsWith('/.agentboard/usage.json'));
+    readFileSync.mockImplementation((file: string) => {
+      if (file.endsWith('/.agentboard/usage.json')) {
+        return JSON.stringify({
+          tokens: { input: 100, output: 50, total: 150 },
+          cost: { amount: 0.1, currency: 'USD' },
+          latencyMs: 1200,
+          source: 'codex-cli',
+        });
+      }
+      throw new Error('unexpected read');
+    });
+
+    await executeRun(api as never, config, run);
+
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      usage: {
+        tokens: { input: 100, output: 50, total: 150 },
+        cost: { amount: 0.1, currency: 'USD' },
+        latencyMs: 1200,
+        source: 'codex-cli',
+      },
+    }));
+  });
+
+  it('fails without head when verify fails', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    const verifyConfig = {
+      ...config,
+      workflows: {
+        implement: {
+          command: 'echo hi',
+          verifyCommand: 'pnpm test',
+        },
+      },
+    };
+    runCommand
+      .mockResolvedValueOnce(commandResult({ exitCode: 0, stdoutTail: 'agent ok' }))
+      .mockResolvedValueOnce(commandResult({ exitCode: 1, stdoutTail: 'verify fail', stderrTail: 'bad test' }));
+
+    await executeRun(api as never, verifyConfig, run);
+
+    expect(commitAndPushBranch).not.toHaveBeenCalled();
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      status: 'failed',
+      error: 'verification failed',
+      verification: expect.objectContaining({
+        passed: false,
+        command: 'pnpm test',
+        exitCode: 1,
+        timedOut: false,
+        stdoutTail: 'verify fail',
+        stderrTail: 'bad test',
+      }),
+    }));
+    expect(api.finishRun.mock.calls[0]?.[1].head).toBeUndefined();
+    expect(removeWorktree).toHaveBeenCalledOnce();
+    expect(api.releaseProjectTask).toHaveBeenCalledWith('project-1', 'SOFT-1', 'runner-1');
+  });
+
+  it('fails without head when a command criterion fails', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    const verifyConfig = {
+      ...config,
+      workflows: {
+        implement: {
+          command: 'echo hi',
+          verifyCommand: 'pnpm test',
+        },
+      },
+    };
+    readFileSync.mockImplementation((file: string) => {
+      if (file.endsWith('/.agentboard/context/acceptance.json')) {
+        return JSON.stringify({
+          criteria: [{
+            id: 'criterion-1',
+            description: 'rejects invalid payloads',
+            check: { type: 'command', command: 'pnpm test invalid-payloads' },
+          }],
+        });
+      }
+      throw new Error('ENOENT');
+    });
+    runCommand
+      .mockResolvedValueOnce(commandResult({ exitCode: 0, stdoutTail: 'agent ok' }))
+      .mockResolvedValueOnce(commandResult({ exitCode: 0, stdoutTail: 'verify ok' }))
+      .mockResolvedValueOnce(commandResult({ exitCode: 1, stderrTail: 'criterion failed' }));
+
+    await executeRun(api as never, verifyConfig, run);
+
+    const finishArg = api.finishRun.mock.calls[0]?.[1];
+    expect(commitAndPushBranch).not.toHaveBeenCalled();
+    expect(finishArg.status).toBe('failed');
+    expect(finishArg.head).toBeUndefined();
+    expect(finishArg.verification.passed).toBe(false);
+    expect(finishArg.verification.checks[0]).toEqual({
+      id: 'criterion-1',
+      name: 'rejects invalid payloads',
+      passed: false,
+      status: 'failed',
+      type: 'command',
+      details: 'criterion failed',
+    });
+  });
+
+  it('reports manual and test criteria as skipped without blocking', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    const verifyConfig = {
+      ...config,
+      workflows: {
+        implement: {
+          command: 'echo hi',
+          verifyCommand: 'pnpm test',
+        },
+      },
+    };
+    readFileSync.mockImplementation((file: string) => {
+      if (file.endsWith('/.agentboard/context/acceptance.json')) {
+        return JSON.stringify({
+          criteria: [
+            {
+              id: 'criterion-1',
+              description: 'copy is approved',
+              check: { type: 'manual', instructions: 'review the copy' },
+            },
+            {
+              id: 'criterion-2',
+              description: 'unit selector passes',
+              check: { type: 'test', name: 'unit:selector' },
+            },
+          ],
+        });
+      }
+      throw new Error('ENOENT');
+    });
+    runCommand
+      .mockResolvedValueOnce(commandResult({ exitCode: 0, stdoutTail: 'agent ok' }))
+      .mockResolvedValueOnce(commandResult({ exitCode: 0, stdoutTail: 'verify ok' }));
+
+    await executeRun(api as never, verifyConfig, run);
+
+    const finishArg = api.finishRun.mock.calls[0]?.[1];
+    expect(runCommand).toHaveBeenCalledTimes(2);
+    expect(finishArg.status).toBe('succeeded');
+    expect(finishArg.head).toEqual({
+      branch: 'agentboard/SOFT-1-550e8400',
+      sha: 'abc1234',
+      remoteUrl: 'https://github.com/acme/api.git',
+    });
+    expect(finishArg.verification.passed).toBe(true);
+    expect(finishArg.verification.checks).toEqual([
+      {
+        id: 'criterion-1',
+        name: 'copy is approved',
+        passed: true,
+        status: 'skipped',
+        type: 'manual',
+        details: 'review the copy',
+      },
+      {
+        id: 'criterion-2',
+        name: 'unit selector passes',
+        passed: true,
+        status: 'skipped',
+        type: 'test',
+        details: 'test selector — not auto-run by runner',
+      },
+    ]);
+  });
+
+  it('keeps verify command behavior unchanged when acceptance.json is absent', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    const verifyConfig = {
+      ...config,
+      workflows: {
+        implement: {
+          command: 'echo hi',
+          verifyCommand: 'pnpm test',
+        },
+      },
+    };
+    runCommand
+      .mockResolvedValueOnce(commandResult({ exitCode: 0, stdoutTail: 'agent ok' }))
+      .mockResolvedValueOnce(commandResult({ exitCode: 0, stdoutTail: 'verify ok' }));
+
+    await executeRun(api as never, verifyConfig, run);
+
+    const finishArg = api.finishRun.mock.calls[0]?.[1];
+    expect(finishArg.status).toBe('succeeded');
+    expect(finishArg.head).toEqual({
+      branch: 'agentboard/SOFT-1-550e8400',
+      sha: 'abc1234',
+      remoteUrl: 'https://github.com/acme/api.git',
+    });
+    expect(finishArg.verification).toEqual(expect.objectContaining({
+      passed: true,
+      command: 'pnpm test',
+      exitCode: 0,
+      timedOut: false,
+      stdoutTail: 'verify ok',
+      stderrTail: '',
+    }));
+    expect(finishArg.verification.checks ?? []).toEqual([]);
+  });
+
+  it('omits verification when no verify command is configured', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    mockCommandResult(0);
+
+    await executeRun(api as never, config, run);
+
+    expect(runCommand).toHaveBeenCalledOnce();
+    const finishArg = api.finishRun.mock.calls[0]?.[1];
+    expect(finishArg.status).toBe('succeeded');
+    expect(finishArg.verification).toBeUndefined();
+  });
+
+  it('omits head when the agent produced no code', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    mockCommandResult(0);
+    commitAndPushBranch.mockResolvedValue(null);
+
+    await executeRun(api as never, config, run);
+
+    const finishArg = api.finishRun.mock.calls[0]?.[1];
+    expect(finishArg.status).toBe('succeeded');
+    expect(finishArg.head).toBeUndefined();
+  });
+
+  it('fails the run when push fails', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    mockCommandResult(0);
+    commitAndPushBranch.mockRejectedValue(new Error('push rejected'));
+
+    await executeRun(api as never, config, run);
+
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      status: 'failed',
+      error: expect.stringContaining('commit/push failed'),
+    }));
+    expect(api.releaseProjectTask).toHaveBeenCalledWith('project-1', 'SOFT-1', 'runner-1');
+  });
+
+  it('does not commit or push on a failed run', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    mockCommandResult(2);
+
+    await executeRun(api as never, config, run);
+
+    expect(commitAndPushBranch).not.toHaveBeenCalled();
   });
 
   it('writes gathered context evidence into context.md', async () => {
@@ -311,7 +809,7 @@ describe('executeRun()', () => {
       conversation: [],
       previousRuns: [],
     });
-    mockSpawnExit(0);
+    mockCommandResult(0);
 
     await executeRun(api as never, config, run);
 
@@ -327,7 +825,7 @@ describe('executeRun()', () => {
   it('removes worktree after reporting waiting_on_human', async () => {
     const { executeRun } = await loadExecuteRun();
     const api = makeApi();
-    mockSpawnExit(1);
+    mockCommandResult(1);
     existsSync.mockImplementation((file: string) => file.endsWith('waiting-on-human'));
     readFileSync.mockReturnValue('Need acceptance criteria');
 
@@ -345,7 +843,7 @@ describe('executeRun()', () => {
   it('keeps worktree after a failed run', async () => {
     const { executeRun } = await loadExecuteRun();
     const api = makeApi();
-    mockSpawnExit(2);
+    mockCommandResult(2);
 
     await executeRun(api as never, config, run);
 
@@ -378,7 +876,7 @@ describe('executeRun()', () => {
   it('does not fail a succeeded run when cleanup fails', async () => {
     const { executeRun } = await loadExecuteRun();
     const api = makeApi();
-    mockSpawnExit(0);
+    mockCommandResult(0);
     removeWorktree.mockRejectedValue(new Error('cleanup failed'));
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 

@@ -1,10 +1,8 @@
 import { resolve } from 'node:path';
 
-import { loadConfig } from './config.js';
+import { LEASE_TTL_SECONDS, loadConfig } from './config.js';
 import { ApiClient } from './api.js';
 import { executeRun } from './run.js';
-
-const LEASE_TTL = 7200;
 
 async function main(): Promise<void> {
   const configPath = resolve(process.argv[2] ?? './runner.yaml');
@@ -14,10 +12,14 @@ async function main(): Promise<void> {
 
   let running = 0;
   let stopping = false;
+  const activeRuns = new Map<string, AbortController>();
 
   function handleSignal() {
     console.log('[runner] Stopping after current run(s) complete...');
     stopping = true;
+    for (const controller of activeRuns.values()) {
+      controller.abort();
+    }
   }
 
   process.on('SIGINT', handleSignal);
@@ -50,7 +52,7 @@ async function main(): Promise<void> {
 
           // Claim the task lease
           try {
-            await api.claimProjectTask(run.task.projectId, run.task.key, config.worker, LEASE_TTL);
+            await api.claimProjectTask(run.task.projectId, run.task.key, config.worker, LEASE_TTL_SECONDS, 'daemon');
           } catch (err) {
             console.error(`[runner] Failed to claim task ${run.task.key}:`, err);
             // Release run finish as failed since we can't proceed without the lease
@@ -63,7 +65,10 @@ async function main(): Promise<void> {
           }
 
           running++;
-          executeRun(api, config, run).finally(() => {
+          const controller = new AbortController();
+          activeRuns.set(run.id, controller);
+          executeRun(api, config, run, controller.signal).finally(() => {
+            activeRuns.delete(run.id);
             running--;
           });
         }
