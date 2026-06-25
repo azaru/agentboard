@@ -13,6 +13,8 @@ import {
   markDocumentationPublishJobSucceeded,
   markPrOpenJobFailed,
   markPrOpenJobSucceeded,
+  createEmbeddingProviderFromEnv,
+  processSemanticMemoryIndexJobs,
   type CommentMirrorJob,
   upsertDocumentationDocument,
 } from '@agentboard/core';
@@ -36,6 +38,7 @@ export interface ApplicationEffects {
   processDuePublishJobs: () => Promise<void>;
   processDueCommentMirrorJobs: () => Promise<void>;
   processDuePrOpenJobs: () => Promise<void>;
+  processDueSemanticMemoryJobs: () => Promise<void>;
   processPublishJobRefs: (
     projectId: string,
     refs: PublishJobRef[],
@@ -295,11 +298,19 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
     }
   };
 
+  const processDueSemanticMemoryJobs: ApplicationEffects['processDueSemanticMemoryJobs'] = async () => {
+    await processSemanticMemoryIndexJobs({
+      db: pool,
+      embeddingProvider: createEmbeddingProviderFromEnv(),
+    });
+  };
+
   return {
     processCommentMirrorJobRefs,
     processDueCommentMirrorJobs,
     processDuePublishJobs,
     processDuePrOpenJobs,
+    processDueSemanticMemoryJobs,
     processPublishJobRefs,
     processPrOpenJobRefs,
   };

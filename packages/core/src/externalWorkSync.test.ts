@@ -6,6 +6,7 @@ describe('external work verification gate', () => {
   it('scopes agent branch verification to the matching run prefix', async () => {
     const db = fakeDb([
       { rows: [taskRow()] },
+      { rows: [{ config: workflowConfig({ verify: true }) }] },
       { rows: [{ type: 'workflow.verify_passed' }] },
     ]);
 
@@ -21,7 +22,7 @@ describe('external work verification gate', () => {
       lastEventType: 'workflow.verify_passed',
     });
     expect(db.query).toHaveBeenNthCalledWith(
-      2,
+      3,
       expect.stringContaining("e.payload->>'runIdPrefix' = $4"),
       ['project-1', 'task-1', '1234abcd%', '1234abcd'],
     );
@@ -30,6 +31,7 @@ describe('external work verification gate', () => {
   it('blocks agent branch verification when the matching run has no verify event', async () => {
     const db = fakeDb([
       { rows: [taskRow()] },
+      { rows: [{ config: workflowConfig({ verify: true }) }] },
       { rows: [] },
     ]);
 
@@ -42,6 +44,24 @@ describe('external work verification gate', () => {
       reason: 'missing_run_verification',
       lastEventType: null,
     });
+  });
+
+  it('passes without looking for verify events when the current state does not require artifact.verify', async () => {
+    const db = fakeDb([
+      { rows: [taskRow()] },
+      { rows: [{ config: workflowConfig({ verify: false }) }] },
+    ]);
+
+    await expect(getExternalWorkItemVerificationGate(db, {
+      scope: { projectId: 'project-1' },
+      taskKey: 'SOFT-1',
+      runIdPrefix: '1234abcd',
+    })).resolves.toMatchObject({
+      passed: true,
+      reason: 'verify_not_required',
+      lastEventType: null,
+    });
+    expect(db.query).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -71,5 +91,17 @@ function taskRow() {
     lease_expires_at: null,
     created_at: now,
     updated_at: now,
+  };
+}
+
+function workflowConfig(input: { verify: boolean }) {
+  return {
+    states: {
+      'in-progress': {
+        onRunFinished: input.verify
+          ? { actions: [{ type: 'artifact.verify' }] }
+          : { actions: [{ type: 'comment.mirror' }] },
+      },
+    },
   };
 }

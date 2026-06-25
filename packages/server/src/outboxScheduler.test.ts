@@ -2,11 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { startOutboxScheduler } from './outboxScheduler.js';
 
 describe('outbox scheduler', () => {
-  it('processes publish jobs before comment mirror jobs', async () => {
+  it('processes publish jobs before semantic memory and external effects', async () => {
     const calls: string[] = [];
     const scheduler = startOutboxScheduler({
       processDuePublishJobs: vi.fn(async () => {
         calls.push('publish');
+      }),
+      processDueSemanticMemoryJobs: vi.fn(async () => {
+        calls.push('semantic-memory');
       }),
       processDueCommentMirrorJobs: vi.fn(async () => {
         calls.push('comments');
@@ -22,7 +25,7 @@ describe('outbox scheduler', () => {
     await scheduler.runOnce();
     scheduler.stop();
 
-    expect(calls).toEqual(['publish', 'comments', 'pr-open']);
+    expect(calls).toEqual(['publish', 'semantic-memory', 'comments', 'pr-open']);
   });
 
   it('does not overlap runs', async () => {
@@ -40,6 +43,7 @@ describe('outbox scheduler', () => {
     });
     const scheduler = startOutboxScheduler({
       processDuePublishJobs,
+      processDueSemanticMemoryJobs: vi.fn(async () => {}),
       processDueCommentMirrorJobs: vi.fn(async () => {}),
       processDuePrOpenJobs: vi.fn(async () => {}),
     }, {

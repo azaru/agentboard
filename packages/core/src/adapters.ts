@@ -165,7 +165,12 @@ export interface ExternalWorkRuntime {
   }): Promise<{
     task: Task | null;
     passed: boolean;
-    reason: 'task_not_found' | 'missing_verification' | 'missing_run_verification' | 'verify_failed' | null;
+    reason: 'task_not_found'
+      | 'verify_not_required'
+      | 'missing_verification'
+      | 'missing_run_verification'
+      | 'verify_failed'
+      | null;
     lastEventType: 'workflow.verify_passed' | 'workflow.verify_failed' | null;
   }>;
   alignState(input: ExternalWorkItemSyncInput & { to: string; createState?: string; forcedSource?: string }): Promise<{

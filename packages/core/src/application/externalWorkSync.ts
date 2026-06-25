@@ -67,6 +67,30 @@ function rowToTask(row: TaskRow): Task {
   };
 }
 
+type WorkflowConfigRow = {
+  config: unknown;
+};
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function stateRequiresArtifactVerify(config: unknown, state: string): boolean {
+  const workflow = asRecord(config);
+  const states = asRecord(workflow?.['states']);
+  const stateConfig = asRecord(states?.[state]);
+  if (!workflow || !states || !stateConfig) return true;
+
+  const onRunFinished = asRecord(stateConfig['onRunFinished']) ?? asRecord(stateConfig['on_run_finished']);
+  const actions = Array.isArray(onRunFinished?.['actions']) ? onRunFinished['actions'] : [];
+  return actions.some((candidate) => {
+    const action = asRecord(candidate);
+    return action?.['type'] === 'artifact.verify' && action['required'] !== false;
+  });
+}
+
 export async function recordExternalDelivery(
   db: Db,
   provider: string,
@@ -167,7 +191,12 @@ export async function getExternalWorkItemVerificationGate(
 ): Promise<{
   task: Task | null;
   passed: boolean;
-  reason: 'task_not_found' | 'missing_verification' | 'missing_run_verification' | 'verify_failed' | null;
+  reason: 'task_not_found'
+    | 'verify_not_required'
+    | 'missing_verification'
+    | 'missing_run_verification'
+    | 'verify_failed'
+    | null;
   lastEventType: 'workflow.verify_passed' | 'workflow.verify_failed' | null;
 }> {
   const task = await getProjectTask(db, {
@@ -179,6 +208,19 @@ export async function getExternalWorkItemVerificationGate(
       task: null,
       passed: false,
       reason: 'task_not_found',
+      lastEventType: null,
+    };
+  }
+
+  const workflowRes = await db.query<WorkflowConfigRow>(
+    'SELECT config FROM project_workflow WHERE project_id = $1',
+    [input.scope.projectId]
+  );
+  if (!stateRequiresArtifactVerify(workflowRes.rows[0]?.config, task.state)) {
+    return {
+      task,
+      passed: true,
+      reason: 'verify_not_required',
       lastEventType: null,
     };
   }

@@ -103,7 +103,7 @@ Capa de orquestación multi-tenant (`org → project`) que corre agentes de cód
 | Máquina de estados por proyecto (DSL YAML, validación de alcanzabilidad) | `core/src/config.ts` | Sólido pero **deliberadamente simple** (5 acciones, sin ramas/loops) |
 | Trigger de run al entrar a un estado (`onEnter.runWorkflow`) | `core/src/policy.ts` | Sólido; dedup por evento |
 | Runner distribuido pull-model: worktree git aislado, lease, commit+push | `runner/src/run.ts` | **El moat real**; ~320 líneas, limpio |
-| Memoria/contexto por run (docs + decisiones + tareas similares + caché) | `core/src/application/contextOrchestrator.ts`, `core/src/semanticMemory.ts` | Semántica inicial con pgvector + fallback lexical; pendiente probar en DB local/CI |
+| Memoria/contexto por run (docs + decisiones + tareas similares + caché) | `core/src/application/contextOrchestrator.ts`, `core/src/semanticMemory.ts` | Semántica inicial con pgvector + fallback lexical; cubierta por integración DB-backed |
 | Pipeline clarify→spec (perfiles `business-clarifier`/`technical-clarifier`) | `core/src/agentProfiles.ts`, `templates/software-team.yaml`, `core/src/acceptance.ts` | Produce `refined-spec.md`, `tech-spec.md` y `acceptance.json`; verify inicial implementado |
 | Outbox retryable (comment mirror, doc publish, PR open) + dead-letters | `runUseCases.ts`, `outboxIssues.ts` | **Sobre-construido** para lo que aporta |
 | SDK de adapters por capability (work_items, docs, source_control, context, webhooks…) | `core/src/adapters.ts` | Diseño extensible y bueno |

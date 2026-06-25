@@ -8,6 +8,8 @@ import { createPool, migrate, parseConfig,
   createProject, createProjectIntegration, deleteProject, getProject, listProjectIntegrations,
   listEnabledProjectIntegrationsByProvider, listProjects, listProjectTemplates, updateProjectIntegration,
   getProjectIntegrationCredentials,
+  upsertDocumentationDocument, searchDocumentation,
+  processSemanticMemoryIndexJobs, findSimilarTasksSemantically,
   enqueuePrOpenJob, claimPrOpenJobs, markPrOpenJobSucceeded,
   listProjectOutboxIssues, retryProjectOutboxIssue,
   createProjectWithIntegrations,
@@ -15,7 +17,7 @@ import { createPool, migrate, parseConfig,
   createDesignDecision, getDesignDecision, listDesignDecisions, updateDesignDecision,
   ConflictError, InvalidTransitionError, NotFoundError, ValidationError } from './index.js';
 import type pg from 'pg';
-import type { CapabilityAdapter } from './index.js';
+import type { CapabilityAdapter, EmbeddingProvider } from './index.js';
 
 const DB_URL = process.env['DATABASE_URL'];
 const taskRef = (task: { projectId: string; key: string }) => ({
@@ -69,6 +71,7 @@ states:
     'outbox-issues-project',
     'repair-trigger-project',
     'decision-gate-project',
+    'semantic-memory-project',
   ];
 
   beforeEach(async () => {
@@ -182,6 +185,107 @@ states:
     expect(row.rows[0]).toMatchObject({ status: 'succeeded', external_pr_number: 7 });
 
     await deleteProject(pool, project.slug);
+  });
+
+  it('indexes semantic memory in Postgres and retrieves docs and similar tasks via pgvector', async () => {
+    await pool.query('DELETE FROM memory_embeddings');
+    await pool.query('DELETE FROM memory_embedding_jobs');
+
+    const embeddingProvider: EmbeddingProvider = {
+      model: 'integration-semantic-test',
+      dimensions: 3,
+      async embed({ texts }) {
+        return texts.map((text) => {
+          const normalized = text.toLowerCase();
+          if (normalized.includes('oauth')
+            || normalized.includes('callback')
+            || normalized.includes('redirect')
+            || normalized.includes('return_url')) {
+            return [1, 0, 0];
+          }
+          if (normalized.includes('invoice') || normalized.includes('billing')) return [0, 1, 0];
+          return [0, 0, 1];
+        });
+      },
+    };
+
+    const project = await createProject(pool, {
+      name: 'semantic-memory-project',
+      config: parseConfig(WORKFLOW_YAML).config!,
+    });
+    const integration = await createProjectIntegration(pool, project.id, {
+      provider: 'confluence',
+      config: { spaceKey: 'ENG' },
+    });
+
+    await upsertDocumentationDocument(pool, {
+      projectId: project.id,
+      integrationId: integration.id,
+      externalId: 'auth-runbook',
+      spaceKey: 'ENG',
+      title: 'Auth callback runbook',
+      url: 'https://docs.local/auth',
+      bodyMarkdown: 'OAuth callback troubleshooting for redirect loops and return_url handoff.',
+    });
+    await upsertDocumentationDocument(pool, {
+      projectId: project.id,
+      integrationId: integration.id,
+      externalId: 'billing-runbook',
+      spaceKey: 'ENG',
+      title: 'Billing runbook',
+      url: 'https://docs.local/billing',
+      bodyMarkdown: 'Invoice export and billing reconciliation failures.',
+    });
+    const authTask = await createTaskForProject(pool, project.id, {
+      title: 'Fix OAuth return_url handling',
+      description: 'OAuth callback should preserve return_url during session handoff.',
+      state: 'done',
+      actor: 'tester',
+    });
+    await createTaskForProject(pool, project.id, {
+      title: 'Fix billing invoice export',
+      description: 'Invoice export should include tax identifiers.',
+      state: 'done',
+      actor: 'tester',
+    });
+    const currentTask = await createTaskForProject(pool, project.id, {
+      title: 'Login redirect loses return_url',
+      description: 'Users lose the return_url after OAuth redirect.',
+      actor: 'tester',
+    });
+
+    const indexed = await processSemanticMemoryIndexJobs({
+      db: pool,
+      embeddingProvider,
+      limit: 10,
+    });
+    expect(indexed.indexed).toBeGreaterThanOrEqual(5);
+    expect(indexed).toMatchObject({ failed: 0, skipped: 0 });
+    const embeddingRows = await pool.query(
+      'SELECT count(*)::int AS count FROM memory_embeddings WHERE project_id = $1 AND model = $2',
+      [project.id, embeddingProvider.model]
+    );
+    expect(embeddingRows.rows[0]?.count).toBe(5);
+
+    const docs = await searchDocumentation(pool, project.id, {
+      query: 'login redirect return_url',
+      limit: 2,
+      embeddingProvider,
+    });
+    expect(docs.map(doc => doc.title)).toEqual(['Auth callback runbook', 'Billing runbook']);
+    expect(docs[0]!.score).toBeGreaterThan(docs[1]!.score);
+
+    const similar = await findSimilarTasksSemantically({
+      db: pool,
+      task: currentTask,
+      query: `${currentTask.title}\n${currentTask.description}`,
+      limit: 2,
+      embeddingProvider,
+    });
+    expect(similar.map(item => item.id)).toEqual([authTask.id, expect.any(String)]);
+    expect(similar[0]!.score).toBeDefined();
+    expect(similar[1]!.score).toBeDefined();
+    expect(similar[0]!.score!).toBeGreaterThan(similar[1]!.score!);
   });
 
   it('artifact.verify failure blocks PR-open enqueue but records action and event', async () => {
