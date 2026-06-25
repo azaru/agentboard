@@ -8,9 +8,25 @@ const outboxPollMs = parseInt(process.env['AGENTBOARD_OUTBOX_POLL_MS'] ?? '30000
 const pool = createPool();
 
 const fastify = await buildServer({ pool });
-const outboxScheduler = Number.isFinite(outboxPollMs) && outboxPollMs > 0
+const embeddedOutbox = Number.isFinite(outboxPollMs) && outboxPollMs > 0;
+const outboxScheduler = embeddedOutbox
   ? startOutboxScheduler(createApplicationEffects(pool), { intervalMs: outboxPollMs })
   : null;
+
+if (embeddedOutbox) {
+  console.log(
+    `agentboard outbox: in-process scheduler enabled (every ${outboxPollMs}ms). ` +
+      'For production, set AGENTBOARD_OUTBOX_POLL_MS=0 here and run `pnpm outbox-worker` instead.'
+  );
+} else {
+  // The embedded scheduler is off: a dedicated `pnpm outbox-worker` MUST be running,
+  // otherwise post-commit effects (comment mirror, artifact publish, PR open) are never
+  // delivered and AgentBoard silently diverges from the external systems (tech debt).
+  console.warn(
+    'agentboard outbox: in-process scheduler DISABLED — a dedicated `pnpm outbox-worker` ' +
+      'MUST be running or external effects (comments, artifacts, PRs) will never be delivered.'
+  );
+}
 
 const shutdown = async () => {
   outboxScheduler?.stop();

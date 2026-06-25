@@ -14,6 +14,7 @@ import { registerAttach } from './commands/attach.js';
 import { registerRun } from './commands/run.js';
 import { registerWatch } from './commands/watch.js';
 import { registerInit } from './commands/init.js';
+import { registerVerify } from './commands/verify.js';
 
 const program = new Command();
 
@@ -57,6 +58,7 @@ registerAttach(program, getConfig);
 registerRun(program, getConfig);
 registerWatch(program, getConfig);
 registerInit(program);
+registerVerify(program, getConfig);
 
 program.parseAsync(process.argv).catch((err: unknown) => {
   process.stderr.write(`Fatal: ${String(err)}\n`);

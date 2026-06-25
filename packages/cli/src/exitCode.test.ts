@@ -22,12 +22,20 @@ describe('exitCodeFromApiCode', () => {
     expect(exitCodeFromApiCode('bad_request')).toBe(2);
   });
 
-  it('maps unauthorized to 1', () => {
-    expect(exitCodeFromApiCode('unauthorized')).toBe(1);
+  it('maps unauthorized to 8', () => {
+    expect(exitCodeFromApiCode('unauthorized')).toBe(8);
   });
 
-  it('maps forbidden to 1', () => {
-    expect(exitCodeFromApiCode('forbidden')).toBe(1);
+  it('maps forbidden to 9', () => {
+    expect(exitCodeFromApiCode('forbidden')).toBe(9);
+  });
+
+  it('maps lease_lost to 10', () => {
+    expect(exitCodeFromApiCode('lease_lost')).toBe(10);
+  });
+
+  it('maps claim_taken to 4', () => {
+    expect(exitCodeFromApiCode('claim_taken')).toBe(4);
   });
 
   it('returns 1 for unknown codes', () => {

@@ -11,6 +11,7 @@ var state = {
   activeTab: 'runs',
   runsTimer: null,
   eventsSource: null,
+  dashboardLastEventId: 0,
   lastEventId: 0,
   // tasks lease countdown intervals
   leaseTimers: [],
@@ -193,6 +194,7 @@ function switchTab(name) {
   clearLeaseTimers();
 
   if (name === 'runs')   loadRuns();
+  if (name === 'dashboard') loadDashboard(true);
   if (name === 'tasks')  loadTasks();
   if (name === 'events') loadEvents();
   if (name === 'setup') loadSetup();
@@ -1183,6 +1185,171 @@ async function syncIntegration(row) {
   if (state.activeTab === 'tasks') loadTasks();
 }
 
+// ── Dashboard tab ────────────────────────────────────────────────────────────
+async function loadDashboard(withStream) {
+  hideError('dashboard-error');
+  var project = selectedProject();
+  if (!project) {
+    setDashboardEmpty('Select a project.');
+    return;
+  }
+  var res = await apiFetch('/v1/projects/' + encodeURIComponent(project.id) + '/dashboard?windowDays=30');
+  if (!res) return;
+  if (!res.ok) { showError('dashboard-error', await errorText(res)); return; }
+  var dashboard = await res.json();
+  renderDashboard(dashboard);
+  if (withStream) startDashboardStream(project.id);
+}
+
+function setDashboardEmpty(message) {
+  $('dashboard-summary').innerHTML = '<div class="empty-msg">' + esc(message) + '</div>';
+  ['dashboard-task-states', 'dashboard-usage-agents', 'dashboard-runs', 'dashboard-verify', 'dashboard-outbox', 'dashboard-sync']
+    .forEach(function(id) {
+      var el = $(id);
+      if (el) el.innerHTML = '<tr><td class="empty-msg">' + esc(message) + '</td></tr>';
+    });
+}
+
+function renderDashboard(dashboard) {
+  var metrics = dashboard.metrics || {};
+  var usage = metrics.usage || {};
+  $('dashboard-generated').textContent = dashboard.generatedAt ? 'generated ' + fmtTime(dashboard.generatedAt) : '';
+  $('dashboard-summary').innerHTML = [
+    metricTile('Runs', metrics.runsTotal),
+    metricTile('Run → PR', fmtRate(metrics.runToPrRate)),
+    metricTile('Verify pass', fmtRate(metrics.verifyPassRate)),
+    metricTile('Reopens', metrics.reopens),
+    metricTile('Usage runs', usage.runsReported || 0),
+    metricTile('Tokens', usage.tokens && usage.tokens.total !== null ? usage.tokens.total : '—'),
+    metricTile('Cost', fmtCost(usage.cost)),
+    metricTile('Latency avg', usage.latencyMs && usage.latencyMs.average !== null ? Math.round(usage.latencyMs.average) + 'ms' : '—'),
+  ].join('');
+  renderDashboardTaskStates(dashboard.taskStateCounts || []);
+  renderDashboardUsageAgents((usage && usage.byAgentProfile) || []);
+  renderDashboardRuns(dashboard.recentRuns || []);
+  renderDashboardVerify(dashboard.verifyFailures || []);
+  renderDashboardOutbox(dashboard.outboxIssues || []);
+  renderDashboardSync(dashboard.syncIssues || []);
+}
+
+function metricTile(label, value) {
+  return '<div class="metric-tile"><div class="metric-label">' + esc(label) + '</div>' +
+    '<div class="metric-value">' + esc(value === null || value === undefined ? '—' : String(value)) + '</div></div>';
+}
+
+function fmtRate(value) {
+  return value === null || value === undefined ? '—' : Math.round(value * 100) + '%';
+}
+
+function fmtCost(cost) {
+  if (!cost) return '—';
+  if (cost.mixedCurrency) return 'mixed';
+  if (cost.amount === null || cost.amount === undefined || !cost.currency) return '—';
+  return cost.amount.toFixed ? cost.amount.toFixed(2) + ' ' + cost.currency : String(cost.amount) + ' ' + cost.currency;
+}
+
+function renderDashboardTaskStates(rows) {
+  var tbody = $('dashboard-task-states');
+  if (!rows.length) { tbody.innerHTML = '<tr><td class="empty-msg">No tasks.</td></tr>'; return; }
+  tbody.innerHTML = rows.map(function(row) {
+    return '<tr><td>' + esc(row.state) + '</td><td class="mono-dim">' + esc(row.count) + '</td></tr>';
+  }).join('');
+}
+
+function renderDashboardUsageAgents(rows) {
+  var tbody = $('dashboard-usage-agents');
+  if (!rows.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty-msg">No usage reported.</td></tr>'; return; }
+  tbody.innerHTML = rows.map(function(row) {
+    return '<tr>' +
+      '<td class="truncate">' + esc(row.agentProfile) + '</td>' +
+      '<td class="mono-dim">' + esc(row.runsReported) + '</td>' +
+      '<td class="mono-dim">' + esc(row.tokens && row.tokens.total !== null ? row.tokens.total : '—') + '</td>' +
+      '<td class="mono-dim">' + esc(fmtCost(row.cost)) + '</td>' +
+      '<td class="mono-dim">' + esc(row.latencyMs && row.latencyMs.average !== null ? Math.round(row.latencyMs.average) + 'ms' : '—') + '</td>' +
+    '</tr>';
+  }).join('');
+}
+
+function renderDashboardRuns(rows) {
+  var tbody = $('dashboard-runs');
+  if (!rows.length) { tbody.innerHTML = '<tr><td colspan="6" class="empty-msg">No runs.</td></tr>'; return; }
+  tbody.innerHTML = rows.map(function(row) {
+    return '<tr>' +
+      '<td class="mono-dim">' + shortId(row.id) + '</td>' +
+      '<td>' + esc(row.taskKey) + '</td>' +
+      '<td class="truncate">' + esc(row.workflow) + '</td>' +
+      '<td>' + chip(row.status) + '</td>' +
+      '<td class="truncate">' + esc(row.agentProfile || '') + '</td>' +
+      '<td class="truncate">' + (row.error ? '<span class="err-text">' + esc(row.error) + '</span>' : '') + '</td>' +
+    '</tr>';
+  }).join('');
+}
+
+function renderDashboardVerify(rows) {
+  var tbody = $('dashboard-verify');
+  if (!rows.length) { tbody.innerHTML = '<tr><td colspan="4" class="empty-msg">No verify failures.</td></tr>'; return; }
+  tbody.innerHTML = rows.map(function(row) {
+    return '<tr>' +
+      '<td class="mono-dim">' + esc(fmtTime(row.occurredAt)) + '</td>' +
+      '<td class="mono-dim">' + esc(shortId(row.runId || '')) + '</td>' +
+      '<td class="truncate">' + esc(row.actor || '') + '</td>' +
+      '<td class="truncate">' + esc(JSON.stringify(row.payload || {})) + '</td>' +
+    '</tr>';
+  }).join('');
+}
+
+function renderDashboardOutbox(rows) {
+  var tbody = $('dashboard-outbox');
+  if (!rows.length) { tbody.innerHTML = '<tr><td colspan="4" class="empty-msg">No dead-letters.</td></tr>'; return; }
+  tbody.innerHTML = rows.map(function(row) {
+    return '<tr>' +
+      '<td class="mono-dim">' + esc(row.kind) + '</td>' +
+      '<td class="mono-dim">' + esc(row.provider || '') + '</td>' +
+      '<td class="mono-dim">' + esc(row.attempts) + '</td>' +
+      '<td class="truncate"><span class="err-text">' + esc(row.lastError || '') + '</span></td>' +
+    '</tr>';
+  }).join('');
+}
+
+function renderDashboardSync(rows) {
+  var tbody = $('dashboard-sync');
+  if (!rows.length) { tbody.innerHTML = '<tr><td colspan="4" class="empty-msg">No sync issues.</td></tr>'; return; }
+  tbody.innerHTML = rows.map(function(row) {
+    return '<tr>' +
+      '<td class="mono-dim">' + esc(row.sourceType) + '</td>' +
+      '<td>' + chip(row.severity) + '</td>' +
+      '<td class="truncate">' + esc(row.message || '') + '</td>' +
+      '<td class="mono-dim">' + esc(fmtTime(row.lastSeenAt)) + '</td>' +
+    '</tr>';
+  }).join('');
+}
+
+function startDashboardStream(projectId) {
+  stopEventStream();
+  setDashboardSseDot('connected');
+  var url = '/v1/events/stream?project=' + encodeURIComponent(projectId) +
+    '&token=' + encodeURIComponent(state.token);
+  if (state.dashboardLastEventId) url += '&since=' + encodeURIComponent(state.dashboardLastEventId);
+  var es = new EventSource(url);
+  state.eventsSource = es;
+  es.onopen = function() { setDashboardSseDot('connected'); };
+  es.onmessage = function(ev) {
+    state.dashboardLastEventId = ev.lastEventId || state.dashboardLastEventId;
+    if (state.activeTab === 'dashboard') loadDashboard(false);
+  };
+  es.onerror = function() {
+    setDashboardSseDot('error');
+  };
+}
+
+if (typeof window !== 'undefined') {
+  window.__agentboardTestHooks = Object.assign(window.__agentboardTestHooks || {}, {
+    state: state,
+    loadDashboard: loadDashboard,
+    startDashboardStream: startDashboardStream,
+  });
+}
+
 // ── Runs tab ──────────────────────────────────────────────────────────────────
 function stopRunsTimer() {
   if (state.runsTimer) { clearTimeout(state.runsTimer); state.runsTimer = null; }
@@ -1436,6 +1603,7 @@ async function loadMemory() {
     apiFetch(base + '/design-decisions?limit=50'),
     apiFetch(base + '/run-evidence?limit=20'),
     apiFetch(base + '/memory/sync-issues'),
+    apiFetch(base + '/outbox-issues'),
   ]);
   if (results.some(function(res) { return !res; })) return;
   if (results.some(function(res) { return !res.ok; })) {
@@ -1446,6 +1614,7 @@ async function loadMemory() {
   renderMemoryDecisions(await results[1].json());
   renderMemoryEvidence(await results[2].json());
   renderMemoryIssues(await results[3].json());
+  renderMemoryOutbox(await results[4].json());
 }
 
 function setMemoryEmpty(message) {
@@ -1453,6 +1622,7 @@ function setMemoryEmpty(message) {
   $('memory-decisions-tbody').innerHTML = '<tr><td colspan="5" class="empty-msg">' + esc(message) + '</td></tr>';
   $('memory-evidence-tbody').innerHTML = '<tr><td colspan="4" class="empty-msg">' + esc(message) + '</td></tr>';
   $('memory-issues-tbody').innerHTML = '<tr><td colspan="5" class="empty-msg">' + esc(message) + '</td></tr>';
+  $('memory-outbox-tbody').innerHTML = '<tr><td colspan="6" class="empty-msg">' + esc(message) + '</td></tr>';
   $('memory-doc-detail').textContent = message;
   $('memory-decision-detail').textContent = message;
   $('memory-evidence-detail').textContent = message;
@@ -1527,6 +1697,46 @@ function renderMemoryIssues(issues) {
       '<td class="mono-dim">' + esc(fmtTime(issue.lastSeenAt)) + '</td>' +
     '</tr>';
   }).join('');
+}
+
+function renderMemoryOutbox(issues) {
+  var rows = Array.isArray(issues) ? issues : [];
+  var tbody = $('memory-outbox-tbody');
+  if (rows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-msg">No outbox dead-letters.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(function(issue) {
+    return '<tr>' +
+      '<td class="mono-dim">' + esc(issue.kind) + '</td>' +
+      '<td class="mono-dim">' + esc(issue.provider || '') + '</td>' +
+      '<td class="mono-dim">' + esc(issue.attempts) + '</td>' +
+      '<td class="truncate">' + esc(issue.lastError || '') + '</td>' +
+      '<td class="mono-dim">' + esc(fmtTime(issue.updatedAt)) + '</td>' +
+      '<td><button class="outbox-retry" data-job="' + esc(issue.id) + '" data-kind="' + esc(issue.kind) + '">Retry</button></td>' +
+    '</tr>';
+  }).join('');
+}
+
+async function retryOutboxIssue(jobId, kind, button) {
+  var project = selectedProject();
+  if (!project) return;
+  if (button) { button.disabled = true; button.textContent = 'Retrying...'; }
+  var res = await apiFetch(
+    '/v1/projects/' + encodeURIComponent(project.id) + '/outbox-issues/' + encodeURIComponent(jobId) + '/retry',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: kind }),
+    }
+  );
+  if (!res) return;
+  if (!res.ok) {
+    if (button) { button.disabled = false; button.textContent = 'Retry'; }
+    showError('memory-error', await errorText(res));
+    return;
+  }
+  await loadMemory();
 }
 
 function memoryLink(url, label) {
@@ -1636,6 +1846,11 @@ document.addEventListener('click', function(e) {
     loadMemoryDecisionDetail(decisionRow.dataset.key);
     return;
   }
+  var retryBtn = e.target.closest('.outbox-retry');
+  if (retryBtn) {
+    retryOutboxIssue(retryBtn.dataset.job, retryBtn.dataset.kind, retryBtn);
+    return;
+  }
   var row = e.target.closest('.memory-evidence-row');
   if (!row) return;
   loadMemoryEvidenceDetail(row.dataset.run);
@@ -1645,6 +1860,7 @@ document.addEventListener('click', function(e) {
 function stopEventStream() {
   if (state.eventsSource) { state.eventsSource.close(); state.eventsSource = null; }
   setSseDot('disconnected');
+  setDashboardSseDot('disconnected');
 }
 
 function setSseDot(status) {
@@ -1652,6 +1868,12 @@ function setSseDot(status) {
   if (!dot) return;
   dot.className = 'sse-dot' + (status === 'connected' ? ' connected' : status === 'error' ? ' error' : '');
   $('sse-status-text').textContent = status;
+}
+
+function setDashboardSseDot(status) {
+  var dot = $('dashboard-sse-dot');
+  if (!dot) return;
+  dot.className = 'sse-dot' + (status === 'connected' ? ' connected' : status === 'error' ? ' error' : '');
 }
 
 async function loadEvents() {

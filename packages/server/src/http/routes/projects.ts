@@ -13,11 +13,16 @@ import {
 import { err, mapError } from '../errors.js';
 import { asRecord, parseCredentials } from '../parsers.js';
 import { toProjectDto } from '../presenters/project.js';
+import { registerProjectAdoptionRoutes } from './projectAdoption.js';
 import { registerProjectAgentProfileRoutes } from './projectAgentProfiles.js';
+import { registerProjectAuditRoutes } from './projectAudit.js';
+import { registerProjectDashboardRoutes } from './projectDashboard.js';
 import { registerProjectDesignDecisionRoutes } from './projectDesignDecisions.js';
 import { registerProjectDocumentationRoutes } from './projectDocumentation.js';
 import { registerProjectIntegrationRoutes } from './projectIntegrations.js';
 import { registerProjectMemoryRoutes } from './projectMemory.js';
+import { registerProjectMetricsRoutes } from './projectMetrics.js';
+import { registerProjectOutboxRoutes } from './projectOutbox.js';
 import { registerProjectTaskRoutes } from './projectTasks.js';
 import type {
   AuthPreHandlerFactory,
@@ -126,6 +131,11 @@ export function registerProjectRoutes(
   registerProjectAgentProfileRoutes(app, { pool, auth, getAuth, requireProjectAccess });
   registerProjectDocumentationRoutes(app, { pool, auth, getAuth, requireProjectAccess });
   registerProjectMemoryRoutes(app, { pool, auth, getAuth, requireProjectAccess });
+  registerProjectMetricsRoutes(app, { pool, auth, getAuth, requireProjectAccess });
+  registerProjectDashboardRoutes(app, { pool, auth, getAuth, requireProjectAccess });
+  registerProjectAdoptionRoutes(app, { pool, auth, getAuth, requireProjectAccess });
+  registerProjectAuditRoutes(app, { pool, auth, getAuth, requireProjectAccess });
+  registerProjectOutboxRoutes(app, { pool, auth, getAuth, requireProjectAccess });
   registerProjectDesignDecisionRoutes(app, {
     pool,
     auth,

@@ -44,6 +44,7 @@ describe('AgentBoardApiClient task queue contract', () => {
       state: 'ready',
       worker: 'worker-1',
       ttlSeconds: 600,
+      source: 'attended-cli',
     });
 
     expect(task?.key).toBe('SOFT-1');
@@ -54,7 +55,86 @@ describe('AgentBoardApiClient task queue contract', () => {
       state: 'ready',
       worker: 'worker-1',
       ttl_seconds: 600,
+      source: 'attended-cli',
     });
+  });
+
+  it('gets project adoption through the project-first endpoint', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse(200, {
+        windowDays: 7,
+        generatedAt: '2026-06-25T00:00:00.000Z',
+        attendedWorkersActive: 1,
+        attendedTasksClaimed: 2,
+        attendedTasksCompleted: 1,
+        attendedVerifyPassed: 1,
+        attendedVerifyFailed: 0,
+        attendedVerifyPassRate: 1,
+        memoryDocuments: 3,
+        acceptedDecisions: 1,
+        memoryAccumulating: true,
+      }),
+    );
+    const client = new AgentBoardApiClient('http://agentboard.test');
+
+    const adoption = await client.getProjectAdoption('api project', { windowDays: 7 });
+
+    expect(adoption.attendedWorkersActive).toBe(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://agentboard.test/v1/projects/api%20project/adoption?windowDays=7',
+      expect.objectContaining({ method: 'GET' }),
+    );
+  });
+
+  it('gets project dashboard through the project-first endpoint', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse(200, {
+        projectId: 'project-1',
+        generatedAt: '2026-06-25T00:00:00.000Z',
+        metrics: { runsTotal: 1, usage: { runsReported: 1 } },
+        taskStateCounts: [{ state: 'ready', count: 2 }],
+        recentRuns: [],
+        verifyFailures: [],
+        outboxIssues: [],
+        syncIssues: [],
+      }),
+    );
+    const client = new AgentBoardApiClient('http://agentboard.test');
+
+    const dashboard = await client.getProjectDashboard('api project', { windowDays: 14 });
+
+    expect(dashboard.taskStateCounts[0]).toEqual({ state: 'ready', count: 2 });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://agentboard.test/v1/projects/api%20project/dashboard?windowDays=14',
+      expect.objectContaining({ method: 'GET' }),
+    );
+  });
+
+  it('gets project audit through the project-first endpoint', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse(200, [{
+        id: 'event-1',
+        occurredAt: '2026-06-25T00:00:00.000Z',
+        actor: 'alice',
+        action: 'policy.blocked',
+        target: { projectId: 'project-1', taskId: 'task-1', runId: null },
+        result: 'blocked',
+        payload: { reasons: ['missing_green_verify'] },
+      }]),
+    );
+    const client = new AgentBoardApiClient('http://agentboard.test');
+
+    const audit = await client.getProjectAudit('api project', {
+      actor: 'alice',
+      type: 'policy.blocked',
+      limit: 10,
+    });
+
+    expect(audit[0]?.result).toBe('blocked');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://agentboard.test/v1/projects/api%20project/audit?actor=alice&type=policy.blocked&limit=10',
+      expect.objectContaining({ method: 'GET' }),
+    );
   });
 
   it('uses project-scoped endpoints for concrete task operations', async () => {
@@ -112,6 +192,42 @@ describe('AgentBoardApiClient task queue contract', () => {
     expect(JSON.parse(String(fetchMock.mock.calls[4]![1]?.body))).toEqual({
       author: 'worker-1',
       body: 'Looks good',
+    });
+  });
+
+  it('reports attended task verification with project scope', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse(200, { ok: true }),
+    );
+    const client = new AgentBoardApiClient('http://agentboard.test', 'test-token');
+
+    await client.reportTaskVerification('api project', 'SOFT-1', {
+      reportedBy: 'worker-1',
+      branch: 'agentboard/SOFT-1-1234abcd',
+      verification: {
+        passed: false,
+        command: 'pnpm test',
+        exitCode: 1,
+        timedOut: false,
+        stdoutTail: '',
+        stderrTail: 'fail',
+      },
+    });
+
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe('http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/verification');
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      verification: {
+        passed: false,
+        command: 'pnpm test',
+        exitCode: 1,
+        timedOut: false,
+        stdoutTail: '',
+        stderrTail: 'fail',
+      },
+      reportedBy: 'worker-1',
+      branch: 'agentboard/SOFT-1-1234abcd',
     });
   });
 

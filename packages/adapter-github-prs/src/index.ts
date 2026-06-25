@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import type {
+  ArtifactPublishTaskContext,
   CapabilityAdapter,
+  ContextEvidence,
+  PrOpenJob,
+  PullRequestPlan,
+  RunHead,
   Task,
   WebhookRequest,
   WebhookResponse,
@@ -10,7 +15,7 @@ import {
   readStateMap,
   ValidationError,
 } from '@agentboard/core';
-import { createGitHubIssueComment, getGitHubRepository } from './client.js';
+import { createGitHubIssueComment, createGitHubPullRequest, getGitHubRepository } from './client.js';
 
 interface GitHubUser {
   login?: string;
@@ -27,6 +32,7 @@ interface GitHubPullRequest {
   html_url?: string;
   merged?: boolean;
   user?: GitHubUser;
+  head?: { ref?: string };
 }
 
 interface GitHubIssue {
@@ -111,6 +117,140 @@ function repositoryConfigs(config: Record<string, unknown>): GitHubRepositoryCon
   }
 
   return parsed;
+}
+
+// Parse `owner/repo` from a git remote URL (https or ssh form, with or without .git).
+export function parseRepositoryFromRemote(remoteUrl: string | undefined): string | null {
+  if (!remoteUrl) return null;
+  const trimmed = remoteUrl.trim().replace(/\.git$/, '');
+  const sshMatch = /^git@[^:]+:(?<slug>[^/]+\/[^/]+)$/.exec(trimmed);
+  if (sshMatch?.groups) return sshMatch.groups['slug']!;
+  const httpsMatch = /^https?:\/\/[^/]+\/(?<slug>[^/]+\/[^/]+)$/.exec(trimmed);
+  if (httpsMatch?.groups) return httpsMatch.groups['slug']!;
+  return null;
+}
+
+// Resolve the configured repository (and its base branch) that matches a pushed
+// remote. Returns null when no configured repository matches.
+function resolveRepositoryForRemote(
+  config: Record<string, unknown>,
+  remoteUrl: string | undefined
+): { fullName: string; baseBranch: string } | null {
+  const repository = parseRepositoryFromRemote(remoteUrl);
+  if (!repository) return null;
+  const entries = Array.isArray(config['repositories']) ? config['repositories'] : [];
+  for (const item of entries) {
+    const repoConfig = asRecord(item);
+    const fullName = optionalString(repoConfig['repository']) ?? optionalString(repoConfig['fullName']);
+    if (fullName !== repository) continue;
+    return {
+      fullName,
+      baseBranch:
+        optionalString(repoConfig['baseBranch']) ??
+        optionalString(repoConfig['defaultBranch']) ??
+        'main',
+    };
+  }
+  const singleRepository = optionalString(config['repository']);
+  if (singleRepository === repository) {
+    return {
+      fullName: singleRepository,
+      baseBranch:
+        optionalString(config['baseBranch']) ??
+        optionalString(config['defaultBranch']) ??
+        'main',
+    };
+  }
+  return null;
+}
+
+export function planGitHubPullRequest(input: {
+  task: ArtifactPublishTaskContext;
+  integration: { id: string; config: Record<string, unknown> };
+  head: RunHead;
+  evidence?: ContextEvidence[];
+}): PullRequestPlan | null {
+  const resolved = resolveRepositoryForRemote(input.integration.config, input.head.remoteUrl);
+  if (!resolved) return null;
+  const body = [
+    `Opened by AgentBoard for task ${input.task.taskKey}.`,
+    '',
+    `Head \`${input.head.branch}\` (${input.head.sha}).`,
+    renderContextRationale(input.integration.config, input.evidence ?? []),
+  ].filter(Boolean).join('\n');
+  return {
+    repository: resolved.fullName,
+    baseBranch: resolved.baseBranch,
+    headBranch: input.head.branch,
+    title: `${input.task.taskKey}: ${input.task.taskTitle}`,
+    body,
+  };
+}
+
+function rationaleLevel(config: Record<string, unknown>): 'off' | 'links-only' | 'summary' {
+  const value = config['rationaleLevel'] ?? config['prRationaleLevel'] ?? config['rationale_level'];
+  return value === 'links-only' || value === 'summary' ? value : 'off';
+}
+
+function renderContextRationale(config: Record<string, unknown>, evidence: ContextEvidence[]): string {
+  const level = rationaleLevel(config);
+  if (level === 'off' || evidence.length === 0) return '';
+  const limit = typeof config['rationaleLimit'] === 'number'
+    ? Math.min(Math.max(config['rationaleLimit'], 1), 10)
+    : 5;
+  const lines = ['', '## Context and rationale', ''];
+  for (const item of evidence.slice(0, limit)) {
+    const label = item.url ? `[${item.title}](${item.url})` : item.title;
+    const score = item.score !== undefined ? ` score:${item.score}` : '';
+    lines.push(`- ${label} (${item.kind}/${item.sourceKey}${score})`);
+    if (level === 'summary') {
+      const summary = item.content.replace(/\s+/g, ' ').trim().slice(0, 240);
+      if (summary) lines.push(`  ${summary}${item.content.length > 240 ? '...' : ''}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+export async function openGitHubPullRequest(
+  job: PrOpenJob,
+  credentials?: Record<string, unknown> | null,
+  credentialsRef?: string | null
+): Promise<{ number: number; url: string }> {
+  const match = /^(?<owner>[^/]+)\/(?<repo>[^/]+)$/.exec(job.repository);
+  if (!match?.groups) {
+    throw new Error(`Invalid repository '${job.repository}' for pr open job`);
+  }
+  const token = credentialString(credentials, 'token') ?? tokenFromRef(credentialsRef ?? null);
+  if (!token) {
+    throw new Error('github_prs open PR requires a token credential');
+  }
+  return createGitHubPullRequest({
+    owner: match.groups['owner']!,
+    repo: match.groups['repo']!,
+    head: job.headBranch,
+    base: job.baseBranch,
+    title: job.title,
+    body: job.body,
+    token,
+  });
+}
+
+// agentboard/<taskKey>-<runId8>: taskKey may contain '-' (e.g. SOFT-12); runId8 is
+// 8 hex chars. Greedy taskKey then the trailing 8-hex run id.
+const AGENTBOARD_BRANCH_RE = /^agentboard\/(?<taskKey>.+)-(?<run>[0-9a-f]{8})$/;
+
+export function taskKeyFromAgentBranch(ref: string | undefined): string | null {
+  return parseAgentBranch(ref)?.taskKey ?? null;
+}
+
+export function parseAgentBranch(ref: string | undefined): { taskKey: string; runIdPrefix: string } | null {
+  if (!ref) return null;
+  const match = AGENTBOARD_BRANCH_RE.exec(ref);
+  if (!match?.groups?.['taskKey'] || !match.groups['run']) return null;
+  return {
+    taskKey: match.groups['taskKey'],
+    runIdPrefix: match.groups['run'],
+  };
 }
 
 export function computeSignature(secret: string, payload: string): string {
@@ -313,6 +453,66 @@ export async function handleGitHubPrsWebhook(input: {
       const title = pr?.title ? `PR #${number}: ${pr.title}` : `PR #${number}`;
       const description = [pr?.body ?? '', pr?.html_url ?? ''].filter(Boolean).join('\n\n');
 
+      // An agent-opened PR carries an `agentboard/<taskKey>-<runId>` head branch.
+      // The originating task may belong to another provider (e.g. Jira), so move it
+      // by key to avoid creating a duplicate github_prs work item.
+      const agentBranch = parseAgentBranch(pr?.head?.ref);
+      if (logicalState && agentBranch) {
+        const verifyGate = await txRuntime.workItems.verificationGate({
+          scope,
+          taskKey: agentBranch.taskKey,
+          runIdPrefix: agentBranch.runIdPrefix,
+        });
+        if (verifyGate.task && !verifyGate.passed) {
+          await txRuntime.workItems.recordEvent({
+            scope,
+            type: 'workflow.verify_blocked',
+            taskId: verifyGate.task.id,
+            actor: 'github-prs-adapter',
+            payload: {
+              deliveryId,
+              webhookEvent,
+              status,
+              externalId: id,
+              url: pr?.html_url,
+              agentBranch: pr?.head?.ref,
+              runIdPrefix: agentBranch.runIdPrefix,
+              reason: verifyGate.reason,
+              lastEventType: verifyGate.lastEventType,
+            },
+          });
+          return {
+            ok: true,
+            action: 'verify_blocked',
+            key: verifyGate.task.key,
+            state: verifyGate.task.state,
+            reason: verifyGate.reason,
+          };
+        }
+
+        const movedByKey = await txRuntime.workItems.moveByKey({
+          scope,
+          taskKey: agentBranch.taskKey,
+          to: logicalState,
+          actor: 'github-prs-adapter',
+        });
+        if (movedByKey.action !== 'task_not_found') {
+          await txRuntime.workItems.recordEvent({
+            scope,
+            taskId: movedByKey.task?.id,
+            actor: 'github-prs-adapter',
+            payload: { deliveryId, webhookEvent, status, externalId: id, url: pr?.html_url, agentBranch: pr?.head?.ref },
+          });
+          return {
+            ok: true,
+            action: movedByKey.action === 'moved' ? 'task_moved' : 'task_unchanged',
+            key: movedByKey.task?.key,
+            state: logicalState,
+          };
+        }
+        // fall through to externalId-based handling when the task is not found
+      }
+
       if (!logicalState) {
         const upserted = await txRuntime.workItems.upsert({
           provider: 'github_prs',
@@ -421,6 +621,12 @@ export const githubPrsAdapter: CapabilityAdapter = {
       mirror: async ({ task, author, body, credentials, credentialsRef }) => {
         await mirrorComment(task, author, body, credentials, credentialsRef);
       },
+    },
+    pullRequests: {
+      planPullRequest: ({ task, integration, head, evidence }) =>
+        planGitHubPullRequest({ task, integration, head, evidence }),
+      openPr: ({ job, credentials, credentialsRef }) =>
+        openGitHubPullRequest(job, credentials, credentialsRef),
     },
   },
 };

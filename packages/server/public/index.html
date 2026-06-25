@@ -35,6 +35,7 @@
   <div id="tabs">
     <div class="tab" data-tab="setup">Setup</div>
     <div class="tab" data-tab="integrations">Integrations</div>
+    <div class="tab" data-tab="dashboard">Dashboard</div>
     <div class="tab active" data-tab="runs">Runs</div>
     <div class="tab" data-tab="tasks">Queues / Tasks</div>
     <div class="tab" data-tab="memory">Memory</div>
@@ -248,6 +249,57 @@
       <button id="integration-add">Add Integration</button>
     </div>
 
+    <!-- Dashboard -->
+    <div id="dashboard-panel" class="panel">
+      <div id="dashboard-error" style="display:none"></div>
+      <div id="dashboard-status" class="dashboard-status">
+        <span><span id="dashboard-sse-dot" class="sse-dot"></span> live</span>
+        <span id="dashboard-generated" class="mono-dim"></span>
+      </div>
+      <div id="dashboard-summary" class="dashboard-summary"></div>
+      <div class="dashboard-grid">
+        <section>
+          <div class="section-title">Task States</div>
+          <table><tbody id="dashboard-task-states"><tr><td class="empty-msg">Loading…</td></tr></tbody></table>
+        </section>
+        <section>
+          <div class="section-title">Usage By Agent</div>
+          <table>
+            <thead><tr><th>Agent</th><th>Runs</th><th>Tokens</th><th>Cost</th><th>Latency</th></tr></thead>
+            <tbody id="dashboard-usage-agents"><tr><td colspan="5" class="empty-msg">Loading…</td></tr></tbody>
+          </table>
+        </section>
+        <section>
+          <div class="section-title">Recent Runs</div>
+          <table>
+            <thead><tr><th>Run</th><th>Task</th><th>Workflow</th><th>Status</th><th>Agent</th><th>Error</th></tr></thead>
+            <tbody id="dashboard-runs"><tr><td colspan="6" class="empty-msg">Loading…</td></tr></tbody>
+          </table>
+        </section>
+        <section>
+          <div class="section-title">Verify Failures</div>
+          <table>
+            <thead><tr><th>When</th><th>Run</th><th>Actor</th><th>Details</th></tr></thead>
+            <tbody id="dashboard-verify"><tr><td colspan="4" class="empty-msg">Loading…</td></tr></tbody>
+          </table>
+        </section>
+        <section>
+          <div class="section-title">Outbox Dead-Letters</div>
+          <table>
+            <thead><tr><th>Kind</th><th>Provider</th><th>Attempts</th><th>Error</th></tr></thead>
+            <tbody id="dashboard-outbox"><tr><td colspan="4" class="empty-msg">Loading…</td></tr></tbody>
+          </table>
+        </section>
+        <section>
+          <div class="section-title">Memory Sync Issues</div>
+          <table>
+            <thead><tr><th>Type</th><th>Severity</th><th>Message</th><th>Last Seen</th></tr></thead>
+            <tbody id="dashboard-sync"><tr><td colspan="4" class="empty-msg">Loading…</td></tr></tbody>
+          </table>
+        </section>
+      </div>
+    </div>
+
     <!-- Runs -->
     <div id="runs-panel" class="panel active">
       <div id="runs-error" style="display:none"></div>
@@ -314,6 +366,13 @@
           <table>
             <thead><tr><th>Type</th><th>Severity</th><th>Page</th><th>Message</th><th>Last Seen</th></tr></thead>
             <tbody id="memory-issues-tbody"><tr><td colspan="5" class="empty-msg">Loading…</td></tr></tbody>
+          </table>
+        </section>
+        <section>
+          <div class="section-title">Outbox Dead-Letters</div>
+          <table>
+            <thead><tr><th>Kind</th><th>Provider</th><th>Attempts</th><th>Error</th><th>Updated</th><th></th></tr></thead>
+            <tbody id="memory-outbox-tbody"><tr><td colspan="6" class="empty-msg">Loading…</td></tr></tbody>
           </table>
         </section>
       </div>

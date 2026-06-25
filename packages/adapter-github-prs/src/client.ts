@@ -60,6 +60,71 @@ export async function getGitHubRepository(
   };
 }
 
+export interface GitHubPullRequestRef {
+  number: number;
+  url: string;
+}
+
+// Open a PR for an already-pushed head branch. Idempotent: if GitHub reports a PR
+// already exists for the head (HTTP 422), the open PR for that head is returned
+// instead of failing, so re-running the outbox job never opens a duplicate.
+export async function createGitHubPullRequest(input: {
+  owner: string;
+  repo: string;
+  head: string;
+  base: string;
+  title: string;
+  body: string;
+  token: string;
+}): Promise<GitHubPullRequestRef> {
+  const res = await fetch(
+    `https://api.github.com/repos/${input.owner}/${input.repo}/pulls`,
+    {
+      method: 'POST',
+      headers: {
+        ...gitHubHeaders(input.token),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: input.title,
+        head: input.head,
+        base: input.base,
+        body: input.body,
+      }),
+    }
+  );
+
+  if (res.ok) {
+    const pr = asRecord(await res.json());
+    return { number: Number(pr['number']), url: String(pr['html_url']) };
+  }
+
+  if (res.status === 422) {
+    const existing = await findOpenGitHubPullRequest(input);
+    if (existing) return existing;
+  }
+
+  throw new Error(`GitHub open PR failed: ${res.status}`);
+}
+
+export async function findOpenGitHubPullRequest(input: {
+  owner: string;
+  repo: string;
+  head: string;
+  token: string;
+}): Promise<GitHubPullRequestRef | null> {
+  const res = await fetch(
+    `https://api.github.com/repos/${input.owner}/${input.repo}/pulls` +
+      `?head=${encodeURIComponent(`${input.owner}:${input.head}`)}&state=open`,
+    { headers: gitHubHeaders(input.token) }
+  );
+  if (!res.ok) return null;
+  const list = await res.json();
+  const first = Array.isArray(list) ? asRecord(list[0]) : {};
+  if (typeof first['number'] !== 'number') return null;
+  return { number: first['number'], url: String(first['html_url']) };
+}
+
 export async function createGitHubIssueComment(input: {
   owner: string;
   repo: string;

@@ -32,6 +32,20 @@ export interface RunDetail {
   createdAt: string;
 }
 
+export interface RunUsage {
+  tokens?: {
+    input?: number;
+    output?: number;
+    total?: number;
+  };
+  cost?: {
+    amount: number;
+    currency: string;
+  };
+  latencyMs?: number;
+  source?: string;
+}
+
 export interface TaskRunSummary {
   id: string;
   workflow: string;
@@ -86,6 +100,85 @@ export interface ProjectTemplate {
   name: string;
   description: string;
   defaultConfig: WorkflowConfigSummary;
+}
+
+export interface ProjectMetrics {
+  windowDays: number;
+  generatedAt: string;
+  runsTotal: number;
+  runsReachedPr: number;
+  runToPrRate: number | null; // null when no runs exist in the window; zero is a real measured rate.
+  prsTotal: number;
+  prsVerifiedGreen: number | null; // null when verify signal is absent; zero is a real measured count.
+  verifyPassRate: number | null; // null when verify signal is absent; zero is a real measured rate.
+  reopens: number;
+  clarifyToPrMedianSeconds: number | null; // null when no completed clarify-to-PR cycle exists in the window.
+  usage: ProjectUsageMetrics;
+}
+
+export interface ProjectUsageMetrics {
+  runsReported: number;
+  tokens: {
+    input: number | null;
+    output: number | null;
+    total: number | null;
+  };
+  cost: {
+    amount: number | null;
+    currency: string | null;
+    mixedCurrency: boolean;
+  };
+  latencyMs: {
+    average: number | null;
+  };
+  byAgentProfile: ProjectUsageByAgentProfile[];
+}
+
+export interface ProjectUsageByAgentProfile {
+  agentProfile: string;
+  executorKey: string | null;
+  runsReported: number;
+  tokens: {
+    input: number | null;
+    output: number | null;
+    total: number | null;
+  };
+  cost: {
+    amount: number | null;
+    currency: string | null;
+    mixedCurrency: boolean;
+  };
+  latencyMs: {
+    average: number | null;
+  };
+}
+
+export interface ProjectDashboard {
+  projectId: string;
+  generatedAt: string;
+  metrics: ProjectMetrics;
+  taskStateCounts: Array<{ state: string; count: number }>;
+  recentRuns: Array<{
+    id: string;
+    taskKey: string;
+    workflow: string;
+    status: string;
+    worker: string | null;
+    agentProfile: string | null;
+    error: string | null;
+    createdAt: string;
+    finishedAt: string | null;
+  }>;
+  verifyFailures: Array<{
+    id: string;
+    taskId: string | null;
+    runId: string | null;
+    occurredAt: string;
+    actor: string;
+    payload: Record<string, unknown>;
+  }>;
+  outboxIssues: unknown[];
+  syncIssues: unknown[];
 }
 
 export interface ProjectCreateInput {
@@ -160,6 +253,35 @@ export interface ClaimNextTaskInput {
   state: string;
   worker: string;
   ttlSeconds: number;
+  source?: string;
+}
+
+export interface ProjectAdoption {
+  windowDays: number;
+  generatedAt: string;
+  attendedWorkersActive: number;
+  attendedTasksClaimed: number;
+  attendedTasksCompleted: number;
+  attendedVerifyPassed: number;
+  attendedVerifyFailed: number;
+  attendedVerifyPassRate: number | null;
+  memoryDocuments: number | null;
+  acceptedDecisions: number | null;
+  memoryAccumulating: boolean | null;
+}
+
+export interface ProjectAuditEvent {
+  id: string;
+  occurredAt: string;
+  actor: string;
+  action: string;
+  target: {
+    projectId: string | null;
+    taskId: string | null;
+    runId: string | null;
+  };
+  result: 'allowed' | 'blocked' | 'succeeded' | 'failed' | 'recorded';
+  payload: Record<string, unknown>;
 }
 
 export interface ContextDoc {
@@ -194,6 +316,26 @@ export interface ContextEvidence {
   content: string;
   score?: number;
   metadata?: Record<string, unknown>;
+}
+
+export interface VerificationCheck {
+  id?: string;
+  name: string;
+  passed: boolean;
+  status?: 'passed' | 'failed' | 'skipped';
+  type?: 'command' | 'test' | 'manual';
+  details?: string;
+}
+
+export interface RunVerificationResult {
+  passed: boolean;
+  command?: string;
+  exitCode?: number;
+  timedOut?: boolean;
+  stdoutTail?: string;
+  stderrTail?: string;
+  durationMs?: number;
+  checks?: VerificationCheck[];
 }
 
 export interface DocumentationEvidence {
@@ -312,7 +454,10 @@ export interface FinishRunPayload {
   worker: string;
   status: 'succeeded' | 'failed' | 'waiting_on_human';
   output?: unknown;
+  usage?: RunUsage;
   error?: string;
   artifacts?: Array<{ name: string; content: string; mimeType?: string }>;
   comments?: Array<{ body: string }>;
+  head?: { branch: string; sha: string; remoteUrl?: string };
+  verification?: RunVerificationResult;
 }

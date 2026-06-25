@@ -1,6 +1,7 @@
 import type { Command } from 'commander';
 import { apiClient, printError, getExitCode, requireProject, type Config } from '../client.js';
 import { formatKeyValue } from '../output.js';
+import { writeJson } from '../json.js';
 
 export function registerClaim(program: Command, getConfig: () => Config): void {
   program
@@ -17,9 +18,13 @@ export function registerClaim(program: Command, getConfig: () => Config): void {
           key,
           config.worker,
           ttlSeconds,
+          'attended-cli',
         );
         if (config.json) {
-          process.stdout.write(JSON.stringify(task) + '\n');
+          writeJson({
+            command: 'claim',
+            task,
+          });
         } else {
           process.stdout.write(
             formatKeyValue(flattenForDisplay(task as unknown as Record<string, unknown>)) + '\n',

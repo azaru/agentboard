@@ -60,6 +60,11 @@ done_state: done
 #                             checklist: [item, …]: named checklist items must be
 #                             checked off (stored and shown; advisory in MVP).
 #
+#   on_enter.actions        — domain actions evaluated by core. \`decision.check\`
+#                             defaults to \`mode: warn\`; set \`mode: block\` with
+#                             required \`areas\` to prevent leaving the state until
+#                             accepted ADRs cover those areas.
+#
 #   exit.to                 — default next state (auto-advance target for agents
 #                             and the target shown to UI when one move makes sense).
 #
@@ -100,6 +105,13 @@ states:
   # replies. Each reply → new run with all accumulated context.
   clarify-business:
     on_enter:
+      actions:
+        - type: context.prepare
+          sources: [task.description, project.docs, similar_tasks, project.decisions]
+        - type: decision.check
+          # Default mode is warn. Use \`mode: block\` only when accepted ADR
+          # coverage is mandatory before this state may transition.
+          areas: [context, workflow-actions, adapters]
       # run_workflow: the workflow name the runner must define in runner.yaml.
       # "clarify" is the built-in template workflow that reads context, asks
       # the minimum necessary questions, and writes the output_artifact when done.
@@ -114,7 +126,8 @@ states:
         #   task.description  — the raw ticket text as submitted
         #   project.docs      — the project's documentation corpus
         #   similar_tasks     — last 5 done tasks with their context docs (from the event log)
-        context_sources: [task.description, project.docs, similar_tasks]
+        context_sources: [task.description, project.docs, similar_tasks, project.decisions]
+        decision_areas: [context, workflow-actions, adapters]
         # output_artifact: filename the agent writes in the worktree under
         # .agentboard/context/. The runner attaches it as a versioned ContextDoc
         # on the task (POST /v1/projects/:id/tasks/:key/context). Later stages read it on claim.
@@ -133,14 +146,34 @@ states:
   # The output (tech-spec.md) is what the implementing agent receives on claim.
   clarify-technical:
     on_enter:
+      actions:
+        - type: context.prepare
+          sources: [task.description, context.refined-spec, project.docs, similar_tasks, project.decisions]
+        - type: decision.check
+          areas: [context, workflow-actions, adapters]
       run_workflow: clarify
       workflow_config:
         audience: technical
         # At this stage the agent also has refined-spec.md from the previous step —
         # context_sources lists it explicitly so the runner fetches and injects it.
-        context_sources: [task.description, context.refined-spec, project.docs, similar_tasks]
+        context_sources: [task.description, context.refined-spec, project.docs, similar_tasks, project.decisions]
+        decision_areas: [context, workflow-actions, adapters]
         # tech-spec.md: implementation plan, component list, edge cases, acceptance criteria.
+        # output_artifacts: files the agent must attach before this state can close.
+        output_artifacts: [tech-spec.md, acceptance.json]
         output_artifact: tech-spec.md
+    # Example acceptance.json:
+    # {
+    #   "schemaVersion": 1,
+    #   "criteria": [
+    #     { "id": "tests-pass", "description": "Unit tests pass.", "check": { "type": "command", "command": "pnpm test" } }
+    #   ]
+    # }
+    on_run_finished:
+      actions:
+        - type: artifact.validate
+          required: [tech-spec.md, acceptance.json]
+          acceptance: [acceptance.json]
     exit:
       requires: human_approve
       to: ready-to-develop
@@ -150,7 +183,7 @@ states:
   # Claim semantics: \`agentboard next --claim\` is atomic (SELECT … FOR UPDATE SKIP LOCKED).
   # Two workers can never claim the same task.
   #
-  # On claim, the worker receives the distilled context: refined-spec.md + tech-spec.md,
+  # On claim, the worker receives the distilled context: refined-spec.md + tech-spec.md + acceptance.json,
   # not the original raw ticket. This is the core value of the clarification pipeline.
   #
   # Lease default: 60 min, renewable by re-claiming with the same worker name.
@@ -287,6 +320,7 @@ agentboard release <KEY>
 | \`agentboard done <KEY> [--output <json>]\` | Move task to done_state |
 | \`agentboard comment <KEY> <body...>\` | Add a comment to a task |
 | \`agentboard attach <KEY> <file> [--name <doc-name>]\` | Attach a context doc |
+| \`agentboard verify <KEY> [--workflow <name>]\` | Run configured verification and report the result |
 | \`agentboard run <KEY> --workflow <name> [--config <json>]\` | Manually trigger a workflow run |
 | \`agentboard watch <state> --json\` | Stream events as NDJSON (SSE, reconnects automatically) |
 | \`agentboard init [--template software-team]\` | Admin/dev: write agentboard.yaml + this worker cheat-sheet |
@@ -296,19 +330,25 @@ agentboard release <KEY>
 | Code | Meaning |
 |---|---|
 | 0 | Success (including empty queue on \`next\`) |
-| 1 | Server/network/unexpected error |
+| 1 | Network/unexpected error |
 | 2 | Usage error |
 | 3 | Not found |
 | 4 | Conflict (claim lost, lease held by another worker) |
 | 5 | Invalid state transition |
 | 6 | Config validation failed |
+| 7 | Verification failed |
+| 8 | Unauthorized |
+| 9 | Forbidden |
+| 10 | Lease was expired and another worker claimed first |
 
 ## Tips for Agents
 
 - Always use \`--json\` for machine-readable output.
-- \`next --claim\` is atomic. If exit code is 0 and output is \`null\`, the queue is empty — wait and retry.
+- \`next --claim\` is atomic. If exit code is 0 and JSON has \`empty: true\`, the queue is empty — wait and retry.
 - Exit code 4 on \`claim\` or \`next --claim\` means another worker got the task first — try again.
+- Exit code 10 on \`claim\` means the previous lease expired and another worker reclaimed it first — refresh with \`next --claim\`.
 - Exit code 5 on \`move\` or \`done\` means that transition is not allowed from the current state.
+- \`agentboard verify\` exits 0 only when verification passed; missing verification config exits 2, and failed verification exits 7.
 - Lease TTL defaults to 60 min. Renew with \`agentboard claim <KEY>\` if your task takes longer.
 - Context docs are versioned. Each \`attach\` creates a new version; \`context\` always returns the latest.
 - The \`watch\` command streams NDJSON indefinitely and reconnects automatically on drops.

@@ -38,7 +38,7 @@ describe.skipIf(!DB_URL)('server integration', () => {
     adapterToken = adapter.token;
 
     // Clean up any leftover data from previous test runs that may conflict
-    const testSlugs = ['api-saas-project', 'api-scoped-keys-a', 'api-scoped-keys-b', 'adr-missing-parent-project'];
+    const testSlugs = ['api-saas-project', 'api-scoped-keys-a', 'api-scoped-keys-b', 'adr-missing-parent-project', 'api-outbox-project', 'api-metrics-project'];
     const tasksOfProject = `SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.slug = ANY($1)`;
     await pool.query(`DELETE FROM runs WHERE task_id IN (${tasksOfProject})`, [testSlugs]);
     await pool.query(`DELETE FROM comments WHERE task_id IN (${tasksOfProject})`, [testSlugs]);
@@ -174,6 +174,48 @@ describe.skipIf(!DB_URL)('server integration', () => {
     expect(projects.every((project: { boardId?: string; boardName?: string }) =>
       project.boardId === undefined && project.boardName === undefined
     )).toBe(true);
+  });
+
+  it('GET /v1/projects/:id/metrics — 403 when missing projects:metrics:read permission', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectId}/metrics`,
+      headers: { authorization: `Bearer ${workerToken}` },
+    });
+
+    expect(res.statusCode).toBe(403);
+  });
+
+  it('GET /v1/projects/:id/metrics — 200 with ProjectMetrics shape when authorized', async () => {
+    const projectRes = await app.inject({
+      method: 'POST',
+      url: '/v1/projects',
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ name: 'api-metrics-project', templateKey: 'software-team' }),
+    });
+    expect(projectRes.statusCode).toBe(201);
+    const metricsProjectId = JSON.parse(projectRes.body).project.id;
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${metricsProjectId}/metrics`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const metrics = JSON.parse(res.body);
+    expect(metrics).toMatchObject({
+      windowDays: 30,
+      runsTotal: 0,
+      runsReachedPr: 0,
+      runToPrRate: null,
+      prsTotal: 0,
+      prsVerifiedGreen: null,
+      verifyPassRate: null,
+      reopens: 0,
+      clarifyToPrMedianSeconds: null,
+    });
+    expect(typeof metrics.generatedAt).toBe('string');
   });
 
   it('project task routes create, list, move, and claim within a project', async () => {
@@ -1701,5 +1743,90 @@ describe.skipIf(!DB_URL)('server integration', () => {
     const autoRun = runs.find((r) => r.workflow === 'clarify');
     expect(autoRun).toBeDefined();
     expect(autoRun?.status).toBe('pending');
+  });
+
+  // ---- outbox dead-letters (tech_debt #1) ----
+  it('exposes dead-lettered outbox jobs and retries them via HTTP', async () => {
+    const projectRes = await app.inject({
+      method: 'POST',
+      url: '/v1/projects',
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ name: 'api-outbox-project', templateKey: 'software-team' }),
+    });
+    expect(projectRes.statusCode).toBe(201);
+    const projectId = JSON.parse(projectRes.body).project.id;
+
+    const taskRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/tasks`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ title: 'mirror task' }),
+    });
+    expect(taskRes.statusCode).toBe(201);
+    const taskKey = JSON.parse(taskRes.body).key;
+    const taskRow = await pool.query('SELECT id FROM tasks WHERE project_id = $1 AND key = $2', [projectId, taskKey]);
+    const taskId = taskRow.rows[0].id;
+
+    // Seed a dead-lettered comment mirror job (failed + retries exhausted).
+    const jobRow = await pool.query(
+      `INSERT INTO comment_mirror_jobs (provider, task_id, author, body, status, attempts, last_error)
+       VALUES ('jira', $1, 'alice', 'hi', 'failed', 5, 'permanent boom')
+       RETURNING id`,
+      [taskId]
+    );
+    const jobId = jobRow.rows[0].id;
+
+    // Worker role is forbidden; only admin may inspect the outbox.
+    const forbidden = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectId}/outbox-issues`,
+      headers: { authorization: `Bearer ${workerToken}` },
+    });
+    expect(forbidden.statusCode).toBe(403);
+
+    const listRes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectId}/outbox-issues`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(listRes.statusCode).toBe(200);
+    const issues = JSON.parse(listRes.body);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({
+      id: jobId,
+      kind: 'comment_mirror',
+      provider: 'jira',
+      attempts: 5,
+      lastError: 'permanent boom',
+    });
+
+    // Retry requires a valid kind.
+    const badKind = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/outbox-issues/${jobId}/retry`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ kind: 'nonsense' }),
+    });
+    expect(badKind.statusCode).toBe(400);
+
+    const retryRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/outbox-issues/${jobId}/retry`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ kind: 'comment_mirror' }),
+    });
+    expect(retryRes.statusCode).toBe(200);
+    expect(JSON.parse(retryRes.body)).toMatchObject({ id: jobId, attempts: 0 });
+
+    const after = await pool.query('SELECT status, attempts FROM comment_mirror_jobs WHERE id = $1', [jobId]);
+    expect(after.rows[0]).toMatchObject({ status: 'pending', attempts: 0 });
+
+    // No longer a dead-letter.
+    const emptyRes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectId}/outbox-issues`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(JSON.parse(emptyRes.body)).toHaveLength(0);
   });
 });

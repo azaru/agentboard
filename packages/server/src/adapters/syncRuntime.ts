@@ -2,10 +2,12 @@ import type { Pool } from 'pg';
 import {
   alignExternalWorkItemState,
   deleteExternalWorkItem,
+  getExternalWorkItemVerificationGate,
   listExternalWorkItems,
   markMissingSyncedDesignDecisionsDeleted,
   markMissingDocumentationDeleted,
   moveExternalWorkItem,
+  moveExternalWorkItemByKey,
   recordDocumentationSyncIssue,
   recordExternalWorkEvent,
   recordIntegrationEvent,
@@ -28,6 +30,8 @@ export function createAdapterSyncRuntime(pool: Pool, db: Db = pool): SyncRuntime
     workItems: {
       upsert: input => upsertExternalWorkItem(db, input),
       move: input => moveExternalWorkItem(db, input),
+      moveByKey: input => moveExternalWorkItemByKey(db, input),
+      verificationGate: input => getExternalWorkItemVerificationGate(db, input),
       alignState: input => alignExternalWorkItemState(db, input),
       restore: input => restoreExternalWorkItem(db, input),
       delete: input => deleteExternalWorkItem(db, input),

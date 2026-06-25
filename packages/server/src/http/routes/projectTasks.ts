@@ -6,8 +6,10 @@ import {
   getProject,
   listProjectTaskItems,
   moveTaskInProject,
+  recordAttendedVerification,
   type CapabilityAdapter,
   type CommentMirrorJob,
+  type RunVerificationResult,
 } from '@agentboard/core';
 import { err, mapError } from '../errors.js';
 import type {
@@ -134,7 +136,7 @@ export function registerProjectTaskRoutes(
 
   app.post('/v1/projects/:id/tasks/:key/claim', { preHandler: auth('projects:tasks:claim') }, async (req, reply) => {
     const { id, key } = req.params as { id: string; key: string };
-    const b = req.body as { worker?: unknown; ttl_seconds?: unknown };
+    const b = req.body as { worker?: unknown; ttl_seconds?: unknown; source?: unknown };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
     return sendClaimTask(pool, { projectId: project.id, taskKey: key }, b, reply, task => toProjectTaskDto(project, task));
@@ -154,6 +156,32 @@ export function registerProjectTaskRoutes(
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
     return sendCompleteTask(pool, { projectId: project.id, taskKey: key }, b, getAuth(req).name, reply, task => toProjectTaskDto(project, task));
+  });
+
+  app.post('/v1/projects/:id/tasks/:key/verification', { preHandler: auth('projects:tasks:verify') }, async (req, reply) => {
+    const { id, key } = req.params as { id: string; key: string };
+    const b = req.body as { verification?: unknown; reportedBy?: unknown; branch?: unknown };
+    const verification = parseVerification(b?.verification);
+    if (!verification) {
+      return err(reply, 400, 'bad_request', 'verification.passed is required');
+    }
+    if (typeof b?.reportedBy !== 'string') {
+      return err(reply, 400, 'bad_request', 'reportedBy is required');
+    }
+    const project = await requireProjectRouteAccess(id, req, reply);
+    if (!project) return;
+    try {
+      await recordAttendedVerification(pool, {
+        projectId: project.id,
+        taskKey: key,
+        verification,
+        reportedBy: b.reportedBy,
+        branch: typeof b.branch === 'string' ? b.branch : undefined,
+      });
+      return reply.code(200).send({ ok: true });
+    } catch (e) {
+      return mapError(e, reply);
+    }
   });
 
   app.get('/v1/projects/:id/tasks/:key/comments', { preHandler: auth('projects:tasks:comments:list') }, async (req, reply) => {
@@ -189,7 +217,7 @@ export function registerProjectTaskRoutes(
 
   app.post('/v1/projects/:id/tasks/claim-next', { preHandler: auth('projects:tasks:claim-next') }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const b = req.body as { state?: unknown; worker?: unknown; ttl_seconds?: unknown };
+    const b = req.body as { state?: unknown; worker?: unknown; ttl_seconds?: unknown; source?: unknown };
     if (typeof b?.state !== 'string' || typeof b?.worker !== 'string') {
       return err(reply, 400, 'bad_request', 'state and worker are required');
     }
@@ -202,6 +230,7 @@ export function registerProjectTaskRoutes(
         state: b.state,
         worker: b.worker,
         ttlSeconds: typeof b.ttl_seconds === 'number' ? b.ttl_seconds : undefined,
+        source: typeof b.source === 'string' ? b.source : undefined,
       });
       if (task === null) return reply.code(204).send();
       return reply.code(200).send(toProjectTaskDto(project, task));
@@ -223,4 +252,20 @@ export function registerProjectTaskRoutes(
     if (!requireProjectAccess(getAuth(req), project.id, reply)) return null;
     return project;
   }
+}
+
+function parseVerification(value: unknown): RunVerificationResult | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record['passed'] !== 'boolean') return null;
+  return {
+    passed: record['passed'],
+    ...(typeof record['command'] === 'string' ? { command: record['command'] } : {}),
+    ...(typeof record['exitCode'] === 'number' ? { exitCode: record['exitCode'] } : {}),
+    ...(typeof record['timedOut'] === 'boolean' ? { timedOut: record['timedOut'] } : {}),
+    ...(typeof record['stdoutTail'] === 'string' ? { stdoutTail: record['stdoutTail'] } : {}),
+    ...(typeof record['stderrTail'] === 'string' ? { stderrTail: record['stderrTail'] } : {}),
+    ...(typeof record['durationMs'] === 'number' ? { durationMs: record['durationMs'] } : {}),
+    ...(Array.isArray(record['checks']) ? { checks: record['checks'] as RunVerificationResult['checks'] } : {}),
+  };
 }

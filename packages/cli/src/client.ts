@@ -1,5 +1,6 @@
 import { AgentBoardApiClient, AgentBoardApiError, type ApiError } from '@agentboard/api-client';
 import { exitCodeFromApiCode } from './exitCode.js';
+import { writeJson } from './json.js';
 
 export interface Config {
   url: string;
@@ -19,6 +20,16 @@ export class ApiResponseError extends Error {
   ) {
     super(apiError.message);
     this.name = 'ApiResponseError';
+  }
+}
+
+export class CliError extends Error {
+  constructor(
+    public readonly apiError: ApiError,
+    public readonly exitCode: number,
+  ) {
+    super(apiError.message);
+    this.name = 'CliError';
   }
 }
 
@@ -51,7 +62,10 @@ export function apiClient(config: Config): AgentBoardApiClient {
 
 export function requireProject(config: Config): string {
   if (!config.project) {
-    throw new Error('--project/AGENTBOARD_PROJECT is required');
+    throw new CliError({
+      code: 'missing_project',
+      message: '--project/AGENTBOARD_PROJECT is required',
+    }, exitCodeFromApiCode('missing_project'));
   }
   return config.project;
 }
@@ -60,11 +74,9 @@ export function printError(config: Config, err: unknown): void {
   if (config.json) {
     const apiError = apiErrorFromUnknown(err);
     if (apiError) {
-      process.stdout.write(JSON.stringify({ error: apiError }) + '\n');
+      writeJson({ error: apiError });
     } else {
-      process.stdout.write(
-        JSON.stringify({ error: { code: 'error', message: String(err) } }) + '\n',
-      );
+      writeJson({ error: { code: 'error', message: String(err) } });
     }
   } else {
     const apiError = apiErrorFromUnknown(err);
@@ -80,6 +92,9 @@ export function getExitCode(err: unknown): number {
   if (err instanceof ApiResponseError) {
     return err.exitCode;
   }
+  if (err instanceof CliError) {
+    return err.exitCode;
+  }
   if (err instanceof AgentBoardApiError) {
     return exitCodeFromApiCode(err.apiError.code);
   }
@@ -88,6 +103,7 @@ export function getExitCode(err: unknown): number {
 
 function apiErrorFromUnknown(err: unknown): ApiError | null {
   if (err instanceof ApiResponseError) return err.apiError;
+  if (err instanceof CliError) return err.apiError;
   if (err instanceof AgentBoardApiError) return err.apiError;
   return null;
 }

@@ -3,6 +3,7 @@ import {
   appendEvent,
   claimCommentMirrorJobs,
   claimDocumentationPublishJobs,
+  claimPrOpenJobs,
   getDocumentationDocumentByPublishKey,
   getProjectIntegrationCredentials,
   listEnabledProjectIntegrationsByProvider,
@@ -10,6 +11,8 @@ import {
   markCommentMirrorJobSucceeded,
   markDocumentationPublishJobFailed,
   markDocumentationPublishJobSucceeded,
+  markPrOpenJobFailed,
+  markPrOpenJobSucceeded,
   type CommentMirrorJob,
   upsertDocumentationDocument,
 } from '@agentboard/core';
@@ -23,13 +26,24 @@ export interface PublishJobRef {
   integrationId: string;
 }
 
+export interface PrOpenJobRef {
+  provider: string;
+  integrationId: string;
+}
+
 export interface ApplicationEffects {
   processCommentMirrorJobRefs: (refs: CommentMirrorJob[]) => Promise<void>;
   processDuePublishJobs: () => Promise<void>;
   processDueCommentMirrorJobs: () => Promise<void>;
+  processDuePrOpenJobs: () => Promise<void>;
   processPublishJobRefs: (
     projectId: string,
     refs: PublishJobRef[],
+    eventContext?: { runId?: string; actor?: string }
+  ) => Promise<void>;
+  processPrOpenJobRefs: (
+    projectId: string,
+    refs: PrOpenJobRef[],
     eventContext?: { runId?: string; actor?: string }
   ) => Promise<void>;
 }
@@ -186,6 +200,84 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
     }
   };
 
+  const processIntegrationPrOpenJobs = async (
+    provider: string,
+    integrationId: string
+  ): Promise<void> => {
+    const adapter = getAdapter(provider);
+    const openPr = adapter?.capabilities.pullRequests?.openPr;
+    if (!openPr) return;
+    const integrations = await listEnabledProjectIntegrationsByProvider(pool, provider);
+    const integration = integrations.find(candidate => candidate.id === integrationId);
+    if (!integration) return;
+    const credentials = await getProjectIntegrationCredentials(pool, integration.id);
+    const actor = `${provider}-adapter`;
+    const jobs = await claimPrOpenJobs(pool, integration.id);
+    for (const job of jobs) {
+      try {
+        const result = await openPr({
+          integration,
+          job,
+          credentials,
+          credentialsRef: integration.credentialsRef ?? null,
+        });
+        await markPrOpenJobSucceeded(pool, job.id, { number: result.number, url: result.url });
+        await appendEvent(pool, {
+          type: 'pr.opened',
+          taskId: job.taskId,
+          runId: job.runId ?? undefined,
+          actor,
+          payload: {
+            integrationId: job.integrationId,
+            jobId: job.id,
+            repository: job.repository,
+            number: result.number,
+            url: result.url,
+          },
+        });
+      } catch (openErr: unknown) {
+        const message = openErr instanceof Error ? openErr.message : String(openErr);
+        await markPrOpenJobFailed(pool, job.id, message);
+        try {
+          await appendEvent(pool, {
+            type: 'pr.open_failed',
+            taskId: job.taskId,
+            runId: job.runId ?? undefined,
+            actor,
+            payload: { integrationId: job.integrationId, jobId: job.id, error: message },
+          });
+        } catch {
+          // best-effort
+        }
+      }
+    }
+  };
+
+  const processPrOpenJobRefs: ApplicationEffects['processPrOpenJobRefs'] = async (
+    projectId,
+    refs
+  ) => {
+    const uniqueRefs = new Map(
+      refs.map(ref => [`${ref.provider}:${ref.integrationId}`, ref])
+    );
+    for (const ref of uniqueRefs.values()) {
+      const integration = await enabledIntegration(projectId, ref.integrationId, ref.provider);
+      if (!integration) continue;
+      await processIntegrationPrOpenJobs(ref.provider, integration.id);
+    }
+  };
+
+  const processDuePrOpenJobs: ApplicationEffects['processDuePrOpenJobs'] = async () => {
+    for (const adapter of adaptersWithCapability('pullRequests')) {
+      const openPr = adapter.capabilities.pullRequests?.openPr;
+      if (!openPr) continue;
+      const integrations = await listEnabledProjectIntegrationsByProvider(pool, adapter.provider);
+      for (const integration of integrations) {
+        await processIntegrationPrOpenJobs(adapter.provider, integration.id);
+      }
+    }
+  };
+
   const processDuePublishJobs: ApplicationEffects['processDuePublishJobs'] = async () => {
     for (const adapter of adaptersWithCapability('artifacts')) {
       const publishJob = adapter.capabilities.artifacts?.publishJob;
@@ -207,6 +299,8 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
     processCommentMirrorJobRefs,
     processDueCommentMirrorJobs,
     processDuePublishJobs,
+    processDuePrOpenJobs,
     processPublishJobRefs,
+    processPrOpenJobRefs,
   };
 }

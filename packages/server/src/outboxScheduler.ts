@@ -6,7 +6,7 @@ export interface OutboxScheduler {
 }
 
 export function startOutboxScheduler(
-  effects: Pick<ApplicationEffects, 'processDueCommentMirrorJobs' | 'processDuePublishJobs'>,
+  effects: Pick<ApplicationEffects, 'processDueCommentMirrorJobs' | 'processDuePublishJobs' | 'processDuePrOpenJobs'>,
   input: {
     intervalMs?: number;
     runImmediately?: boolean;
@@ -23,6 +23,7 @@ export function startOutboxScheduler(
     try {
       await effects.processDuePublishJobs();
       await effects.processDueCommentMirrorJobs();
+      await effects.processDuePrOpenJobs();
     } catch (err) {
       onError(err);
     } finally {

@@ -6,6 +6,7 @@ import type {
 } from '@agentboard/api-client';
 import { apiClient, printError, getExitCode, requireProject, type Config } from '../client.js';
 import { formatKeyValue } from '../output.js';
+import { writeJson } from '../json.js';
 
 async function findFirstQueueState(
   config: Config,
@@ -46,11 +47,18 @@ export function registerNext(program: Command, getConfig: () => Config): void {
             state,
             worker: config.worker,
             ttlSeconds,
+            source: 'attended-cli',
           });
 
           if (task === null) {
             if (config.json) {
-              process.stdout.write('null\n');
+              writeJson({
+                command: 'next',
+                claimed: true,
+                empty: true,
+                task: null,
+                context: [],
+              });
             } else {
               process.stdout.write('queue empty\n');
             }
@@ -66,7 +74,13 @@ export function registerNext(program: Command, getConfig: () => Config): void {
           }
 
           if (config.json) {
-            process.stdout.write(JSON.stringify({ task, context: ctx?.docs ?? [] }) + '\n');
+            writeJson({
+              command: 'next',
+              claimed: true,
+              empty: false,
+              task,
+              context: ctx?.docs ?? [],
+            });
           } else {
             process.stdout.write(
               formatKeyValue(flattenForDisplay(task as unknown as Record<string, unknown>)) + '\n',
@@ -81,7 +95,12 @@ export function registerNext(program: Command, getConfig: () => Config): void {
         } else {
           const tasks = await client.listProjectTasks(project, { state });
           if (config.json) {
-            process.stdout.write(JSON.stringify(tasks[0] ?? null) + '\n');
+            writeJson({
+              command: 'next',
+              claimed: false,
+              empty: tasks.length === 0,
+              task: tasks[0] ?? null,
+            });
           } else {
             if (tasks.length === 0) {
               process.stdout.write('queue empty\n');

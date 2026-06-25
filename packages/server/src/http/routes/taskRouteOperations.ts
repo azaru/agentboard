@@ -47,7 +47,7 @@ export async function sendTaskContext(pool: Pool, ref: ProjectTaskRef, reply: Fa
 export async function sendClaimTask(
   pool: Pool,
   ref: ProjectTaskRef,
-  body: { worker?: unknown; ttl_seconds?: unknown },
+  body: { worker?: unknown; ttl_seconds?: unknown; source?: unknown },
   reply: FastifyReply,
   presentTask: PresentTask = identityTaskPresenter,
 ) {
@@ -57,6 +57,7 @@ export async function sendClaimTask(
       ...ref,
       worker: body.worker,
       ttlSeconds: typeof body.ttl_seconds === 'number' ? body.ttl_seconds : undefined,
+      source: typeof body.source === 'string' ? body.source : undefined,
     });
     return presentTask(task);
   } catch (e) {

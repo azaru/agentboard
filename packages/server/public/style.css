@@ -531,6 +531,53 @@ tr:hover td { background: var(--bg2); }
 a { color: var(--status-running-fg); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
+/* ── Dashboard ── */
+.dashboard-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+  font-size: 11px;
+}
+
+.dashboard-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.metric-tile {
+  border: 1px solid var(--border);
+  background: var(--bg2);
+  border-radius: 4px;
+  padding: 8px;
+  min-height: 58px;
+}
+
+.metric-label {
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  margin-bottom: 4px;
+}
+
+.metric-value {
+  color: var(--text-bright);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: minmax(340px, 1fr) minmax(340px, 1fr);
+  gap: 14px;
+}
+
+.dashboard-grid section {
+  min-width: 0;
+}
+
 /* ── Run detail ── */
 .run-row { cursor: pointer; }
 .run-detail { display: none; }
@@ -589,7 +636,8 @@ a:hover { text-decoration: underline; }
 .memory-evidence-row { cursor: pointer; }
 
 @media (max-width: 900px) {
-  .memory-layout { grid-template-columns: 1fr; }
+  .memory-layout,
+  .dashboard-grid { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 760px) {

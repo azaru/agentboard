@@ -46,6 +46,11 @@ export function registerRunRoutes(
       refs: Array<{ provider: string; integrationId: string }>,
       eventContext?: { runId?: string; actor?: string }
     ) => Promise<void>;
+    processPrOpenJobRefs: (
+      projectId: string,
+      refs: Array<{ provider: string; integrationId: string }>,
+      eventContext?: { runId?: string; actor?: string }
+    ) => Promise<void>;
   }
 ): void {
   const {
@@ -56,6 +61,7 @@ export function registerRunRoutes(
     commentAdapters,
     processCommentMirrorJobRefs,
     processPublishJobRefs,
+    processPrOpenJobRefs,
   } = input;
 
   app.get('/v1/runs', { preHandler: auth('runs:list') }, async (req, reply) => {
@@ -123,9 +129,12 @@ export function registerRunRoutes(
       worker?: unknown;
       status?: unknown;
       output?: unknown;
+      usage?: unknown;
       error?: unknown;
       artifacts?: unknown;
       comments?: unknown;
+      head?: unknown;
+      verification?: unknown;
     };
     const valid = ['succeeded', 'failed', 'waiting_on_human'] as const;
     if (typeof b?.worker !== 'string') return err(reply, 400, 'bad_request', 'worker is required');
@@ -163,24 +172,92 @@ export function registerRunRoutes(
       }
       comments.push({ body: comment['body'] });
     }
+    let head: { branch: string; sha: string; remoteUrl?: string } | undefined;
+    if (b.head !== undefined) {
+      const headRecord = asRecord(b.head);
+      if (
+        !headRecord ||
+        typeof headRecord['branch'] !== 'string' ||
+        typeof headRecord['sha'] !== 'string' ||
+        (headRecord['remoteUrl'] !== undefined && typeof headRecord['remoteUrl'] !== 'string')
+      ) {
+        return err(reply, 400, 'bad_request', 'head must contain branch and sha strings');
+      }
+      head = {
+        branch: headRecord['branch'],
+        sha: headRecord['sha'],
+        remoteUrl: headRecord['remoteUrl'] as string | undefined,
+      };
+    }
+    let verification: {
+      passed: boolean;
+      command: string;
+      exitCode: number;
+      timedOut: boolean;
+      stdoutTail: string;
+      stderrTail: string;
+      durationMs?: number;
+      checks?: Array<{ id?: string; name: string; passed: boolean; details?: string }>;
+    } | undefined;
+    if (b.verification !== undefined) {
+      const verificationRecord = asRecord(b.verification);
+      if (
+        !verificationRecord ||
+        typeof verificationRecord['passed'] !== 'boolean' ||
+        typeof verificationRecord['command'] !== 'string' ||
+        typeof verificationRecord['exitCode'] !== 'number' ||
+        typeof verificationRecord['timedOut'] !== 'boolean' ||
+        typeof verificationRecord['stdoutTail'] !== 'string' ||
+        typeof verificationRecord['stderrTail'] !== 'string' ||
+        (
+          verificationRecord['durationMs'] !== undefined &&
+          typeof verificationRecord['durationMs'] !== 'number'
+        ) ||
+        (
+          verificationRecord['checks'] !== undefined &&
+          !Array.isArray(verificationRecord['checks'])
+        )
+      ) {
+        return err(reply, 400, 'bad_request', 'verification must contain passed, command, exitCode, timedOut, stdoutTail, and stderrTail');
+      }
+      verification = {
+        passed: verificationRecord['passed'],
+        command: verificationRecord['command'],
+        exitCode: verificationRecord['exitCode'],
+        timedOut: verificationRecord['timedOut'],
+        stdoutTail: verificationRecord['stdoutTail'],
+        stderrTail: verificationRecord['stderrTail'],
+        ...(typeof verificationRecord['durationMs'] === 'number'
+          ? { durationMs: verificationRecord['durationMs'] }
+          : {}),
+        ...(Array.isArray(verificationRecord['checks'])
+          ? { checks: verificationRecord['checks'] as Array<{ id?: string; name: string; passed: boolean; details?: string }> }
+          : {}),
+      };
+    }
     const access = await requireRunAccess(getAuth(req), id, reply);
     if (!access) return;
     try {
-      const { result, publishJobs, commentMirrorJobs } = await finishRunWorkItem(pool, {
+      const { result, publishJobs, commentMirrorJobs, prOpenJobs } = await finishRunWorkItem(pool, {
         runId: id,
         taskKey: access.taskKey,
         projectId: access.projectId,
         worker: b.worker as string,
         status: b.status as 'succeeded' | 'failed' | 'waiting_on_human',
         output: b.output,
+        usage: b.usage,
         error: typeof b.error === 'string' ? b.error : undefined,
         artifacts,
         comments,
+        head,
+        verification,
         artifactAdapters: adaptersWithCapability('artifacts'),
         commentAdapters,
+        prAdapters: adaptersWithCapability('pullRequests'),
       });
       await processCommentMirrorJobRefs(commentMirrorJobs);
       await processPublishJobRefs(access.projectId, publishJobs, { runId: id });
+      await processPrOpenJobRefs(access.projectId, prOpenJobs, { runId: id });
       return result;
     } catch (e) {
       return mapError(e, reply);

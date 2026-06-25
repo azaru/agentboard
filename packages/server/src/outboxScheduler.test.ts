@@ -11,6 +11,9 @@ describe('outbox scheduler', () => {
       processDueCommentMirrorJobs: vi.fn(async () => {
         calls.push('comments');
       }),
+      processDuePrOpenJobs: vi.fn(async () => {
+        calls.push('pr-open');
+      }),
     }, {
       intervalMs: 60_000,
       runImmediately: false,
@@ -19,7 +22,7 @@ describe('outbox scheduler', () => {
     await scheduler.runOnce();
     scheduler.stop();
 
-    expect(calls).toEqual(['publish', 'comments']);
+    expect(calls).toEqual(['publish', 'comments', 'pr-open']);
   });
 
   it('does not overlap runs', async () => {
@@ -38,6 +41,7 @@ describe('outbox scheduler', () => {
     const scheduler = startOutboxScheduler({
       processDuePublishJobs,
       processDueCommentMirrorJobs: vi.fn(async () => {}),
+      processDuePrOpenJobs: vi.fn(async () => {}),
     }, {
       intervalMs: 60_000,
       runImmediately: false,

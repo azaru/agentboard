@@ -14,6 +14,9 @@ import type {
   AdapterProviderSummary,
   ProjectCreateInput,
   ProjectCreateResponse,
+  ProjectDashboard,
+  ProjectAdoption,
+  ProjectAuditEvent,
   ProjectIntegration,
   ProjectIntegrationCreateInput,
   ProjectIntegrationDiscoverInput,
@@ -25,6 +28,7 @@ import type {
   RunEvidenceSnapshot,
   RunEvidenceSummary,
   RunDetail,
+  RunVerificationResult,
   WorkItem,
 } from './dto.js';
 
@@ -300,6 +304,69 @@ export class AgentBoardApiClient {
     return body;
   }
 
+  async getProjectAdoption(
+    projectIdOrSlug: string,
+    input: { windowDays?: number } = {},
+  ): Promise<ProjectAdoption> {
+    const qs = input.windowDays !== undefined ? `?windowDays=${encodeURIComponent(String(input.windowDays))}` : '';
+    const { status, body } = await this.request<ProjectAdoption>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectIdOrSlug)}/adoption${qs}`,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to get project adoption for ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async getProjectDashboard(
+    projectIdOrSlug: string,
+    input: { windowDays?: number } = {},
+  ): Promise<ProjectDashboard> {
+    const qs = input.windowDays !== undefined ? `?windowDays=${encodeURIComponent(String(input.windowDays))}` : '';
+    const { status, body } = await this.request<ProjectDashboard>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectIdOrSlug)}/dashboard${qs}`,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to get project dashboard for ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async getProjectAudit(
+    projectIdOrSlug: string,
+    input: { actor?: string; type?: string; since?: string; until?: string; limit?: number } = {},
+  ): Promise<ProjectAuditEvent[]> {
+    const params = new URLSearchParams();
+    if (input.actor) params.set('actor', input.actor);
+    if (input.type) params.set('type', input.type);
+    if (input.since) params.set('since', input.since);
+    if (input.until) params.set('until', input.until);
+    if (input.limit !== undefined) params.set('limit', String(input.limit));
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const { status, body } = await this.request<ProjectAuditEvent[]>(
+      'GET',
+      `/v1/projects/${encodeURIComponent(projectIdOrSlug)}/audit${qs}`,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to get project audit for ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
   async claimNextProjectTask(
     projectIdOrSlug: string,
     input: ClaimNextTaskInput,
@@ -311,6 +378,7 @@ export class AgentBoardApiClient {
         state: input.state,
         worker: input.worker,
         ttl_seconds: input.ttlSeconds,
+        source: input.source,
       },
     );
     if (status === 204) return null;
@@ -407,6 +475,7 @@ export class AgentBoardApiClient {
     taskKey: string,
     worker: string,
     ttlSeconds: number,
+    source?: string,
   ): Promise<ProjectTaskDetail> {
     const { status, body } = await this.request<ProjectTaskDetail>(
       'POST',
@@ -414,6 +483,7 @@ export class AgentBoardApiClient {
       {
         worker,
         ttl_seconds: ttlSeconds,
+        source,
       },
     );
     if (status !== 200) {
@@ -470,6 +540,29 @@ export class AgentBoardApiClient {
       );
     }
     return body;
+  }
+
+  async reportTaskVerification(
+    projectIdOrSlug: string,
+    taskKey: string,
+    payload: { verification: RunVerificationResult; reportedBy: string; branch?: string },
+  ): Promise<void> {
+    const { status, body } = await this.request<unknown>(
+      'POST',
+      `${projectTaskPath(projectIdOrSlug, taskKey)}/verification`,
+      {
+        verification: payload.verification,
+        reportedBy: payload.reportedBy,
+        ...(payload.branch ? { branch: payload.branch } : {}),
+      },
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to report verification for task ${taskKey} in project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
   }
 
   async searchProjectDocumentation(

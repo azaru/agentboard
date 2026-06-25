@@ -46,7 +46,7 @@ export async function buildServer(opts: ServerOpts) {
     requireProjectAccess,
     requireRunAccess,
   } = createAuthHelpers(pool);
-  const { processCommentMirrorJobRefs, processPublishJobRefs } = createApplicationEffects(pool);
+  const { processCommentMirrorJobRefs, processPublishJobRefs, processPrOpenJobRefs } = createApplicationEffects(pool);
   const commentAdapters = adaptersWithCapability('comments');
 
   // ---- Health ----
@@ -61,6 +61,7 @@ export async function buildServer(opts: ServerOpts) {
     commentAdapters,
     processCommentMirrorJobRefs,
     processPublishJobRefs,
+    processPrOpenJobRefs,
   });
   registerProjectRoutes(fastify, {
     pool,
