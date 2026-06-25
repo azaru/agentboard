@@ -1,90 +1,66 @@
-# Roadmap — Backlog ejecutable
+# Roadmap — Epicas y baby steps
 
 Fecha: 2026-06-25
 
-Este directorio baja `../roadmap.md` a tareas ejecutables. La estrategia vive en
-`roadmap.md`; aqui vive el plan de implementacion. Cada tarea esta en
-`roadmap/XX/YY.md`, donde `XX` es la fase y `YY` el orden dentro de la fase.
+Este directorio conserva dos niveles:
 
-La regla de oro no cambia:
+- `roadmap/NN-nombre.md`: la tarea general original, con contexto estrategico.
+- `roadmap/NN/MM.md`: baby steps ejecutables derivados de esa tarea general.
 
-> AgentBoard gana si es el plano de control de un SDLC con estado, verificable y
-> anclado en memoria, sobre tu propio stack y tus propios agentes.
+`NN` no representa una fase abstracta. Representa la tarea general original. Por
+ejemplo, `roadmap/05-criterios-de-aceptacion-estructurados.md` es la epica madre
+y `roadmap/05/00.md`, `roadmap/05/01.md`, etc. son sus pasos ejecutables.
 
-Todo lo que no sirve a esa frase se congela, se elimina o se deja fuera.
+## Regla de cierre
 
-## Contrato de cada tarea
+Una baby task solo se cierra cuando deja evidencia concreta: test, migracion,
+endpoint, evento, fixture, documento actualizado, captura de UI o validacion
+manual reproducible. Las epicas madre no se cierran directamente; se cierran sus
+baby steps.
 
-Cada archivo debe ser suficientemente concreto para que un senior pueda tomarlo y
-ejecutarlo sin volver a reinterpretar la estrategia. Por eso cada tarea incluye:
+## Epicas madre
 
-- `Objetivo`: resultado observable, no actividad.
-- `Arquitectura`: donde vive la logica y que decisiones protege.
-- `Baby steps`: pasos pequenos, ordenados y commiteables.
-- `Verify`: pruebas, comandos y evidencia exigida para cerrar.
-- `No hacer`: limites explicitos para evitar scope creep.
-- `Decision log`: cambios esperados en `.agents/decisions.md`.
-
-No se acepta una tarea cerrada si solo "parece" funcionar. Tiene que dejar
-evidencia: tests, migracion aplicada, endpoint probado, evento emitido, cuerpo de
-PR generado, o captura de UI cuando aplique.
-
-## Orden ejecutivo
-
-| Fase | Archivo | Tarea | Prioridad | Depende de |
-|---|---|---|---|---|
-| 00 | [00/00.md](./00/00.md) | Congelar plumbing y limpiar capacidades falsas | P0 | - |
-| 00 | [00/01.md](./00/01.md) | Metricas de calidad de producto | P0 | - |
-| 00 | [00/02.md](./00/02.md) | Endurecer runner: timeout, cancelacion, salida acotada | P0 | - |
-| 01 | [01/00.md](./01/00.md) | Contrato de verificacion en el runner | P1 | 00/02 |
-| 01 | [01/01.md](./01/01.md) | Criterios de aceptacion estructurados | P1 | 01/00 |
-| 01 | [01/02.md](./01/02.md) | `artifact.verify` como gate transaccional | P1 | 01/00, 01/01 |
-| 01 | [01/03.md](./01/03.md) | Bucle automatico de reparacion | P1 | 01/02 |
-| 01 | [01/04.md](./01/04.md) | `decision.check` bloqueante | P2 | - |
-| 02 | [02/00.md](./02/00.md) | Memoria semantica con pgvector y embeddings BYO | P2 | 00/01 |
-| 02 | [02/01.md](./02/01.md) | Trazabilidad del porque en el PR | P2 | - |
-| 02 | [02/02.md](./02/02.md) | Scoring, dedup y presupuesto de contexto | P3 | 02/00 |
-| 03 | [03/00.md](./03/00.md) | Perfiles BYO-agent de referencia | P3 | 01/00, 01/01 |
-| 03 | [03/01.md](./03/01.md) | Routing declarativo por capacidad | P3 | 03/00 |
-| 03 | [03/02.md](./03/02.md) | Observabilidad de coste, tokens y latencia por run | P3 | 00/01 |
-| 04 | [04/00.md](./04/00.md) | Dashboards del control plane | P4 | 00/01, 03/02 |
-| 04 | [04/01.md](./04/01.md) | Policy gates enterprise | P4 | 01/02, 01/04 |
-| 04 | [04/02.md](./04/02.md) | Multi-repo en el runner | P4 | 00/02 |
-| 04 | [04/03.md](./04/03.md) | RBAC fino y audit exportable | P4 | 04/00, 04/01 |
+| # | Epica | Baby steps |
+|---|---|---|
+| 00 | [Congelar plumbing + honestidad](./00-freeze-plumbing-y-honestidad.md) | [00/](./00/) |
+| 01 | [Metricas de producto](./01-metricas-de-producto.md) | [01/](./01/) |
+| 02 | [Endurecer el runner](./02-endurecer-el-runner.md) | [02/](./02/) |
+| 03 | [Verificacion en runner](./03-verificacion-en-runner.md) | [03/](./03/) |
+| 04 | [Accion `artifact.verify` + gate](./04-accion-artifact-verify-y-gate.md) | [04/](./04/) |
+| 05 | [Criterios de aceptacion estructurados](./05-criterios-de-aceptacion-estructurados.md) | [05/](./05/) |
+| 06 | [Bucle de reparacion](./06-bucle-de-reparacion.md) | [06/](./06/) |
+| 07 | [`decision.check` bloqueante](./07-decision-check-bloqueante.md) | [07/](./07/) |
+| 08 | [Memoria semantica pgvector](./08-memoria-semantica-pgvector.md) | [08/](./08/) |
+| 09 | [Trazabilidad del porque en el PR](./09-trazabilidad-del-porque-en-el-pr.md) | [09/](./09/) |
+| 10 | [Scoring, dedup y presupuesto de contexto](./10-scoring-dedup-y-presupuesto-de-contexto.md) | [10/](./10/) |
+| 11 | [Perfiles BYO-agent](./11-perfiles-byo-agent-de-referencia.md) | [11/](./11/) |
+| 12 | [Routing y observabilidad por run](./12-routing-y-observabilidad-por-run.md) | [12/](./12/) |
+| 13 | [Dashboards control plane](./13-dashboards-control-plane.md) | [13/](./13/) |
+| 14 | [Policy gates](./14-policy-gates.md) | [14/](./14/) |
+| 15 | [Multi-repo y RBAC/audit](./15-multi-repo-y-rbac-audit.md) | [15/](./15/) |
 
 ## Ruta critica
 
 ```text
-00/02 -> 01/00 -> 01/01 -> 01/02 -> 01/03
-                      |
-                      v
-                    04/01
-
-00/01 -> 02/00 -> 02/02
-00/01 -> 03/02 -> 04/00
-03/00 -> 03/01
+00/00 -> 00/01
+02/00 -> 02/01 -> 02/02
+03/00 -> 03/01 -> 03/02 -> 03/03
+05/00 -> 05/01 -> 05/02
+04/00 -> 04/01 -> 04/02 -> 04/03
+06/00 -> 06/01 -> 06/02
 ```
 
-La ruta critica del producto es Fase 1: runner verifica, la spec tiene criterios
-estructurados, el servidor gatea el avance y el fallo abre un run de reparacion.
-Sin eso AgentBoard sigue siendo otro ticket-to-PR. Fase 2 aumenta el moat por
-memoria; Fase 3 baja friccion BYO-agent; Fase 4 vende governance enterprise.
+La ruta critica real es cerrar el bucle verify: runner robusto, contrato de
+verificacion, criterios estructurados, gate transaccional y reparacion automatica.
+El resto protege o empaqueta ese nucleo.
 
-## Reglas de arquitectura
+## Reglas arquitectonicas
 
-- `Project` sigue siendo el limite canonico. Nada nuevo reintroduce `board`.
-- El server HTTP no contiene producto: handlers parsean y delegan.
-- Los adapters siguen DB-free: reciben datos preparados por core/application.
-- El runner es el unico que ejecuta comandos de repo y toca git auth.
-- Postgres sigue siendo fuente de verdad; pgvector es valido porque vive en Postgres.
-- No se anade plumbing commodity salvo decision explicita en `.agents/decisions.md`.
-- No se construye un agente de codegen propio. AgentBoard define contrato, memoria,
-  gates y trazabilidad; el agente es BYO.
-
-## Como cerrar una tarea
-
-1. Implementar los baby steps en orden.
-2. Actualizar `.agents/decisions.md` si la tarea lo exige.
-3. Ejecutar los gates indicados por la tarea.
-4. Revisar que no se amplio el alcance hacia el anti-roadmap.
-5. Commit con mensaje rico: problema, arquitectura elegida, pruebas y riesgos.
+- `Project` sigue siendo el limite canonico.
+- El server HTTP no contiene producto.
+- Los adapters siguen DB-free.
+- El runner es el unico que ejecuta codigo de repo y toca git auth.
+- Postgres sigue siendo fuente de verdad; pgvector es valido porque vive dentro de
+  Postgres.
+- No se construye agente de codegen propio.
+- No se ensancha plumbing commodity sin decision explicita.
