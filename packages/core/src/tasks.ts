@@ -644,6 +644,7 @@ async function doCompleteTask(
   const doneState = config.doneState;
 
   const from = taskRow.state;
+  const taskBeforeComplete = rowToTask(taskRow);
 
   // Validate transition to done_state
   const allowed = allowedTransitions(config, from);
@@ -652,6 +653,26 @@ async function doCompleteTask(
       `Transition from '${from}' to done_state '${doneState}' is not allowed`
     );
   }
+  if (!config.states[doneState]) {
+    throw new InvalidTransitionError(`State '${doneState}' is not declared in project config`);
+  }
+
+  const decisionGateBlock = await evaluateDecisionChecksForExit(tx, {
+    task: taskBeforeComplete,
+    from,
+    to: doneState,
+    actor,
+    actions: decisionCheckActionsForExit(config, from),
+  });
+  if (decisionGateBlock) throw decisionGateBlock.error;
+  const policyGateBlock = await evaluatePolicyGatesForTransition(tx, {
+    config,
+    task: taskBeforeComplete,
+    from,
+    to: doneState,
+    actor,
+  });
+  if (policyGateBlock) throw policyGateBlock.error;
 
   const updated = await tx.query<TaskRow>(
     `UPDATE tasks

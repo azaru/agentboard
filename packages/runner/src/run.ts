@@ -467,6 +467,7 @@ export async function executeRun(
         cancelled: false,
       },
     });
+    await cleanupWorktree(selectedRepo, worktreeDir);
     await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
   }
 }

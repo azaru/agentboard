@@ -24,9 +24,22 @@ describe('project adoption routes', () => {
   it('returns project-scoped adoption for admins', async () => {
     const now = new Date('2026-06-25T12:00:00.000Z');
     const query = vi.fn(async (sql: string, params?: unknown[]) => {
-      if (sql.includes('JOIN project_workflow')) {
+      if (sql.includes('JOIN project_workflow') && params?.[0] === 'api-project') {
         expect(params?.[0]).toBe('api-project');
         return { rows: [projectRow(now)] };
+      }
+      if (sql.includes('JOIN project_workflow') && params?.[0] === 'project-1') {
+        return { rows: [projectRow(now)] };
+      }
+      if (sql.includes('FROM project_workflow') && params?.[0] === 'project-1') {
+        return {
+          rows: [{
+            project_id: 'project-1',
+            config: { doneState: 'done', states: {} },
+            config_yaml: 'states: {}',
+            next_task_seq: 1,
+          }],
+        };
       }
       if (sql.includes('type = ANY')) {
         expect(params?.[0]).toBe('project-1');

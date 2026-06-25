@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ClaimConflictError,
   claimProjectTask,
+  completeProjectTask,
   getTaskByExternal,
   moveProjectTask,
   type Db,
@@ -169,6 +170,52 @@ describe('moveProjectTask policy gates', () => {
     expect(query.mock.calls.some(call => String(call[0]).includes('UPDATE tasks SET state'))).toBe(false);
     expect(query.mock.calls[4]?.[1]?.[0]).toBe('policy.blocked');
     expect(JSON.parse(String(query.mock.calls[4]?.[1]?.[5]))).toMatchObject({
+      from: 'review',
+      to: 'done',
+      reasons: ['missing_green_verify'],
+    });
+  });
+
+  it('blocks completeProjectTask with the same policy gates before updating state', async () => {
+    const now = new Date('2026-06-22T10:00:00Z');
+    const config = {
+      name: 'policy-test',
+      initialState: 'review',
+      doneState: 'done',
+      states: {
+        review: { transitions: ['done'] },
+        done: {},
+      },
+      policyGates: {
+        requireGreenVerify: true,
+        targetStates: ['done'],
+      },
+    };
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [taskRow({ state: 'review', created_at: now, updated_at: now })] })
+      .mockResolvedValueOnce({ rows: [{ config }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'event-1',
+          occurred_at: now,
+          type: 'policy.blocked',
+          project_id: 'project-id',
+          task_id: 'task-id',
+          run_id: null,
+          actor: 'alice',
+          payload: { reasons: ['missing_green_verify'] },
+        }],
+      });
+    const db = { query } as unknown as Db;
+
+    await expect(completeProjectTask(db, { projectId: 'project-id', taskKey: 'AB-1' }, 'alice')).rejects.toThrow(
+      'blocked by policy'
+    );
+
+    expect(query.mock.calls.some(call => String(call[0]).includes('UPDATE tasks'))).toBe(false);
+    expect(query.mock.calls[3]?.[1]?.[0]).toBe('policy.blocked');
+    expect(JSON.parse(String(query.mock.calls[3]?.[1]?.[5]))).toMatchObject({
       from: 'review',
       to: 'done',
       reasons: ['missing_green_verify'],

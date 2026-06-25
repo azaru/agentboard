@@ -840,7 +840,7 @@ describe('executeRun()', () => {
     expect(removeWorktree).toHaveBeenCalledOnce();
   });
 
-  it('keeps worktree after a failed run', async () => {
+  it('removes worktree after a failed run', async () => {
     const { executeRun } = await loadExecuteRun();
     const api = makeApi();
     mockCommandResult(2);
@@ -851,7 +851,7 @@ describe('executeRun()', () => {
       worker: 'runner-1',
       status: 'failed',
     }));
-    expect(removeWorktree).not.toHaveBeenCalled();
+    expect(removeWorktree).toHaveBeenCalledOnce();
     expect(api.releaseProjectTask).toHaveBeenCalledWith('project-1', 'SOFT-1', 'runner-1');
   });
 

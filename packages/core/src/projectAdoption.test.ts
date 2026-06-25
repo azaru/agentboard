@@ -34,8 +34,8 @@ describe('computeProjectAdoption', () => {
         actor: 'legacy',
         payload: { worker: 'legacy' },
       }),
-      event({ type: 'task.completed', taskId: 'task-1' }),
-      event({ type: 'task.completed', taskId: 'task-2' }),
+      event({ type: 'task.state_changed', taskId: 'task-1', payload: { from: 'review', to: 'done' } }),
+      event({ type: 'task.state_changed', taskId: 'task-2', payload: { from: 'review', to: 'done' } }),
       event({
         type: 'workflow.verify_passed',
         taskId: 'task-1',
@@ -59,6 +59,21 @@ describe('computeProjectAdoption', () => {
       acceptedDecisions: 1,
       memoryAccumulating: true,
     });
+  });
+
+  it('uses the configured done state when projecting attended completions', () => {
+    const adoption = computeProjectAdoption([
+      event({
+        type: 'task.claimed',
+        taskId: 'task-1',
+        actor: 'alice',
+        payload: { worker: 'alice', source: 'attended-cli' },
+      }),
+      event({ type: 'task.state_changed', taskId: 'task-1', payload: { from: 'review', to: 'closed' } }),
+      event({ type: 'task.state_changed', taskId: 'task-2', payload: { from: 'review', to: 'done' } }),
+    ], { documents: 0, acceptedDecisions: 0 }, { doneState: 'closed' });
+
+    expect(adoption.attendedTasksCompleted).toBe(1);
   });
 
   it('uses null when adoption or memory signals are absent', () => {

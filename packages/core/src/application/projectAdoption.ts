@@ -1,8 +1,9 @@
 import type { Db } from '../types.js';
+import { getProjectWorkflow } from '../projectWorkflow.js';
 
 const ADOPTION_EVENT_TYPES = [
   'task.claimed',
-  'task.completed',
+  'task.state_changed',
   'workflow.verify_passed',
   'workflow.verify_failed',
 ];
@@ -45,7 +46,9 @@ function eventSource(event: AdoptionEvent): string {
 export function computeProjectAdoption(
   events: AdoptionEvent[],
   memory: { documents: number | null; acceptedDecisions: number | null },
+  options: { doneState?: string } = {},
 ): Omit<ProjectAdoption, 'windowDays' | 'generatedAt'> {
+  const doneState = options.doneState ?? 'done';
   const attendedClaims = events.filter(event =>
     event.type === 'task.claimed' && eventSource(event) === 'attended-cli'
   );
@@ -61,7 +64,12 @@ export function computeProjectAdoption(
   );
   const attendedCompletedTaskIds = new Set(
     events
-      .filter(event => event.type === 'task.completed' && event.taskId && attendedClaimedTaskIds.has(event.taskId))
+      .filter(event =>
+        event.type === 'task.state_changed'
+        && event.payload['to'] === doneState
+        && event.taskId
+        && attendedClaimedTaskIds.has(event.taskId)
+      )
       .map(event => event.taskId as string)
   );
   const attendedVerifyPassed = events.filter(event =>
@@ -96,6 +104,8 @@ export async function getProjectAdoption(
   const windowDays = input.windowDays ?? 30;
   const windowEnd = input.now ?? new Date();
   const windowStart = new Date(windowEnd.getTime() - windowDays * 24 * 60 * 60 * 1000);
+  const workflow = await getProjectWorkflow(pool, input.projectId);
+  const doneState = workflow?.config.doneState ?? 'done';
 
   const [events, docs, decisions] = await Promise.all([
     pool.query<AdoptionEventRow>(
@@ -128,6 +138,8 @@ export async function getProjectAdoption(
   const adoption = computeProjectAdoption(events.rows.map(rowToAdoptionEvent), {
     documents: Number(docs.rows[0]?.count ?? 0),
     acceptedDecisions: Number(decisions.rows[0]?.count ?? 0),
+  }, {
+    doneState,
   });
 
   return {
