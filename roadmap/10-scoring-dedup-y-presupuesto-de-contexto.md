@@ -2,7 +2,7 @@
 
 - **Fase:** 2
 - **Prioridad:** P3
-- **Estado:** todo
+- **Estado:** done
 - **Baby steps:** [`10/`](./10/)
 
 ## Intencion
@@ -18,6 +18,13 @@ perfil, con rastro de lo descartado.
 
 ## Verify de la epica
 
-- Orden determinista por relevancia.
-- Duplicados colapsados.
-- Snapshot coincide con `context.md`.
+- Orden determinista por relevancia: `selectContextEvidence` normaliza score 0..1 y ordena
+  por score, kind, source, title e identidad.
+- Duplicados colapsados: dedup por `kind:id`, URL o hash normalizado de contenido.
+- Snapshot coincide con `context.md`: `getRunWorkItem` aplica seleccion antes de
+  `createRunContextEvidenceSnapshot`; el runner renderiza `workItem.contextEvidence` desde
+  esa misma lista.
+
+## Estado
+
+done

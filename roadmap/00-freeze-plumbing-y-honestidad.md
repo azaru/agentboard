@@ -2,7 +2,7 @@
 
 - **Fase:** 0
 - **Prioridad:** P0
-- **Estado:** todo
+- **Estado:** done
 - **Baby steps:** [`00/`](./00/)
 
 ## Intencion
@@ -24,3 +24,7 @@ eliminarse o marcarse como no soportada de forma inequivoca.
 - No quedan referencias activas a `managed` como capacidad soportada.
 - README documenta el freeze.
 - Typecheck y tests relevantes pasan.
+
+## Estado
+
+done

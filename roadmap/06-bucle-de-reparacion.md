@@ -2,7 +2,7 @@
 
 - **Fase:** 1
 - **Prioridad:** P1
-- **Estado:** todo
+- **Estado:** done
 - **Baby steps:** [`06/`](./06/)
 
 ## Intencion
@@ -21,3 +21,7 @@ contexto y con tope de intentos. Verify sin repair no cierra el bucle.
 - Un fallo crea un unico repair run.
 - El repair ve logs/checks fallidos.
 - Tras N fallos se detiene y espera humano.
+
+## Estado
+
+done

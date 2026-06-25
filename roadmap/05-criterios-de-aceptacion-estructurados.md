@@ -2,7 +2,7 @@
 
 - **Fase:** 1
 - **Prioridad:** P1
-- **Estado:** todo
+- **Estado:** done
 - **Baby steps:** [`05/`](./05/)
 
 ## Intencion
@@ -21,3 +21,7 @@ por build/verify. La prosa deja de ser el unico contrato de la spec.
 - `acceptance.json` valida contra schema.
 - Build recibe el artifact como contexto.
 - Verify reporta checks por criterio.
+
+## Estado
+
+done

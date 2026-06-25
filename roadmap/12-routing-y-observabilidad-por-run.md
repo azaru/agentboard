@@ -2,7 +2,7 @@
 
 - **Fase:** 3
 - **Prioridad:** P3
-- **Estado:** todo
+- **Estado:** done
 - **Baby steps:** [`12/`](./12/)
 
 ## Intencion
@@ -21,3 +21,7 @@ por run cuando el agente lo reporte.
 - Bug y feature pueden elegir perfiles distintos.
 - Usage fluye a metricas.
 - Sin usage reportado, el sistema no rompe.
+
+## Estado
+
+done

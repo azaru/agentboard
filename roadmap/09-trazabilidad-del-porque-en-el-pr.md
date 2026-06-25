@@ -2,7 +2,7 @@
 
 - **Fase:** 2
 - **Prioridad:** P2
-- **Estado:** todo
+- **Estado:** done
 - **Baby steps:** [`09/`](./09/)
 
 ## Intencion
@@ -14,10 +14,18 @@ similares. Eso hace visible la memoria justo en revision.
 
 - Reusar `run_context_evidence_snapshots`.
 - El adapter sigue DB-free.
-- El PR cita metadata/enlaces, no contenido sensible completo.
+- **Es una decision de residencia, no de formato.** Para el ICP regulado, escribir
+  metadata de ADRs/decisiones en un PR (incluso GHE) es egress de datos. El nivel
+  de detalle es una policy configurable por proyecto: `off` / `links-only` /
+  `summary`; el truncado es la implementacion, no la garantia. Default conservador.
 
 ## Verify de la epica
 
-- PR incluye seccion de evidencia.
-- Citas coinciden con snapshot del run.
-- Adapter no consulta tablas core.
+- PR incluye seccion de evidencia cuando `rationaleLevel` es `links-only` o `summary`.
+- Citas coinciden con snapshot del run: `enqueuePrOpenJobs` carga
+  `run_context_evidence_snapshots` y lo pasa como dato al planner.
+- Adapter no consulta tablas core: GitHub PRs recibe `evidence` en el input del capability.
+
+## Estado
+
+done

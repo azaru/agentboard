@@ -2,7 +2,7 @@
 
 - **Fase:** 4
 - **Prioridad:** P4
-- **Estado:** todo
+- **Estado:** done
 - **Baby steps:** [`13/`](./13/)
 
 ## Intencion
@@ -21,3 +21,7 @@ metricas y coste/agente. Es presentacion de control plane, no BI generico.
 - Vista en tiempo real por proyecto.
 - No hay dominio en front/handlers.
 - Dead-letters y verify failures son visibles.
+
+## Estado
+
+done

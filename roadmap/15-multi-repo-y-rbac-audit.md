@@ -2,7 +2,7 @@
 
 - **Fase:** 4
 - **Prioridad:** P4
-- **Estado:** todo
+- **Estado:** done
 - **Baby steps:** [`15/`](./15/)
 
 ## Intencion
@@ -18,6 +18,10 @@ guiados por checklist real.
 
 ## Verify de la epica
 
-- Tarea opera sobre repo correcto.
-- Export de audit contiene actor/accion/target/resultado.
-- Checklist del piloto queda cubierto.
+- Tarea opera sobre repo correcto: `15.00`-`15.02` done.
+- Export de audit contiene actor/accion/target/resultado: `15.05` done.
+- Checklist del piloto queda cubierto: `15.03`-`15.04` done.
+
+## Estado
+
+done

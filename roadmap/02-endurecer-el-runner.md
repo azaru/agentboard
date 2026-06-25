@@ -2,7 +2,7 @@
 
 - **Fase:** 0
 - **Prioridad:** P0
-- **Estado:** todo
+- **Estado:** done
 - **Baby steps:** [`02/`](./02/)
 
 ## Intencion
@@ -22,3 +22,7 @@ limpieza consistente.
 - Un comando colgado termina por timeout.
 - SIGTERM cancela hijos sin huerfanos.
 - Salida masiva queda truncada sin agotar memoria.
+
+## Estado
+
+done

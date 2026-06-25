@@ -2,7 +2,7 @@
 
 - **Fase:** 0
 - **Prioridad:** P0
-- **Estado:** todo
+- **Estado:** done
 - **Baby steps:** [`01/`](./01/)
 
 ## Intencion
@@ -22,3 +22,7 @@ verify y memoria no se puede demostrar.
 - `GET /v1/projects/:id/metrics` devuelve las cuatro metricas.
 - Cada metrica tiene fixture determinista.
 - El endpoint degrada a `null` cuando aun no existe la senal.
+
+## Estado
+
+done

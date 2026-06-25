@@ -2,7 +2,7 @@
 
 - **Fase:** 3
 - **Prioridad:** P3
-- **Estado:** todo
+- **Estado:** done
 - **Baby steps:** [`11/`](./11/)
 
 ## Intencion
@@ -22,3 +22,7 @@ OpenHands.
 - Dos agentes distintos ejecutan el mismo workflow.
 - Recetas versionadas.
 - No aparece plugin system de agentes.
+
+## Estado
+
+done

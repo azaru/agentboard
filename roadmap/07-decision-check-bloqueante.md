@@ -2,7 +2,7 @@
 
 - **Fase:** 1
 - **Prioridad:** P2
-- **Estado:** todo
+- **Estado:** done
 - **Baby steps:** [`07/`](./07/)
 
 ## Intencion
@@ -22,3 +22,18 @@ ejecutable.
 - Sin ADR aceptado, bloquea.
 - Con ADR aceptado, avanza.
 - Modo warning no cambia.
+
+## Evidencia
+
+- Contrato `decision.check.mode: warn|block` en `packages/core/src/config.ts`.
+- Gate transaccional de salida de estado en `packages/core/src/tasks.ts`.
+- Eventos `decision.check_warning` y `decision.check_blocked` con `from`, `to`
+  y `missingAreas`.
+- Tests: `npx vitest run packages/core/src/config.test.ts`.
+- Tests de integracion escritos en `packages/core/src/core.integration.test.ts`
+  para warn, block sin ADR, block con ADR y multiples areas; requieren
+  `DATABASE_URL` y quedan skipped sin base local.
+
+## Estado
+
+done

@@ -2,7 +2,7 @@
 
 - **Fase:** 4
 - **Prioridad:** P4
-- **Estado:** todo
+- **Estado:** done
 - **Baby steps:** [`14/`](./14/)
 
 ## Intencion
@@ -18,6 +18,13 @@ verde y aprobacion humana, con auditabilidad.
 
 ## Verify de la epica
 
-- Policy bloquea sin verify/aprobacion.
-- Permite con evidencias.
-- Cada decision queda auditada.
+- Policy bloquea sin verify/aprobacion: `policyGates.test.ts` cubre
+  `missing_green_verify`, `latest_verify_failed` y `missing_human_approval`.
+- Permite con evidencias: ultimo `workflow.verify_passed` + actor humano permite llegar al
+  target.
+- Cada decision queda auditada: `moveProjectTask` emite `policy.allowed` o
+  `policy.blocked` antes de mutar estado.
+
+## Estado
+
+done

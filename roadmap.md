@@ -1,9 +1,10 @@
 # AgentBoard — Strategy & Roadmap
 
 Fecha: 2026-06-25
-Estado: borrador para decisión. Acompaña a `.agents/decisions.md` (decisiones firmes)
-y `.agents/tech_debt.md` (deuda). Este archivo es **estrategia**: qué construir, qué
-comprar/delegar y qué NO construir, para no malgastar esfuerzo y exprimir la idea.
+Estado: estrategia actualizada tras la implementacion de `roadmap/00`-`roadmap/16`.
+Acompaña a `.agents/decisions.md` (decisiones firmes) y `.agents/tech_debt.md`
+(deuda). Este archivo es **estrategia**: qué construir, qué comprar/delegar y qué
+NO construir, para no malgastar esfuerzo y exprimir la idea.
 
 ---
 
@@ -102,8 +103,8 @@ Capa de orquestación multi-tenant (`org → project`) que corre agentes de cód
 | Máquina de estados por proyecto (DSL YAML, validación de alcanzabilidad) | `core/src/config.ts` | Sólido pero **deliberadamente simple** (5 acciones, sin ramas/loops) |
 | Trigger de run al entrar a un estado (`onEnter.runWorkflow`) | `core/src/policy.ts` | Sólido; dedup por evento |
 | Runner distribuido pull-model: worktree git aislado, lease, commit+push | `runner/src/run.ts` | **El moat real**; ~320 líneas, limpio |
-| Memoria/contexto por run (docs + decisiones + tareas similares + caché) | `core/src/application/contextOrchestrator.ts` | Bueno, pero similitud por **`ILIKE`**, no embeddings |
-| Pipeline clarify→spec (perfiles `business-clarifier`/`technical-clarifier`) | `core/src/agentProfiles.ts`, `templates/software-team.yaml` | **Medio-construido**; produce `refined-spec.md`/`tech-spec.md` pero **sin verificación** |
+| Memoria/contexto por run (docs + decisiones + tareas similares + caché) | `core/src/application/contextOrchestrator.ts`, `core/src/semanticMemory.ts` | Semántica inicial con pgvector + fallback lexical; pendiente probar en DB local/CI |
+| Pipeline clarify→spec (perfiles `business-clarifier`/`technical-clarifier`) | `core/src/agentProfiles.ts`, `templates/software-team.yaml`, `core/src/acceptance.ts` | Produce `refined-spec.md`, `tech-spec.md` y `acceptance.json`; verify inicial implementado |
 | Outbox retryable (comment mirror, doc publish, PR open) + dead-letters | `runUseCases.ts`, `outboxIssues.ts` | **Sobre-construido** para lo que aporta |
 | SDK de adapters por capability (work_items, docs, source_control, context, webhooks…) | `core/src/adapters.ts` | Diseño extensible y bueno |
 | API tipada + CLI + UI + SSE de eventos | `api-client`, `cli`, `server/public` | Funcional, MVP |
@@ -111,16 +112,16 @@ Capa de orquestación multi-tenant (`org → project`) que corre agentes de cód
 **Dos hechos arquitectónicos decisivos:**
 - **El agente de codegen es externo (BYO); AgentBoard, si conviene, sí puede llamar a un LLM.**
   El agente que escribe código es 100% externo: `spawn('sh', ['-c', cmd])`
-  (`runner/src/run.ts:211`), así que AgentBoard es *agent-agnostic* para el codegen → fortaleza
-  (BYO), con la ejecución gestionada aún abierta (`executorType: 'managed'` es **solo un tipo**,
-  no implementado). Esto **no** significa "no usar LLMs": el control plane puede llamar a modelos
+  (`runner/src/run.ts`), así que AgentBoard es *agent-agnostic* para el codegen → fortaleza
+  (BYO). La ejecución gestionada cloud ya no es contrato: `managed` se eliminó y el único executor
+  soportado es `remote_worker` (decisión #31). Esto **no** significa "no usar LLMs": el control plane puede llamar a modelos
   como herramienta donde aporten (embeddings/memoria, scoring de verificación, juicio de specs),
   preferentemente vía endpoint **BYO/self-hosteable** para preservar la residencia de datos del
   ICP regulado. Lo que NO construimos es un modelo fundacional ni un agente de codegen propio.
-- **El bucle de calidad está abierto.** `artifact.validate` solo comprueba *presencia* de
-  ficheros (`workflowActionEngine.ts:119`); `decision.check` solo *avisa*
-  (`contextOrchestrator.ts:576`). No hay un paso que **verifique el build contra la spec/
-  criterios de aceptación**. La tesis ("spec quality") está enunciada pero no cerrada.
+- **El bucle de calidad ya tiene un cierre MVP.** `artifact.verify`, criterios de aceptación
+  estructurados, repair loop, `decision.check` bloqueante y policy gates existen en core. Lo que
+  sigue sin poder darse por probado en esta sesión es la verificación DB-backed completa y el impacto
+  sobre proyectos reales del ICP.
 
 ---
 
@@ -207,7 +208,7 @@ ESPACIO EN BLANCO (INVERTIR — exprimir la idea)
 | 3 | Runner (worktree, lease, commit/push) | **KEEP, harden** | Es el moat técnico. Endurecer (timeouts, cancelación, límites de recursos), no expandir alcance. |
 | 4 | **Verificación / criterios de aceptación** | **BUILD (prioridad 1)** | Cierra el bucle de la tesis; sube al bar de "validated PR". Hueco vs. todos. |
 | 5 | **Pipeline spec estructurada (clarify→spec)** | **BUILD (prioridad 1)** | Ya medio-hecho; hacerlo estructurado y medible. Es *la* tesis. |
-| 6 | **Memoria semántica (embeddings/pgvector)** | **BUILD (prioridad 2)** | Hoy es `ILIKE`. La memoria de proyecto es el diferenciador vs. tools sin estado y vs. agentes que solo ven el repo. |
+| 6 | **Memoria semántica (embeddings/pgvector)** | **BUILD (prioridad 2)** | Implementada como pgvector + fallback lexical/`ILIKE`. La memoria de proyecto es el diferenciador vs. tools sin estado y vs. agentes que solo ven el repo. |
 | 7 | Profundidad BYO-agent (Claude Code/Codex/Cursor/OpenHands como perfiles) | **BUILD (prioridad 3)** | Iguala el "no lock-in" de Tembo, pero con tu workflow+memoria encima. |
 | 8 | Governance/control plane (dashboards, audit, policy) | **BUILD (prioridad 4)** | El envoltorio que justifica "plataforma" para empresa. |
 | 9 | Ejecución gestionada en cloud ("nosotros corremos el agente") | **KILL / defer** | Intensivo en capital; head-on con Devin/Copilot/Cursor; tira por la borda el moat self-hosted/datos. Quitar o marcar el stub `managed`. |
@@ -348,7 +349,8 @@ replicarlo. Ese es el activo que convierte un *wedge* estrecho (§3 Capa C) en d
 
 ### Hitos de negocio (verify comercial, no solo técnico)
 - **B1.** ≥3 design partners del sector regulado usando el flujo atendido (CLI land). *Verify:*
-  proyectos reales con memoria acumulándose, no demos.
+  proyectos reales con memoria acumulándose, no demos. Ejecutable e instrumentado en la épica
+  `roadmap/16` (skill CLI endurecido + endpoint de adopción que separa uso atendido real de demo).
 - **B2.** ≥1 piloto **de pago** self-hosted que valide que "regulado/self-hosted paga" (cierra el
   riesgo §8.4). *Verify:* contrato firmado con métrica de valor por proyecto/runner, no por run.
 - **B3.** Evidencia de **land→expand**: al menos una cuenta que entra por el CLI PLG y escala a
@@ -373,8 +375,8 @@ replicarlo. Ese es el activo que convierte un *wedge* estrecho (§3 Capa C) en d
   por run: % runs que llegan a PR, % PR que pasan verificación, reaperturas, tiempo
   clarify→PR. Reusar el stream de eventos (`/v1/events/stream`).
   *Verify:* dashboard/endpoint con esas 4 métricas sobre datos reales.
-- **0.3 Resolver el stub `managed`.** O se marca como no soportado o se elimina del tipo
-  `AgentExecutorType`. No prometer capacidad inexistente.
+- **0.3 Resolver el stub `managed`.** Implementado: `managed` se eliminó del contrato y
+  `AgentExecutorType` queda en `remote_worker`.
   *Verify:* no quedan rutas que acepten `managed` sin implementación.
 - **0.4 Elegir el ICP beachhead** (recomendado: equipos en sectores regulados que **no
   pueden** mandar código a Devin/Copilot cloud → self-hosted + BYO-agent + memoria interna).
@@ -383,20 +385,28 @@ replicarlo. Ese es el activo que convierte un *wedge* estrecho (§3 Capa C) en d
 ### Fase 1 — Cerrar el bucle: Verificación + Spec (prioridad 1) ★ el corazón de la idea
 *Meta: pasar de "PR abierto" a "PR verificado contra la spec". Es la tesis hecha producto.*
 
-- **1.1 Acción `artifact.verify` (o extender `artifact.validate`).** Nueva acción en
+> **Cobertura del verify en las dos formas del runner (gap G1).** El bucle verify se
+> diseñó sobre el runner *headless* dueño de git (#28), pero el motion de *land*
+> (§0b/§5c) es el **CLI atendido**, donde el dev hace su git y el webhook
+> `pull_request opened` mueve a `review` — saltándose el gate. Para que el
+> diferenciador aplique al wedge de entrada, el **gate de dominio (1.1) es
+> server-side y autoritativo** sobre la transición, no solo un pre-push del runner; y
+> el CLI atendido reporta el mismo `verification` vía `agentboard verify`. Ejecutable
+> en `roadmap/03/04` y `roadmap/04/04`.
+
+- **1.1 Acción `artifact.verify` (o extender `artifact.validate`).** Implementado en
   `config.ts` + `workflowActionEngine.ts`: ejecutar un comando de verificación (tests/lint/
   script de aceptación) en el runner, parsear pass/fail, y **gate** el avance de estado.
-  Hoy `artifact.validate` solo comprueba presencia (`workflowActionEngine.ts:119`).
   *Verify:* un run cuyo build falla los tests **no** llega a `review`; queda registrado en
   `workflow_action_runs` con el detalle.
 - **1.2 Criterios de aceptación estructurados.** Que `clarify-business`/`clarify-technical`
   emitan `acceptance.json` (criterios verificables), no solo prosa en `refined-spec.md`.
   Consumido por 1.1 y escrito al `context.md` del build.
   *Verify:* el artefacto de spec contiene criterios; el verify los referencia 1:1.
-- **1.3 `decision.check` bloqueante (opcional por estado).** Hoy solo avisa
-  (`contextOrchestrator.ts:576`). Añadir variante `block: true` que use `exit.requires`.
+- **1.3 `decision.check` bloqueante (opcional por estado).** Implementado como governance
+  opt-in al salir de estado, con `mode: block`, `areas` y eventos de bloqueo/warning.
   *Verify:* una tarea en un área sin ADR aceptado se bloquea si el gate es `block`.
-- **1.4 Bucle de reparación.** Si verify falla, abrir automáticamente un nuevo run de "fix"
+- **1.4 Bucle de reparación.** Implementado: si verify falla, abrir automáticamente un nuevo run de "fix"
   con el output del fallo como contexto (reusar el patrón `onCommentAdded`/`resume_from` de
   `policy.ts`).
   *Verify:* un fallo de verify dispara un run de fix con el log adjunto, sin intervención.
@@ -404,8 +414,8 @@ replicarlo. Ese es el activo que convierte un *wedge* estrecho (§3 Capa C) en d
 ### Fase 2 — Memoria que compone (prioridad 2)
 *Meta: el diferenciador "tu proyecto recuerda" — imposible para tools sin estado.*
 
-- **2.1 Embeddings/pgvector** para `searchDocumentation` y `findSimilarTasks` (hoy `ILIKE`,
-  `contextOrchestrator.ts:164`). pgvector mantiene #8 (Postgres como fuente de verdad).
+- **2.1 Embeddings/pgvector** para `searchDocumentation` y `findSimilarTasks`. Implementado
+  con fallback lexical/`ILIKE`; pgvector mantiene #8 (Postgres como fuente de verdad).
   *Verify:* búsqueda semántica supera al baseline `ILIKE` en un set de evaluación interno.
 - **2.2 Trazabilidad del "por qué".** Cada PR enlaza la evidencia (ADRs/docs/decisiones) que
   lo fundamentó (ya hay `run_context_evidence_snapshots`); exponerlo en el PR.
@@ -469,17 +479,35 @@ replicarlo. Ese es el activo que convierte un *wedge* estrecho (§3 Capa C) en d
 > en memoria, sobre tu propio stack y tus propios agentes* — no "otro bot de ticket→PR".
 > Todo lo que no sirva a esa frase es candidato a *freeze* o *kill*.
 
+**Criterio de muerte/pivote (la Regla de cierre aplicada a la estrategia).** Una apuesta
+sin condición de falsación es fe, no estrategia. Esta se abandona/replantea si, hacia el
+hito **B2** (§5c), se cumple cualquiera de:
+- Un competidor del wedge (Tembo/Coder) envía *workflow con estado clarify→spec→verify +
+  memoria de proyecto* como 1ª clase antes que tú: el espacio en blanco se cerró.
+- Ningún piloto del ICP regulado paga por self-hosted/governance (B2 falla): la
+  willingness-to-pay no estaba donde se supuso → reconsiderar ICP, no solo el producto.
+- El verify estructurado no mueve ninguna métrica de calidad (§0.2) sobre datos reales:
+  el "PR verificado" no vale más que el "PR abierto" para el usuario.
+Si ninguna se cumple a B2, la apuesta sigue viva; el riesgo es *no* tener gatillo y seguir
+invirtiendo por inercia (riesgo #2).
+
 ---
 
-## 9. Decisiones abiertas (mi recomendación, para confirmar)
+## 9. Decisiones abiertas y ratificadas
 
-| Decisión | Opciones | Recomendación |
-|---|---|---|
-| Self-hosted/BYO vs. managed cloud | (a) doblar self-hosted/BYO-infra (b) construir cloud gestionado | **(a)** — es el moat defendible y casi ya es la arquitectura |
-| Fontanería: mantener a mano vs. delegar | (a) seguir a mano (b) job lib Postgres-native al escalar; Temporal/Inngest solo si se supera Postgres | **freeze ahora**; al escalar, (b) empezando por Postgres-native (respeta #8); pgvector OK bajo #8 |
-| Idioma de docs estratégicos | ES (como `.agents/*`) / EN (como README) | Indiferente; este doc en ES para alinear con la memoria local |
-| ICP beachhead | regulado-self-hosted / startups-velocidad / agencias-multi-cliente | **regulado-self-hosted** (donde Devin/Copilot cloud no entran) |
-| Métrica de valor / pricing (§5c) | (a) por run (b) por proyecto activo + capacidad (seats/concurrencia) | **(b)** — el per-run penaliza el bucle verify→repair (Fase 1) y bajo BYO no soportas la inferencia (#28) |
+La épica 00 ya ratificó las decisiones de producto/arquitectura en `.agents/decisions.md`.
+No deben seguir tratándose como abiertas:
+
+| Decisión ratificada | Fuente |
+|---|---|
+| Self-hosted/BYO por defecto; ejecución gestionada cloud fuera de contrato MVP | `.agents/decisions.md` #31, #41 |
+| Freeze de plumbing commodity; job-lib Postgres-native solo al escalar | `.agents/decisions.md` #31, #35 |
+| ICP beachhead regulado/self-hosted/BYO-agent | `.agents/decisions.md` #31 |
+| Métrica/adopción como proyección project-scoped del event log | `.agents/decisions.md` #34 |
+| Dashboard/control-plane como agregado application-layer | `.agents/decisions.md` #43 |
+
+La única decisión editorial pendiente es el idioma de documentación estratégica; por coherencia
+con `.agents/*`, este documento se mantiene en ES.
 
 ---
 
