@@ -120,12 +120,12 @@ export function registerProjectTaskRoutes(
 
   app.post('/v1/projects/:id/tasks/:key/move', { preHandler: auth('projects:tasks:move') }, async (req, reply) => {
     const { id, key } = req.params as { id: string; key: string };
-    const b = req.body as { to?: unknown; actor?: unknown };
+    const b = req.body as { to?: unknown };
     if (typeof b?.to !== 'string') return err(reply, 400, 'bad_request', 'to is required');
     const project = await getProject(pool, id);
     if (!project) return err(reply, 404, 'not_found', `Project '${id}' not found`);
     if (!requireProjectAccess(getAuth(req), project.id, reply)) return;
-    const actor = typeof b.actor === 'string' ? b.actor : getAuth(req).name;
+    const actor = getAuth(req).name;
     try {
       const task = await moveTaskInProject(pool, { projectId: project.id, taskKey: key, to: b.to, actor });
       return toProjectTaskDto(project, task);
@@ -139,7 +139,7 @@ export function registerProjectTaskRoutes(
     const b = req.body as { worker?: unknown; ttl_seconds?: unknown; source?: unknown };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
-    return sendClaimTask(pool, { projectId: project.id, taskKey: key }, b, reply, task => toProjectTaskDto(project, task));
+    return sendClaimTask(pool, { projectId: project.id, taskKey: key }, b, getAuth(req).name, reply, task => toProjectTaskDto(project, task));
   });
 
   app.post('/v1/projects/:id/tasks/:key/release', { preHandler: auth('projects:tasks:release') }, async (req, reply) => {
@@ -147,7 +147,7 @@ export function registerProjectTaskRoutes(
     const b = req.body as { worker?: unknown };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
-    return sendReleaseTask(pool, { projectId: project.id, taskKey: key }, b, reply, task => toProjectTaskDto(project, task));
+    return sendReleaseTask(pool, { projectId: project.id, taskKey: key }, b, getAuth(req).name, reply, task => toProjectTaskDto(project, task));
   });
 
   app.post('/v1/projects/:id/tasks/:key/done', { preHandler: auth('projects:tasks:done') }, async (req, reply) => {
@@ -229,6 +229,7 @@ export function registerProjectTaskRoutes(
         projectId: project.id,
         state: b.state,
         worker: b.worker,
+        actor: getAuth(req).name,
         ttlSeconds: typeof b.ttl_seconds === 'number' ? b.ttl_seconds : undefined,
         source: typeof b.source === 'string' ? b.source : undefined,
       });

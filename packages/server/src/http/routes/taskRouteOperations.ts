@@ -48,6 +48,7 @@ export async function sendClaimTask(
   pool: Pool,
   ref: ProjectTaskRef,
   body: { worker?: unknown; ttl_seconds?: unknown; source?: unknown },
+  actor: string,
   reply: FastifyReply,
   presentTask: PresentTask = identityTaskPresenter,
 ) {
@@ -56,6 +57,7 @@ export async function sendClaimTask(
     const task = await claimProjectTaskWork(pool, {
       ...ref,
       worker: body.worker,
+      actor,
       ttlSeconds: typeof body.ttl_seconds === 'number' ? body.ttl_seconds : undefined,
       source: typeof body.source === 'string' ? body.source : undefined,
     });
@@ -69,12 +71,13 @@ export async function sendReleaseTask(
   pool: Pool,
   ref: ProjectTaskRef,
   body: { worker?: unknown },
+  actor: string,
   reply: FastifyReply,
   presentTask: PresentTask = identityTaskPresenter,
 ) {
   if (typeof body?.worker !== 'string') return err(reply, 400, 'bad_request', 'worker is required');
   try {
-    return presentTask(await releaseProjectTaskWork(pool, { ...ref, worker: body.worker }));
+    return presentTask(await releaseProjectTaskWork(pool, { ...ref, worker: body.worker, actor }));
   } catch (e) {
     return mapError(e, reply);
   }
@@ -88,9 +91,8 @@ export async function sendCompleteTask(
   reply: FastifyReply,
   presentTask: PresentTask = identityTaskPresenter,
 ) {
-  const actor = typeof body?.worker === 'string' ? body.worker : defaultActor;
   try {
-    return presentTask(await completeProjectTaskWork(pool, { ...ref, actor, output: body?.output }));
+    return presentTask(await completeProjectTaskWork(pool, { ...ref, actor: defaultActor, output: body?.output }));
   } catch (e) {
     return mapError(e, reply);
   }

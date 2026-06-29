@@ -1,4 +1,4 @@
-# 008 - Metadata persistente para routing por tarea
+# 007 - Metadata persistente para routing por tarea  [P3, habilita 011/009]
 
 ## Problema
 

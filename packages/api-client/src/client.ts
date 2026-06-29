@@ -453,12 +453,11 @@ export class AgentBoardApiClient {
     projectIdOrSlug: string,
     taskKey: string,
     to: string,
-    actor: string,
   ): Promise<ProjectTaskDetail> {
     const { status, body } = await this.request<ProjectTaskDetail>(
       'POST',
       `${projectTaskPath(projectIdOrSlug, taskKey)}/move`,
-      { to, actor },
+      { to },
     );
     if (status !== 200) {
       throwApiResponseError(

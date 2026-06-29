@@ -264,6 +264,38 @@ describe.skipIf(!DB_URL)('server integration', () => {
     expect(claimed.boardId).toBeUndefined();
   });
 
+  it('task move ignores spoofed actor body and audits authenticated principal', async () => {
+    const createRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/tasks`,
+      headers: { authorization: `Bearer ${adapterToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ title: 'Spoofed actor move' }),
+    });
+    expect(createRes.statusCode).toBe(201);
+    const created = JSON.parse(createRes.body);
+
+    const moveRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/tasks/${created.key}/move`,
+      headers: { authorization: `Bearer ${adapterToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ to: 'clarify-business', actor: 'alice' }),
+    });
+    expect(moveRes.statusCode).toBe(200);
+
+    const event = await pool.query<{ actor: string; payload: { to?: string } }>(
+      `SELECT actor, payload
+       FROM events
+       WHERE project_id = $1
+         AND task_id = $2
+         AND type = 'task.state_changed'
+       ORDER BY occurred_at DESC
+       LIMIT 1`,
+      [projectId, created.id],
+    );
+    expect(event.rows[0]?.actor).toBe('test-adapter');
+    expect(event.rows[0]?.payload.to).toBe('clarify-business');
+  });
+
   it('project task routes support task detail, comments, context, runs, leases, and done', async () => {
     const createRes = await app.inject({
       method: 'POST',

@@ -1,4 +1,8 @@
-# 005 - Contexto multi-repo read-only para clarify
+# 012 - Contexto multi-repo read-only para clarify  [P4, depende de 009]
+
+> Diferir hasta demanda real. Depende de 009 (technical-scope.json) para saber que
+> repos inspeccionar. El indexador read-only completo es scope grande; abrirlo solo
+> cuando un proyecto real necesite clarify cruzando front/back/infra.
 
 ## Problema
 

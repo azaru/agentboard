@@ -164,7 +164,7 @@ describe('AgentBoardApiClient task queue contract', () => {
 
     await client.getProjectTask('api project', 'SOFT-1');
     await client.getProjectTaskContext('api project', 'SOFT-1');
-    await client.moveProjectTask('api project', 'SOFT-1', 'review', 'worker-1');
+    await client.moveProjectTask('api project', 'SOFT-1', 'review');
     await client.completeProjectTask('api project', 'SOFT-1', { worker: 'worker-1' });
     await client.addProjectTaskComment('api project', 'SOFT-1', 'worker-1', 'Looks good');
     await client.attachProjectTaskContext('api project', 'SOFT-1', {
@@ -187,7 +187,6 @@ describe('AgentBoardApiClient task queue contract', () => {
     ]);
     expect(JSON.parse(String(fetchMock.mock.calls[2]![1]?.body))).toEqual({
       to: 'review',
-      actor: 'worker-1',
     });
     expect(JSON.parse(String(fetchMock.mock.calls[4]![1]?.body))).toEqual({
       author: 'worker-1',

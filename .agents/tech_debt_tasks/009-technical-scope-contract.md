@@ -1,4 +1,9 @@
-# 009 - Contrato tecnico de alcance para salida de clarify
+# 009 - Contrato tecnico de alcance para salida de clarify  [P3, capstone]
+
+> Secuencia del cluster multi-repo: **007 -> 009 -> 011 -> 012**.
+> 009 es el contrato del que cuelgan 012 (que repos inspeccionar) y 011 (acceptance
+> por repo). No implementar 011 antes que 009: hoy 011 declararia `repo` por criterio
+> sin nadie que lo produzca.
 
 ## Problema
 

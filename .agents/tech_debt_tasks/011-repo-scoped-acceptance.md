@@ -1,4 +1,8 @@
-# 007 - Acceptance y verify repo-scoped
+# 011 - Acceptance y verify repo-scoped  [P4, depende de 007 y 009]
+
+> No implementar antes que 009 (que declara los repos afectados) ni 007 (repo por
+> task). Prematuro mientras no exista clarify multi-repo real: el acceptance
+> mono-repo sobre el repo seleccionado es suficiente hoy.
 
 ## Problema
 

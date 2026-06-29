@@ -14,7 +14,6 @@ export function registerMove(program: Command, getConfig: () => Config): void {
           requireProject(config),
           key,
           state,
-          config.worker,
         );
         if (config.json) {
           process.stdout.write(JSON.stringify(task) + '\n');

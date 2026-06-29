@@ -494,7 +494,8 @@ export async function claimProjectTask(
   lookup: ProjectTaskRef,
   worker: string,
   ttlSeconds?: number,
-  source?: string
+  source?: string,
+  actor?: string
 ): Promise<Task> {
   const ttl = ttlSeconds ?? 3600;
   const key = lookup.taskKey;
@@ -537,7 +538,7 @@ export async function claimProjectTask(
     type: 'task.claimed',
     projectId: claimed.projectId,
     taskId: claimed.id,
-    actor: worker,
+    actor: actor ?? worker,
     payload: { worker, ttlSeconds: ttl, ...(source ? { source } : {}) },
   });
 
@@ -550,7 +551,8 @@ export async function claimNext(
   state: string,
   worker: string,
   ttlSeconds?: number,
-  source?: string
+  source?: string,
+  actor?: string
 ): Promise<Task | null> {
   const ttl = ttlSeconds ?? 3600;
 
@@ -577,7 +579,7 @@ export async function claimNext(
     type: 'task.claimed',
     projectId: task.projectId,
     taskId: task.id,
-    actor: worker,
+    actor: actor ?? worker,
     payload: { worker, ttlSeconds: ttl, ...(source ? { source } : {}) },
   });
 
@@ -590,17 +592,19 @@ export async function claimNextProjectTask(
   state: string,
   worker: string,
   ttlSeconds?: number,
-  source?: string
+  source?: string,
+  actor?: string
 ): Promise<Task | null> {
   const project = await getProject(db, projectIdOrSlug);
   if (!project) throw new NotFoundError(`Project '${projectIdOrSlug}' not found`);
-  return claimNext(db, project.id, state, worker, ttlSeconds, source);
+  return claimNext(db, project.id, state, worker, ttlSeconds, source, actor);
 }
 
 export async function releaseProjectTask(
   db: Db,
   lookup: ProjectTaskRef,
-  worker: string
+  worker: string,
+  actor?: string
 ): Promise<Task> {
   const key = lookup.taskKey;
   // First confirm the task exists (for a clear NotFoundError)
@@ -623,7 +627,7 @@ export async function releaseProjectTask(
     type: 'task.released',
     projectId: task.projectId,
     taskId: task.id,
-    actor: worker,
+    actor: actor ?? worker,
     payload: { worker },
   });
 
