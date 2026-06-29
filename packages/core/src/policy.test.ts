@@ -3,18 +3,24 @@ import type { Task } from './types.js';
 
 const mocks = vi.hoisted(() => ({
   createPendingRun: vi.fn(),
+  appendEvent: vi.fn(),
 }));
 
 vi.mock('./runs.js', () => ({
   createPendingRun: mocks.createPendingRun,
 }));
 
+vi.mock('./events.js', () => ({
+  appendEvent: mocks.appendEvent,
+}));
+
 import { maybeResumeClarificationFromComment } from './policy.js';
 
 describe('maybeResumeClarificationFromComment', () => {
   beforeEach(() => {
-    mocks.createPendingRun.mockReset();
+    vi.clearAllMocks();
     mocks.createPendingRun.mockResolvedValue({ id: 'resume-run' });
+    mocks.appendEvent.mockResolvedValue({ id: 'event-answer' });
   });
 
   it('creates a resume run with correlation evidence for a human comment on a waiting run', async () => {
@@ -37,9 +43,11 @@ describe('maybeResumeClarificationFromComment', () => {
       workflowConfig: {
         audience: 'business',
         resume_from: 'run-waiting',
+        clarification_thread_id: 'task-1:clarify',
       },
       eventPayload: {
         resumeFrom: 'run-waiting',
+        threadId: 'task-1:clarify',
         commentEventId: 'event-1',
         commentExternalId: 'jira-comment-1',
         commentAuthor: 'alice',
@@ -49,6 +57,19 @@ describe('maybeResumeClarificationFromComment', () => {
         },
       },
     }));
+    expect(mocks.appendEvent).toHaveBeenCalledWith(tx, {
+      type: 'clarification.question_answered',
+      projectId: 'project-1',
+      taskId: 'task-1',
+      runId: 'resume-run',
+      actor: 'alice',
+      payload: {
+        threadId: 'task-1:clarify',
+        answeredCommentId: 'event-1',
+        answeredCommentExternalId: 'jira-comment-1',
+        resumeRunId: 'resume-run',
+      },
+    });
   });
 
   it('does not inspect runs or resume for automated comment authors', async () => {
