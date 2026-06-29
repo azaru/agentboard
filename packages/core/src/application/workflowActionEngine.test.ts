@@ -232,6 +232,36 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
       }),
     }));
   });
+
+  it('accepts clarify waiting_on_human question analysis with generated-question headings', async () => {
+    await expect(executeRunFinishedActions({} as never, {
+      projectId: 'project-1',
+      task: { ...task(), state: 'clarify-business' },
+      run: { ...run(), agentProfileSnapshot: { key: 'business-clarifier' } },
+      actor: 'runner-1',
+      status: 'waiting_on_human',
+      artifacts: [{
+        name: 'clarification-question-analysis.md',
+        content: questionAnalysis(),
+      }],
+      comments: [{
+        body: [
+          'Which worker onboarding should this item cover first: customer/BYO runner, production outbox worker, or queue worker?',
+          '',
+          'Recommended answer: cover the customer/BYO agent runner setup path first.',
+          '',
+          'Why this is not inferable: the task title is ambiguous and available evidence uses worker for multiple surfaces.',
+          '',
+          'Why it blocks progress: the target worker determines users, scope, acceptance criteria, and technical clarify path.',
+        ].join('\n'),
+      }],
+      actions: [{
+        type: 'artifact.validate',
+        required: ['refined-spec.md'],
+      }],
+      artifactAdapters: [],
+    })).resolves.toMatchObject({ verifyGateFailed: false });
+  });
 });
 
 function acceptance() {
@@ -324,6 +354,40 @@ function techSpec(): string {
     '',
     '## Rejected Interpretations',
     '- Do not add LLM-based validation for clarify artifacts.',
+  ].join('\n');
+}
+
+function questionAnalysis(): string {
+  return [
+    '# Clarification Question Analysis',
+    '',
+    '## Reviewed Sources',
+    '- Task title and description from the work item.',
+    '- Project documentation and repository context evidence.',
+    '',
+    '## Known Facts',
+    '- The title mentions worker onboarding but does not identify the worker type.',
+    '- The repository uses worker for multiple active product and operational surfaces.',
+    '',
+    '## Inferred Answers',
+    '- The most likely target is the customer/BYO agent runner setup path.',
+    '- Production outbox worker and queue worker onboarding are also plausible.',
+    '',
+    '## Rejected Interpretations',
+    '- Do not treat this as implementation work yet because this is business clarify.',
+    '- Do not assume the outbox worker because the task does not mention production effects.',
+    '',
+    '## Generated Question',
+    'Which worker onboarding should this item cover first: customer/BYO runner, production outbox worker, or queue worker?',
+    '',
+    '## Why The Question Is Not Inferable',
+    'The task title is ambiguous and available evidence uses worker for multiple active surfaces.',
+    '',
+    '## Why The Question Blocks Progress',
+    'The target worker determines users, scope, acceptance criteria, and technical clarify path.',
+    '',
+    '## Recommended Answer',
+    'Cover the customer/BYO agent runner setup path first because it matches the product model.',
   ].join('\n');
 }
 

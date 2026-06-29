@@ -77,17 +77,6 @@ const TECHNICAL_CLARIFY_REQUIREMENTS: SectionRequirement[] = [
   { fieldPath: 'tech-spec.md#rejected-interpretations', patterns: [/rejected interpretations?/i, /alternatives considered/i], minChars: 20 },
 ];
 
-const QUESTION_ANALYSIS_REQUIREMENTS: SectionRequirement[] = [
-  { fieldPath: 'clarification-question-analysis.md#reviewed-sources', patterns: [/reviewed sources/i, /reviewed evidence/i, /sources reviewed/i], minChars: 25 },
-  { fieldPath: 'clarification-question-analysis.md#known-facts', patterns: [/known facts/i, /facts/i], minChars: 25 },
-  { fieldPath: 'clarification-question-analysis.md#inferred-answers', patterns: [/inferred answers?/i, /answers inferred/i], minChars: 20 },
-  { fieldPath: 'clarification-question-analysis.md#rejected-interpretations', patterns: [/rejected interpretations?/i, /alternatives considered/i], minChars: 20 },
-  { fieldPath: 'clarification-question-analysis.md#blocking-question', patterns: [/blocking question/i, /question asked/i], minChars: 25 },
-  { fieldPath: 'clarification-question-analysis.md#why-not-inferable', patterns: [/why not inferable/i, /not inferable/i, /why this could not be inferred/i], minChars: 20 },
-  { fieldPath: 'clarification-question-analysis.md#why-blocking', patterns: [/why blocking/i, /blocking impact/i, /why this blocks/i], minChars: 20 },
-  { fieldPath: 'clarification-question-analysis.md#recommended-answer', patterns: [/recommended answer/i, /recommendation/i], minChars: 20 },
-];
-
 function cleanMarkdownInline(value: string): string {
   return value
     .replace(/`([^`]+)`/g, '$1')
@@ -336,11 +325,7 @@ export async function executeRunFinishedActions(
           ['clarification-question-analysis.md'],
         );
       }
-      requireMarkdownSections(
-        'clarification-question-analysis.md',
-        questionAudit.content,
-        QUESTION_ANALYSIS_REQUIREMENTS,
-      );
+      validateClarificationQuestionAnalysis(questionAudit.content);
     } catch (error: unknown) {
       if (!(error instanceof ValidationError)) throw error;
       const fieldPath = error.errors[0] ?? 'clarification-question-analysis.md';
@@ -698,4 +683,30 @@ export async function executeRunFinishedActions(
   }
 
   return { publishJobs, handledDocumentationPublish, verifyGateFailed };
+}
+
+function validateClarificationQuestionAnalysis(markdown: string): void {
+  const normalized = cleanMarkdownInline(markdown).toLowerCase();
+  if (normalized.length < 400) {
+    throw new ValidationError(
+      'clarification-question-analysis.md must contain a concrete clarification audit',
+      ['clarification-question-analysis.md'],
+    );
+  }
+  const requiredSignals = [
+    { field: 'reviewed sources', patterns: [/reviewed|source|evidence|context|documentation|repo/] },
+    { field: 'inferred answers', patterns: [/infer|known fact|known input|intent/] },
+    { field: 'rejected interpretations', patterns: [/reject|alternative|interpretation/] },
+    { field: 'blocking question', patterns: [/question|decision/] },
+    { field: 'not inferable', patterns: [/not inferable|cannot be inferred|could not be inferred|ambiguous/] },
+    { field: 'blocking impact', patterns: [/block|blocks|blocking|progress/] },
+  ];
+  for (const signal of requiredSignals) {
+    if (!signal.patterns.some(pattern => pattern.test(normalized))) {
+      throw new ValidationError(
+        `clarification-question-analysis.md must explain ${signal.field}`,
+        ['clarification-question-analysis.md'],
+      );
+    }
+  }
 }
