@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
+import { type TechnicalScope } from './technicalScope.js';
+
 export interface WorkflowConfig {
   command: string;
   repo?: string;
@@ -65,7 +67,7 @@ export interface RunnerConfig {
 
 export interface RunnerRepoSelection {
   repo: RunnerRepoConfig;
-  reason: 'task_metadata' | 'workflow_config' | 'workflow' | 'default';
+  reason: 'task_metadata' | 'workflow_config' | 'workflow' | 'technical_scope' | 'default';
 }
 
 export type WorkflowExecutionConfig = WorkflowConfig & {
@@ -551,7 +553,7 @@ function resolveRepoByKey(config: RunnerConfig, key: string, workflow: string): 
 
 export function selectRunnerRepo(
   config: RunnerConfig,
-  input: { workflow: string; workflowConfig?: unknown; task?: unknown },
+  input: { workflow: string; workflowConfig?: unknown; task?: unknown; technicalScope?: TechnicalScope },
 ): RunnerRepoSelection {
   const taskRepo = repoKeyFromTask(input.task);
   if (taskRepo) {
@@ -582,6 +584,13 @@ export function selectRunnerRepo(
     return {
       repo: repoForWorkflow,
       reason: 'workflow',
+    };
+  }
+
+  if (input.technicalScope?.repo) {
+    return {
+      repo: resolveRepoByKey(config, input.technicalScope.repo, input.workflow),
+      reason: 'technical_scope',
     };
   }
 

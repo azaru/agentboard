@@ -22,6 +22,14 @@ import { runCommand } from './executor.js';
 import { signVerificationResult } from './attestation.js';
 import { runVerification } from './verify.js';
 import { addWorktree, commitAndPushBranch, listWorktreeChanges, removeWorktree } from './worktree.js';
+import {
+  evaluateScopeGuard,
+  findTechnicalScopeInDocs,
+  resolveScopeGuardConfig,
+  technicalScopeSummary,
+  type ScopeGuardResult,
+  type TechnicalScope,
+} from './technicalScope.js';
 
 function renderCommitMessage(
   template: string,
@@ -83,12 +91,11 @@ function resolveMutationPolicy(workflowName: string, mutationPolicy?: MutationPo
   return mutationPolicy ?? (workflowName === 'clarify' ? 'artifacts_only' : 'code');
 }
 
-async function findMutationPolicyViolations(
-  worktreeDir: string,
+function findMutationPolicyViolations(
+  changes: Array<{ path: string }>,
   mutationPolicy: MutationPolicy,
-): Promise<string[]> {
+): string[] {
   if (mutationPolicy === 'code') return [];
-  const changes = await listWorktreeChanges(worktreeDir);
   const allowed = mutationPolicy === 'artifacts_only'
     ? isArtifactAllowedPath
     : isReadonlyAllowedPath;
@@ -136,6 +143,7 @@ export async function executeRun(
 
   let workflowConfigForEnv: unknown = run.workflowConfig ?? {};
   let agentProfileForEnv: unknown = run.agentProfileSnapshot ?? {};
+  let technicalScope: TechnicalScope | undefined;
   let taskTitle = taskKey;
   let workItem: Awaited<ReturnType<ApiClient['getWorkItem']>>;
   try {
@@ -148,10 +156,12 @@ export async function executeRun(
     taskTitle = task.title;
     workflowConfigForEnv = workItem.workflowConfig ?? workItem.run.workflowConfig ?? {};
     agentProfileForEnv = workItem.agentProfileSnapshot ?? workItem.run.agentProfileSnapshot ?? {};
+    technicalScope = findTechnicalScopeInDocs(workItem.contextDocs);
     const selection = selectRunnerRepo(config, {
       workflow: run.workflow,
       workflowConfig: workflowConfigForEnv,
       task,
+      technicalScope,
     });
     selectedRepo = selection.repo;
     selectedRepoReason = selection.reason;
@@ -199,6 +209,7 @@ export async function executeRun(
     for (const doc of ctx.docs) {
       writeFileSync(join(contextDir, basename(doc.name)), doc.content, 'utf8');
     }
+    const technicalScopeForMetadata = technicalScope ? technicalScopeSummary(technicalScope) : undefined;
     const runMetadata = {
       runId,
       workflow: run.workflow,
@@ -206,6 +217,7 @@ export async function executeRun(
         key: selectedRepo.key,
         reason: selectedRepoReason,
       },
+      technicalScope: technicalScopeForMetadata,
       workflowConfig: workflowConfigForEnv,
       agentProfile: agentProfileForEnv,
     };
@@ -241,6 +253,12 @@ export async function executeRun(
           return `### ${item.title}\n\n${details}\n\n${item.content}`;
         }).join('\n\n'),
       '',
+      '## Technical scope',
+      '',
+      technicalScope
+        ? JSON.stringify(technicalScopeSummary(technicalScope), null, 2)
+        : 'No technical scope provided.',
+      '',
       '## Conversation',
       '',
       comments.length === 0
@@ -264,6 +282,7 @@ export async function executeRun(
       `Run ID: ${runId}`,
       `Workflow: ${run.workflow}`,
       `Repository: ${selectedRepo.key} (${selectedRepoReason})`,
+      `Technical scope: ${technicalScope ? JSON.stringify(technicalScopeSummary(technicalScope)) : 'none'}`,
       `Workflow config: ${JSON.stringify(workflowConfigForEnv)}`,
       `Agent profile: ${JSON.stringify(agentProfileForEnv)}`,
     ];
@@ -296,6 +315,8 @@ export async function executeRun(
     AGENTBOARD_REPO_KEY: selectedRepo.key,
     AGENTBOARD_REPO_PATH: selectedRepo.path,
     AGENTBOARD_REPO_REASON: selectedRepoReason,
+    AGENTBOARD_TECHNICAL_SCOPE_FILE: technicalScope ? join(worktreeDir, '.agentboard', 'context', 'technical-scope.json') : '',
+    AGENTBOARD_TECHNICAL_SCOPE_JSON: technicalScope ? JSON.stringify(technicalScopeSummary(technicalScope)) : '',
     AGENTBOARD_COMMAND_SOURCE: executionCfg.commandSource,
     AGENTBOARD_AGENT_EXECUTOR_KEY: executionCfg.agentExecutorKey ?? '',
     AGENTBOARD_WORKFLOW_CONFIG: JSON.stringify(workflowConfigForEnv),
@@ -358,14 +379,18 @@ export async function executeRun(
   const artifacts = collectArtifacts(worktreeDir);
   const usage = collectUsage(worktreeDir);
   const mutationPolicy = resolveMutationPolicy(run.workflow, executionCfg.mutationPolicy);
+  const scopeGuardConfig = resolveScopeGuardConfig(workflowConfigForEnv);
 
   // Check for waiting-on-human file
   const waitingFile = join(worktreeDir, '.agentboard', 'waiting-on-human');
   const isWaiting = existsSync(waitingFile);
 
   let mutationViolations: string[];
+  let scopeGuardResult: ScopeGuardResult | undefined;
   try {
-    mutationViolations = await findMutationPolicyViolations(worktreeDir, mutationPolicy);
+    const worktreeChanges = await listWorktreeChanges(worktreeDir);
+    mutationViolations = findMutationPolicyViolations(worktreeChanges, mutationPolicy);
+    scopeGuardResult = evaluateScopeGuard(worktreeChanges, technicalScope, scopeGuardConfig);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     await api.finishRun(runId, {
@@ -412,6 +437,33 @@ export async function executeRun(
     return;
   }
 
+  const scopeGuardOutput = scopeGuardResult ? { scope_guard: scopeGuardResult } : {};
+  if (scopeGuardResult?.status === 'warned') {
+    console.warn(`[runner] scope guard warning for run ${runId}: ${scopeGuardResult.violations.map(v => v.path).join(', ')}`);
+  }
+  if (scopeGuardResult?.status === 'failed') {
+    await api.finishRun(runId, {
+      worker: config.worker,
+      status: 'failed',
+      error: `scope guard failed: changed paths outside technical scope: ${scopeGuardResult.violations.map(v => v.path).join(', ')}`,
+      artifacts,
+      usage,
+      output: {
+        exit_code: exitCode,
+        stdout_tail: stdoutTail,
+        stderr_tail: stderrTail,
+        truncated: result.truncated,
+        timed_out: false,
+        cancelled: false,
+        mutation_policy: mutationPolicy,
+        ...scopeGuardOutput,
+      },
+    });
+    await cleanupWorktree(selectedRepo, worktreeDir);
+    await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
+    return;
+  }
+
   if (isWaiting) {
     let question: string;
     try {
@@ -434,6 +486,7 @@ export async function executeRun(
         timed_out: false,
         cancelled: false,
         mutation_policy: mutationPolicy,
+        ...scopeGuardOutput,
       },
     });
     await cleanupWorktree(selectedRepo, worktreeDir);
@@ -480,6 +533,7 @@ export async function executeRun(
             truncated: result.truncated,
             timed_out: false,
             cancelled: false,
+            ...scopeGuardOutput,
           },
         });
         await cleanupWorktree(selectedRepo, worktreeDir);
@@ -524,6 +578,7 @@ export async function executeRun(
             timed_out: false,
             cancelled: false,
             mutation_policy: mutationPolicy,
+            ...scopeGuardOutput,
           },
         });
         await cleanupWorktree(selectedRepo, worktreeDir);
@@ -547,6 +602,7 @@ export async function executeRun(
         timed_out: false,
         cancelled: false,
         mutation_policy: mutationPolicy,
+        ...scopeGuardOutput,
         selected_repo: {
           key: selectedRepo.key,
           path: selectedRepo.path,
@@ -577,6 +633,7 @@ export async function executeRun(
         truncated: result.truncated,
         timed_out: false,
         cancelled: false,
+        ...scopeGuardOutput,
       },
     });
     await cleanupWorktree(selectedRepo, worktreeDir);

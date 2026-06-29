@@ -219,7 +219,7 @@ describe('validate()', () => {
     });
   });
 
-  it('selects repo by task metadata, workflow config, workflow mapping, then default', () => {
+  it('selects repo by task metadata, workflow config, workflow mapping, technical scope, then default', () => {
     const cfg = validate({
       ...validInput,
       repo: undefined,
@@ -228,6 +228,7 @@ describe('validate()', () => {
         { key: 'api', path: '/repos/api', workflows: ['mapped'] },
         { key: 'web', path: '/repos/web' },
         { key: 'mobile', path: '/repos/mobile' },
+        { key: 'worker', path: '/repos/worker' },
       ],
       workflows: {
         mapped: { command: 'pnpm test' },
@@ -249,6 +250,24 @@ describe('validate()', () => {
       .toMatchObject({ repo: { key: 'web' }, reason: 'workflow' });
     expect(selectRunnerRepo(cfg, { workflow: 'mapped' }))
       .toMatchObject({ repo: { key: 'api' }, reason: 'workflow' });
+    expect(selectRunnerRepo(cfg, {
+      workflow: 'mapped',
+      technicalScope: {
+        raw: {},
+        repo: 'worker',
+        components: [],
+        noGoZones: [],
+      },
+    })).toMatchObject({ repo: { key: 'api' }, reason: 'workflow' });
+    expect(selectRunnerRepo(cfg, {
+      workflow: 'fallback',
+      technicalScope: {
+        raw: {},
+        repo: 'worker',
+        components: [],
+        noGoZones: [],
+      },
+    })).toMatchObject({ repo: { key: 'worker' }, reason: 'technical_scope' });
     expect(selectRunnerRepo(cfg, { workflow: 'fallback' }))
       .toMatchObject({ repo: { key: 'api' }, reason: 'default' });
   });
