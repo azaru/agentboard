@@ -64,6 +64,127 @@ describe('task metadata validation', () => {
   });
 });
 
+describe('external transition outbox', () => {
+  it('enqueues an external transition job for internal moves of Jira tasks', async () => {
+    const now = new Date('2026-06-22T10:00:00Z');
+    const config = {
+      name: 'transition-test',
+      initialState: 'clarify-business',
+      doneState: 'done',
+      states: {
+        'clarify-business': { transitions: ['clarify-technical'] },
+        'clarify-technical': {},
+        done: {},
+      },
+    };
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [projectRow({ config, updated_at: now, created_at: now })] })
+      .mockResolvedValueOnce({ rows: [taskRow({
+        state: 'clarify-business',
+        external_provider: 'jira',
+        external_id: 'SCRUM-5',
+        created_at: now,
+        updated_at: now,
+      })] })
+      .mockResolvedValueOnce({ rows: [{ config }] })
+      .mockResolvedValueOnce({ rows: [taskRow({
+        state: 'clarify-technical',
+        external_provider: 'jira',
+        external_id: 'SCRUM-5',
+        created_at: now,
+        updated_at: now,
+      })] })
+      .mockResolvedValueOnce({ rows: [{
+        id: 'event-1',
+        occurred_at: now,
+        type: 'task.state_changed',
+        project_id: 'project-id',
+        task_id: 'task-id',
+        run_id: null,
+        actor: 'system',
+        payload: { from: 'clarify-business', to: 'clarify-technical' },
+      }] })
+      .mockResolvedValueOnce({ rows: [{
+        id: 'job-1',
+        provider: 'jira',
+        project_id: 'project-id',
+        task_id: 'task-id',
+        from_state: 'clarify-business',
+        to_state: 'clarify-technical',
+        requested_by: 'system',
+        status: 'pending',
+        attempts: 0,
+        next_attempt_at: now,
+        last_error: null,
+        created_at: now,
+        updated_at: now,
+      }] })
+      .mockResolvedValueOnce({ rows: [{
+        id: 'event-2',
+        occurred_at: now,
+        type: 'external_work.transition_queued',
+        project_id: 'project-id',
+        task_id: 'task-id',
+        run_id: null,
+        actor: 'system',
+        payload: { provider: 'jira', jobId: 'job-1' },
+      }] })
+      .mockResolvedValueOnce({ rows: [{ config }] });
+    const db = { query } as unknown as Db;
+
+    await moveProjectTask(db, 'project-id', '1', 'clarify-technical', { name: 'system', role: 'system' });
+
+    expect(query.mock.calls.some(call => String(call[0]).includes('INSERT INTO work_item_transition_jobs'))).toBe(true);
+  });
+
+  it('does not enqueue an external transition job for Jira-originated moves', async () => {
+    const now = new Date('2026-06-22T10:00:00Z');
+    const config = {
+      name: 'transition-test',
+      initialState: 'clarify-business',
+      doneState: 'done',
+      states: {
+        'clarify-business': { transitions: ['clarify-technical'] },
+        'clarify-technical': {},
+        done: {},
+      },
+    };
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [projectRow({ config, updated_at: now, created_at: now })] })
+      .mockResolvedValueOnce({ rows: [taskRow({
+        state: 'clarify-business',
+        external_provider: 'jira',
+        external_id: 'SCRUM-5',
+        created_at: now,
+        updated_at: now,
+      })] })
+      .mockResolvedValueOnce({ rows: [{ config }] })
+      .mockResolvedValueOnce({ rows: [taskRow({
+        state: 'clarify-technical',
+        external_provider: 'jira',
+        external_id: 'SCRUM-5',
+        created_at: now,
+        updated_at: now,
+      })] })
+      .mockResolvedValueOnce({ rows: [{
+        id: 'event-1',
+        occurred_at: now,
+        type: 'task.state_changed',
+        project_id: 'project-id',
+        task_id: 'task-id',
+        run_id: null,
+        actor: 'jira-adapter',
+        payload: { from: 'clarify-business', to: 'clarify-technical' },
+      }] })
+      .mockResolvedValueOnce({ rows: [{ config }] });
+    const db = { query } as unknown as Db;
+
+    await moveProjectTask(db, 'project-id', '1', 'clarify-technical', 'jira-adapter');
+
+    expect(query.mock.calls.some(call => String(call[0]).includes('INSERT INTO work_item_transition_jobs'))).toBe(false);
+  });
+});
+
 describe('claimProjectTask', () => {
   it('renews a lease for the same worker and records source', async () => {
     const now = new Date('2026-06-22T10:00:00Z');

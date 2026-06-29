@@ -10,6 +10,7 @@ import { getProject } from './projects.js';
 import { listDesignDecisions } from './designDecisions.js';
 import { enqueueSemanticMemoryIndexJob } from './semanticMemory.js';
 import { evaluatePolicyGates } from './policyGates.js';
+import { enqueueWorkItemTransitionJob } from './workItemTransitionJobs.js';
 
 type TaskRow = {
   id: string;
@@ -62,6 +63,15 @@ function isAutomationPrincipal(principal: TransitionPrincipal): boolean {
     name.startsWith('runner-') ||
     name.endsWith('-adapter') ||
     name.endsWith('-worker');
+}
+
+function shouldMirrorExternalTransition(task: Task, principal: TransitionPrincipal): boolean {
+  if (!task.externalProvider || !task.externalId) return false;
+  const actor = principal.name.trim().toLowerCase();
+  const provider = task.externalProvider.trim().toLowerCase();
+  return actor !== provider &&
+    actor !== `${provider}-adapter` &&
+    actor !== `${provider}-sync`;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -670,6 +680,16 @@ async function doMoveTask(
     actor: principal.name,
     payload: { from, to },
   });
+  if (shouldMirrorExternalTransition(task, principal)) {
+    await enqueueWorkItemTransitionJob(tx, {
+      provider: task.externalProvider!,
+      projectId: task.projectId,
+      taskId: task.id,
+      fromState: from,
+      toState: to,
+      requestedBy: principal.name,
+    });
+  }
 
   // Trigger policy
   await onStateEntered(tx, movedTask, String(event.id));

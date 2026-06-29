@@ -46,7 +46,12 @@ export async function buildServer(opts: ServerOpts) {
     requireProjectAccess,
     requireRunAccess,
   } = createAuthHelpers(pool);
-  const { processCommentMirrorJobRefs, processPublishJobRefs, processPrOpenJobRefs } = createApplicationEffects(pool);
+  const {
+    processCommentMirrorJobRefs,
+    processDueWorkItemTransitionJobs,
+    processPublishJobRefs,
+    processPrOpenJobRefs,
+  } = createApplicationEffects(pool);
   const commentAdapters = adaptersWithCapability('comments');
 
   // ---- Health ----
@@ -60,6 +65,7 @@ export async function buildServer(opts: ServerOpts) {
     requireRunAccess,
     commentAdapters,
     processCommentMirrorJobRefs,
+    processDueWorkItemTransitionJobs,
     processPublishJobRefs,
     processPrOpenJobRefs,
   });
@@ -70,6 +76,7 @@ export async function buildServer(opts: ServerOpts) {
     requireProjectAccess,
     commentAdapters,
     processCommentMirrorJobRefs,
+    processDueWorkItemTransitionJobs,
   });
 
   registerEventRoutes(fastify, { pool, auth, getAuth });

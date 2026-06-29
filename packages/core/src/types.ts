@@ -221,6 +221,28 @@ export interface PrOpenJob {
   updatedAt: Date;
 }
 
+export type WorkItemTransitionJobStatus = 'pending' | 'running' | 'succeeded' | 'failed';
+
+export interface WorkItemTransitionJob {
+  id: string;
+  provider: string;
+  projectId: string;
+  taskId: string;
+  fromState: string;
+  toState: string;
+  requestedBy: string;
+  status: WorkItemTransitionJobStatus;
+  attempts: number;
+  nextAttemptAt: Date;
+  lastError: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ClaimedWorkItemTransitionJob extends WorkItemTransitionJob {
+  task: Task;
+}
+
 export interface DocumentationDocument {
   id: string;
   projectId: string;

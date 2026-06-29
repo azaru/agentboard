@@ -311,6 +311,51 @@ describe('finishRunWorkItem clarification events', () => {
     expect(result.task.state).toBe('clarify-technical');
   });
 
+  it('adds a mirrored summary comment when clarify succeeds without questions', async () => {
+    mocks.addComment.mockResolvedValue({
+      id: 'comment-summary',
+      taskId: 'task-1',
+      author: 'runner-1',
+      body: 'Clarify completed with no blocking business questions.',
+      externalId: null,
+      createdAt: new Date('2026-06-29T10:00:00Z'),
+    });
+    mocks.enqueueCommentMirrorJobsForComment.mockResolvedValue([{ id: 'mirror-1', provider: 'jira' }]);
+    mocks.finishRun.mockResolvedValue({
+      ...run(),
+      id: 'run-current',
+      status: 'succeeded',
+      finishedAt: new Date('2026-06-29T10:00:00Z'),
+    });
+
+    const result = await finishRunWorkItem({} as never, {
+      runId: 'run-current',
+      taskKey: '1',
+      projectId: 'project-1',
+      worker: 'runner-1',
+      status: 'succeeded',
+      artifacts: [{
+        name: 'refined-spec.md',
+        content: '# Refined Spec\n\n## Business Intent\n\nOnboard a local worker.',
+      }],
+      comments: [],
+      artifactAdapters: [],
+      commentAdapters: [{ provider: 'jira', capabilities: { comments: {} } }] as never,
+    });
+
+    expect(mocks.addComment).toHaveBeenCalledWith(expect.anything(), { projectId: 'project-1', taskKey: '1' }, {
+      author: 'runner-1',
+      body: expect.stringContaining('Clarify completed with no blocking business questions.'),
+    });
+    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Onboard a local worker.');
+    expect(mocks.enqueueCommentMirrorJobsForComment).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      task: expect.objectContaining({ id: 'task-1' }),
+      author: 'runner-1',
+      body: expect.stringContaining('What I inferred:'),
+    }));
+    expect(result.commentMirrorJobs).toEqual([{ id: 'mirror-1', provider: 'jira' }]);
+  });
+
   it('does not auto-advance when the state requires human approval', async () => {
     mocks.workflowActionContextForTask.mockResolvedValueOnce({
       workflowConfig: { states: { 'clarify-business': { exit: { requires: 'human_approve', to: 'clarify-technical' } } } },

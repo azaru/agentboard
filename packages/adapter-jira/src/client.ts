@@ -25,6 +25,12 @@ interface JiraSearchPage {
   nextPageToken?: string;
 }
 
+interface JiraTransition {
+  id?: string;
+  name?: string;
+  to?: { name?: string };
+}
+
 export function credentialString(
   credentials: Record<string, unknown> | null | undefined,
   key: string
@@ -228,4 +234,68 @@ export async function createJiraIssueComment(input: {
   if (!response.ok) {
     throw new Error(`Jira comment mirror failed: ${response.status}`);
   }
+}
+
+export async function getJiraIssueStatus(input: {
+  baseUrl: string;
+  email: string;
+  apiToken: string;
+  issueKey: string;
+}): Promise<string | null> {
+  const params = new URLSearchParams({ fields: 'status' });
+  const payload = await fetchJiraJson(
+    `${normalizeAtlassianBaseUrl(input.baseUrl)}/rest/api/3/issue/${encodeURIComponent(input.issueKey)}?${params.toString()}`,
+    {
+      headers: {
+        Authorization: jiraBasicAuthHeader(input.email, input.apiToken),
+        Accept: 'application/json',
+      },
+    },
+    'jira issue'
+  ) as JiraIssue;
+  return payload.fields?.status?.name ?? null;
+}
+
+export async function transitionJiraIssueToStatus(input: {
+  baseUrl: string;
+  email: string;
+  apiToken: string;
+  issueKey: string;
+  statusName: string;
+}): Promise<'transitioned' | 'unchanged'> {
+  const current = await getJiraIssueStatus(input);
+  if (current === input.statusName) return 'unchanged';
+
+  const authHeader = jiraBasicAuthHeader(input.email, input.apiToken);
+  const transitionsPayload = await fetchJiraJson(
+    `${normalizeAtlassianBaseUrl(input.baseUrl)}/rest/api/3/issue/${encodeURIComponent(input.issueKey)}/transitions`,
+    { headers: { Authorization: authHeader, Accept: 'application/json' } },
+    'jira issue transitions'
+  ) as { transitions?: JiraTransition[] };
+  const transitions = Array.isArray(transitionsPayload.transitions)
+    ? transitionsPayload.transitions
+    : [];
+  const transition = transitions.find(candidate =>
+    candidate.to?.name === input.statusName || candidate.name === input.statusName
+  );
+  if (!transition?.id) {
+    throw new Error(`Jira issue '${input.issueKey}' has no transition to '${input.statusName}'`);
+  }
+
+  const response = await fetch(
+    `${normalizeAtlassianBaseUrl(input.baseUrl)}/rest/api/3/issue/${encodeURIComponent(input.issueKey)}/transitions`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: authHeader,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ transition: { id: transition.id } }),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(`Jira issue transition failed: ${response.status}`);
+  }
+  return 'transitioned';
 }

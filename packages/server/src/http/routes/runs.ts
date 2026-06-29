@@ -44,6 +44,7 @@ export function registerRunRoutes(
     requireRunAccess: RequireRunAccess;
     commentAdapters: CapabilityAdapter[];
     processCommentMirrorJobRefs: (refs: CommentMirrorJob[]) => Promise<void>;
+    processDueWorkItemTransitionJobs: () => Promise<void>;
     processPublishJobRefs: (
       projectId: string,
       refs: Array<{ provider: string; integrationId: string }>,
@@ -63,6 +64,7 @@ export function registerRunRoutes(
     requireRunAccess,
     commentAdapters,
     processCommentMirrorJobRefs,
+    processDueWorkItemTransitionJobs,
     processPublishJobRefs,
     processPrOpenJobRefs,
   } = input;
@@ -296,6 +298,7 @@ export function registerRunRoutes(
         prAdapters: adaptersWithCapability('pullRequests'),
       });
       await processCommentMirrorJobRefs(commentMirrorJobs);
+      await processDueWorkItemTransitionJobs();
       await processPublishJobRefs(access.projectId, publishJobs, { runId: id });
       await processPrOpenJobRefs(access.projectId, prOpenJobs, { runId: id });
       return result;

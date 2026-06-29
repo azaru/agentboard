@@ -12,6 +12,7 @@ export function startOutboxScheduler(
     | 'processDueClarificationSlaBreaches'
     | 'processDuePrOpenJobs'
     | 'processDueSemanticMemoryJobs'
+    | 'processDueWorkItemTransitionJobs'
   >,
   input: {
     intervalMs?: number;
@@ -32,6 +33,7 @@ export function startOutboxScheduler(
       await effects.processDueClarificationSlaBreaches();
       await effects.processDueCommentMirrorJobs();
       await effects.processDuePrOpenJobs();
+      await effects.processDueWorkItemTransitionJobs();
     } catch (err) {
       onError(err);
     } finally {

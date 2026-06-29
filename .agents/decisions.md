@@ -168,6 +168,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 54. Las preguntas de clarify deben ser inferidas y auditables.
     El runner renderiza el `promptTemplate` del perfil como instrucciones directas en `.agentboard/context.md`; no queda enterrado solo en el JSON de metadata. En perfiles/workflows de clarify se anade un protocolo explicito: antes de preguntar, el agente debe revisar titulo, descripcion, conversacion, docs, evidencia, codigo/contexto de repo, scope tecnico, runs previos y config; las respuestas inferibles desde documentacion o codigo cuentan como respondidas. Solo puede preguntar decisiones todavia bloqueantes, y cada pregunta debe explicar por que no se pudo inferir de la documentacion/codigo/contexto y por que bloquea. Si pregunta, debe escribir `.agentboard/waiting-on-human` y el artifact `.agentboard/artifacts/clarification-question-analysis.md` con lo revisado, hechos conocidos, respuestas inferidas, decisiones faltantes y preguntas generadas.
 
+55. Los avances internos de work items deben producir efectos externos retryable.
+    Cuando un run de clarify termina sin preguntas, AgentBoard anade un comentario al work item con lo que el agente dedujo a partir de los artifacts de clarify; ese comentario usa el flujo existente de `comment_mirror_jobs`, asi que Jira lo recibe igual que una pregunta. Cuando `moveProjectTask` cambia una tarea con `externalProvider`, core encola `work_item_transition_jobs` salvo que el actor sea el propio provider/adaptador para evitar loops. El servidor procesa ese outbox con la capability `workItems.transition`; Jira invierte `statusMap` para encontrar el status destino y ejecuta la transition API. Los fallos quedan en dead-letter/retry junto al resto de outbox issues.
+
 ## Deuda Activa
 
 - (sin deuda activa)

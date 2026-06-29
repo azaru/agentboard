@@ -20,6 +20,9 @@ describe('outbox scheduler', () => {
       processDuePrOpenJobs: vi.fn(async () => {
         calls.push('pr-open');
       }),
+      processDueWorkItemTransitionJobs: vi.fn(async () => {
+        calls.push('work-item-transition');
+      }),
     }, {
       intervalMs: 60_000,
       runImmediately: false,
@@ -28,7 +31,7 @@ describe('outbox scheduler', () => {
     await scheduler.runOnce();
     scheduler.stop();
 
-    expect(calls).toEqual(['publish', 'semantic-memory', 'clarification-sla', 'comments', 'pr-open']);
+    expect(calls).toEqual(['publish', 'semantic-memory', 'clarification-sla', 'comments', 'pr-open', 'work-item-transition']);
   });
 
   it('does not overlap runs', async () => {
@@ -50,6 +53,7 @@ describe('outbox scheduler', () => {
       processDueClarificationSlaBreaches: vi.fn(async () => {}),
       processDueCommentMirrorJobs: vi.fn(async () => {}),
       processDuePrOpenJobs: vi.fn(async () => {}),
+      processDueWorkItemTransitionJobs: vi.fn(async () => {}),
     }, {
       intervalMs: 60_000,
       runImmediately: false,

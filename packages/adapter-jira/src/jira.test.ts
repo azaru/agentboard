@@ -89,6 +89,78 @@ describe('jira catalog capability', () => {
   });
 });
 
+describe('jira outbound work item transitions', () => {
+  it('moves a Jira issue to the status mapped from the target AgentBoard state', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        fields: { status: { name: 'Business Clarify' } },
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        transitions: [
+          { id: '31', name: 'Clarify Technical', to: { name: 'Clarify Technical' } },
+        ],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    const result = await jiraAdapter.capabilities.workItems!.transition!({
+      task: {
+        id: 'task-1',
+        projectId: 'project-1',
+        key: '1',
+        title: 'Task',
+        description: '',
+        state: 'clarify-technical',
+        metadata: {},
+        externalProvider: 'jira',
+        externalId: 'SCRUM-5',
+        externalDeletedAt: null,
+        claimedBy: null,
+        leaseExpiresAt: null,
+        createdAt: new Date('2026-06-29T10:00:00Z'),
+        updatedAt: new Date('2026-06-29T10:00:00Z'),
+      },
+      from: 'clarify-business',
+      to: 'clarify-technical',
+      integration: {
+        id: 'integration-1',
+        projectId: 'project-1',
+        provider: 'jira',
+        name: 'Jira',
+        config: {
+          projectKey: 'SCRUM',
+          statusMap: {
+            'Business Clarify': 'clarify-business',
+            'Clarify Technical': 'clarify-technical',
+          },
+        },
+        credentialsRef: null,
+        hasCredentials: true,
+        enabled: true,
+        createdAt: new Date('2026-06-29T10:00:00Z'),
+        updatedAt: new Date('2026-06-29T10:00:00Z'),
+        project: {
+          id: 'project-1',
+          slug: 'tickets',
+          name: 'tickets',
+          organizationId: 'org-1',
+          config: { name: 'tickets', initialState: 'intake', doneState: 'done', states: {} },
+        },
+      },
+      credentials: { baseUrl: 'https://azaru.atlassian.net', email: 'a@b.test', apiToken: 'tok' },
+    });
+
+    expect(result).toEqual({ action: 'transitioned', externalStatus: 'Clarify Technical' });
+    expect(String(fetchMock.mock.calls[0]![0])).toContain('/rest/api/3/issue/SCRUM-5?fields=status');
+    expect(String(fetchMock.mock.calls[1]![0])).toContain('/rest/api/3/issue/SCRUM-5/transitions');
+    expect(fetchMock.mock.calls[2]![1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ transition: { id: '31' } }),
+    });
+
+    fetchMock.mockRestore();
+  });
+});
+
 // ---- Unit: ADF flattening ----
 
 describe('flattenAdf', () => {

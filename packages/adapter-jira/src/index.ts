@@ -18,6 +18,7 @@ import {
   credentialString,
   fetchJiraIssues,
   fetchJiraJson,
+  transitionJiraIssueToStatus,
   jiraBasicAuthHeader,
   listJiraProjects,
   normalizeAtlassianBaseUrl,
@@ -95,6 +96,27 @@ function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown>
     : {};
+}
+
+function jiraProjectKeyForTask(task: Task): string | null {
+  const key = task.externalId?.split('-')[0]?.trim();
+  return key || null;
+}
+
+function jiraStatusForLogicalState(config: Record<string, unknown>, state: string): string | null {
+  const stateMap = readStateMap(config, ['statusMap']);
+  const matches = Object.entries(stateMap)
+    .filter(([, logicalState]) => logicalState === state)
+    .map(([jiraStatus]) => jiraStatus);
+  if (matches.length === 1) return matches[0]!;
+  if (matches.length > 1) {
+    const ordered = ['statusOrder', 'availableStatuses']
+      .flatMap(key => Array.isArray(config[key]) ? config[key] as unknown[] : [])
+      .filter((item): item is string => typeof item === 'string');
+    const preferred = ordered.find(status => matches.includes(status));
+    if (preferred) return preferred;
+  }
+  return null;
 }
 
 export async function discoverJiraConfig(
@@ -555,6 +577,34 @@ export const jiraAdapter: CapabilityAdapter = {
     workItems: {
       externalProvider: 'jira',
       stateMapAliases: ['statusMap'],
+      selectIntegration: ({ task, integrations }) => {
+        const jiraProjectKey = jiraProjectKeyForTask(task);
+        if (!jiraProjectKey) return null;
+        return integrations.find(candidate => candidate.config['projectKey'] === jiraProjectKey) ?? null;
+      },
+      transition: async ({ task, to, integration, credentials }) => {
+        if (task.externalProvider !== 'jira' || !task.externalId) {
+          return { action: 'skipped', reason: 'task_not_jira' };
+        }
+        const targetStatus = jiraStatusForLogicalState(integration.config, to);
+        if (!targetStatus) {
+          return { action: 'skipped', reason: 'unmapped_or_ambiguous_state' };
+        }
+        const baseUrl = credentialString(credentials, 'baseUrl');
+        const email = credentialString(credentials, 'email');
+        const token = credentialString(credentials, 'apiToken');
+        if (!baseUrl || !email || !token) {
+          return { action: 'skipped', externalStatus: targetStatus, reason: 'missing_credentials' };
+        }
+        const action = await transitionJiraIssueToStatus({
+          baseUrl,
+          email,
+          apiToken: token,
+          issueKey: task.externalId,
+          statusName: targetStatus,
+        });
+        return { action, externalStatus: targetStatus };
+      },
     },
     comments: {
       canMirror: ({ task, author }) =>

@@ -37,6 +37,9 @@ export type {
   DocumentationPublishJobStatus,
   PrOpenJob,
   PrOpenJobStatus,
+  ClaimedWorkItemTransitionJob,
+  WorkItemTransitionJob,
+  WorkItemTransitionJobStatus,
   WorkflowActionRun,
   WorkflowActionStatus,
   VerificationCheck,
@@ -460,6 +463,14 @@ export {
   markPrOpenJobSucceeded,
   type PrOpenJobInput,
 } from './prOpenJobs.js';
+
+export {
+  claimWorkItemTransitionJobs,
+  enqueueWorkItemTransitionJob,
+  markWorkItemTransitionJobFailed,
+  markWorkItemTransitionJobSucceeded,
+  type WorkItemTransitionJobInput,
+} from './workItemTransitionJobs.js';
 
 export {
   resolveJiraProjectBoardMappings,

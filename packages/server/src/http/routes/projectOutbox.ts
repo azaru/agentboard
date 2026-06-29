@@ -17,6 +17,7 @@ const OUTBOX_ISSUE_KINDS: OutboxIssueKind[] = [
   'comment_mirror',
   'documentation_publish',
   'pr_open',
+  'work_item_transition',
 ];
 
 export function registerProjectOutboxRoutes(

@@ -39,6 +39,7 @@ export function registerProjectRoutes(
     requireProjectAccess: RequireProjectAccess;
     commentAdapters: CapabilityAdapter[];
     processCommentMirrorJobRefs: (refs: CommentMirrorJob[]) => Promise<void>;
+    processDueWorkItemTransitionJobs: () => Promise<void>;
   }
 ): void {
   const {
@@ -48,6 +49,7 @@ export function registerProjectRoutes(
     requireProjectAccess,
     commentAdapters,
     processCommentMirrorJobRefs,
+    processDueWorkItemTransitionJobs,
   } = input;
 
   app.get('/v1/project-templates', { preHandler: auth('project-templates:list') }, async () =>
@@ -127,6 +129,7 @@ export function registerProjectRoutes(
     requireProjectAccess,
     commentAdapters,
     processCommentMirrorJobRefs,
+    processDueWorkItemTransitionJobs,
   });
   registerProjectAgentProfileRoutes(app, { pool, auth, getAuth, requireProjectAccess });
   registerProjectDocumentationRoutes(app, { pool, auth, getAuth, requireProjectAccess });

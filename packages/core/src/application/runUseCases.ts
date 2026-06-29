@@ -65,6 +65,41 @@ function clarificationThreadId(taskId: string, workflow: string): string {
   return `${taskId}:${workflow}`;
 }
 
+function artifactContent(artifacts: AdapterArtifact[], name: string): string | null {
+  return artifacts.find(artifact => artifact.name === name)?.content ?? null;
+}
+
+function compactMarkdown(value: string, maxChars: number): string {
+  return value
+    .replace(/```[\s\S]*?```/g, '[code omitted]')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, maxChars)
+    .trim();
+}
+
+function clarifySucceededComment(artifacts: AdapterArtifact[]): string | null {
+  const technical = artifactContent(artifacts, 'tech-spec.md');
+  if (technical) {
+    return [
+      'Clarify completed with no blocking technical questions.',
+      '',
+      'What I inferred:',
+      compactMarkdown(technical, 1800),
+    ].join('\n');
+  }
+  const business = artifactContent(artifacts, 'refined-spec.md');
+  if (business) {
+    return [
+      'Clarify completed with no blocking business questions.',
+      '',
+      'What I inferred:',
+      compactMarkdown(business, 1800),
+    ].join('\n');
+  }
+  return null;
+}
+
 function autoAdvanceTarget(stateCfg: unknown): string | null {
   const state = stateCfg !== null && typeof stateCfg === 'object' && !Array.isArray(stateCfg)
     ? stateCfg as { exit?: { requires?: unknown; to?: unknown } }
@@ -402,7 +437,16 @@ export async function finishRunWorkItem(
     }
     const commentMirrorJobs: CommentMirrorJob[] = [];
     const addedComments: Array<{ id?: string; body: string }> = [];
-    for (const comment of input.comments) {
+    const commentsToAdd = [...input.comments];
+    if (
+      input.status === 'succeeded' &&
+      runBeforeFinish.workflow === 'clarify' &&
+      input.comments.length === 0
+    ) {
+      const inferredComment = clarifySucceededComment(input.artifacts);
+      if (inferredComment) commentsToAdd.push({ body: inferredComment });
+    }
+    for (const comment of commentsToAdd) {
       const added = await addComment(tx, taskRef, {
         author: input.worker,
         body: comment.body,

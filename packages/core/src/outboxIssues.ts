@@ -21,7 +21,7 @@ export const MAX_OUTBOX_ATTEMPTS = 5;
  */
 export const OUTBOX_STALE_RUNNING_INTERVAL = '15 minutes';
 
-export type OutboxIssueKind = 'comment_mirror' | 'documentation_publish' | 'pr_open';
+export type OutboxIssueKind = 'comment_mirror' | 'documentation_publish' | 'pr_open' | 'work_item_transition';
 
 export interface OutboxIssue {
   id: string;
@@ -70,9 +70,9 @@ export interface ListProjectOutboxIssuesInput {
 }
 
 /**
- * Dead-lettered outbox jobs for a project across all three retryable outboxes.
+ * Dead-lettered outbox jobs for a project across retryable post-commit effects.
  * Mirrors `listProjectMemorySyncIssues`: read-only visibility into permanent
- * post-commit failures (mirror comment, publish artifact, open PR).
+ * failures (mirror comment, publish artifact, open PR, external transition).
  */
 export async function listProjectOutboxIssues(
   db: Db,
@@ -105,6 +105,14 @@ export async function listProjectOutboxIssues(
               j.integration_id, j.task_id,
               j.attempts, j.last_error, j.created_at, j.updated_at
        FROM pr_open_jobs j
+       WHERE j.project_id = $1 AND j.status = 'failed' AND j.attempts >= $2
+
+       UNION ALL
+
+       SELECT j.id, 'work_item_transition'::text AS kind, j.project_id, j.provider,
+              NULL::uuid AS integration_id, j.task_id,
+              j.attempts, j.last_error, j.created_at, j.updated_at
+       FROM work_item_transition_jobs j
        WHERE j.project_id = $1 AND j.status = 'failed' AND j.attempts >= $2
      ) issues
      ORDER BY updated_at DESC
@@ -151,6 +159,13 @@ const RETRY_QUERY: Record<OutboxIssueKind, string> = {
        AND j.status = 'failed' AND j.attempts >= $3
      RETURNING j.id, 'pr_open'::text AS kind, j.project_id, j.provider,
                j.integration_id, j.task_id,
+               j.attempts, j.last_error, j.created_at, j.updated_at`,
+  work_item_transition: `UPDATE work_item_transition_jobs j
+     ${RESET}
+     WHERE j.id = $1 AND j.project_id = $2
+       AND j.status = 'failed' AND j.attempts >= $3
+     RETURNING j.id, 'work_item_transition'::text AS kind, j.project_id, j.provider,
+               NULL::uuid AS integration_id, j.task_id,
                j.attempts, j.last_error, j.created_at, j.updated_at`,
 };
 

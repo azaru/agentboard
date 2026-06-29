@@ -4,6 +4,7 @@ import {
   claimCommentMirrorJobs,
   claimDocumentationPublishJobs,
   claimPrOpenJobs,
+  claimWorkItemTransitionJobs,
   getDocumentationDocumentByPublishKey,
   getProjectIntegrationCredentials,
   listEnabledProjectIntegrationsByProvider,
@@ -13,6 +14,8 @@ import {
   markDocumentationPublishJobSucceeded,
   markPrOpenJobFailed,
   markPrOpenJobSucceeded,
+  markWorkItemTransitionJobFailed,
+  markWorkItemTransitionJobSucceeded,
   createEmbeddingProviderFromEnv,
   processSemanticMemoryIndexJobs,
   processClarificationSlaBreaches,
@@ -36,6 +39,7 @@ export interface PrOpenJobRef {
 
 export interface ApplicationEffects {
   processCommentMirrorJobRefs: (refs: CommentMirrorJob[]) => Promise<void>;
+  processDueWorkItemTransitionJobs: () => Promise<void>;
   processDuePublishJobs: () => Promise<void>;
   processDueClarificationSlaBreaches: () => Promise<void>;
   processDueCommentMirrorJobs: () => Promise<void>;
@@ -205,6 +209,77 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
     }
   };
 
+  const processWorkItemTransitionProvider = async (provider: string): Promise<void> => {
+    const adapter = getAdapter(provider);
+    const workItems = adapter?.capabilities.workItems;
+    if (!workItems?.transition) return;
+    const jobs = await claimWorkItemTransitionJobs(pool, provider);
+    const providerIntegrations = await listEnabledProjectIntegrationsByProvider(pool, provider);
+    for (const job of jobs) {
+      const projectIntegrations = providerIntegrations.filter(
+        integration => integration.project.id === job.projectId
+      );
+      const integration = workItems.selectIntegration
+        ? workItems.selectIntegration({ task: job.task, integrations: projectIntegrations }) ?? null
+        : projectIntegrations[0] ?? null;
+      if (!integration) {
+        await markWorkItemTransitionJobFailed(pool, job.id, 'no enabled integration for task');
+        continue;
+      }
+      const credentials = await getProjectIntegrationCredentials(pool, integration.id);
+      try {
+        const result = await workItems.transition({
+          task: job.task,
+          from: job.fromState,
+          to: job.toState,
+          integration,
+          credentials,
+          credentialsRef: integration.credentialsRef ?? null,
+        });
+        await markWorkItemTransitionJobSucceeded(pool, job.id);
+        await appendEvent(pool, {
+          type: result.action === 'transitioned'
+            ? 'external_work.transitioned'
+            : 'external_work.transition_skipped',
+          projectId: job.projectId,
+          taskId: job.taskId,
+          actor: `${provider}-adapter`,
+          payload: {
+            provider,
+            integrationId: integration.id,
+            jobId: job.id,
+            externalId: job.task.externalId,
+            from: job.fromState,
+            to: job.toState,
+            action: result.action,
+            externalStatus: result.externalStatus ?? null,
+            reason: result.reason ?? null,
+            requestedBy: job.requestedBy,
+          },
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        await markWorkItemTransitionJobFailed(pool, job.id, message);
+        await appendEvent(pool, {
+          type: 'external_work.transition_failed',
+          projectId: job.projectId,
+          taskId: job.taskId,
+          actor: `${provider}-adapter`,
+          payload: {
+            provider,
+            integrationId: integration.id,
+            jobId: job.id,
+            externalId: job.task.externalId,
+            from: job.fromState,
+            to: job.toState,
+            error: message,
+            requestedBy: job.requestedBy,
+          },
+        });
+      }
+    }
+  };
+
   const processIntegrationPrOpenJobs = async (
     provider: string,
     integrationId: string
@@ -302,6 +377,12 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
     }
   };
 
+  const processDueWorkItemTransitionJobs: ApplicationEffects['processDueWorkItemTransitionJobs'] = async () => {
+    for (const adapter of adaptersWithCapability('workItems')) {
+      await processWorkItemTransitionProvider(adapter.provider);
+    }
+  };
+
   const processDueClarificationSlaBreaches: ApplicationEffects['processDueClarificationSlaBreaches'] = async () => {
     await processClarificationSlaBreaches(pool, {
       commentAdapters: adaptersWithCapability('comments'),
@@ -322,6 +403,7 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
     processDuePublishJobs,
     processDuePrOpenJobs,
     processDueSemanticMemoryJobs,
+    processDueWorkItemTransitionJobs,
     processPublishJobRefs,
     processPrOpenJobRefs,
   };

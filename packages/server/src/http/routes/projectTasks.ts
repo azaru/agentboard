@@ -45,6 +45,7 @@ export function registerProjectTaskRoutes(
     requireProjectAccess: RequireProjectAccess;
     commentAdapters: CapabilityAdapter[];
     processCommentMirrorJobRefs: (refs: CommentMirrorJob[]) => Promise<void>;
+    processDueWorkItemTransitionJobs: () => Promise<void>;
   }
 ): void {
   const {
@@ -54,6 +55,7 @@ export function registerProjectTaskRoutes(
     requireProjectAccess,
     commentAdapters,
     processCommentMirrorJobRefs,
+    processDueWorkItemTransitionJobs,
   } = input;
 
   app.post('/v1/projects/:id/tasks', { preHandler: auth('projects:tasks:create') }, async (req, reply) => {
@@ -193,6 +195,7 @@ export function registerProjectTaskRoutes(
     const actor = { name: authInfo.name, role: authInfo.role };
     try {
       const task = await moveTaskInProject(pool, { projectId: project.id, taskKey: key, to: b.to, actor });
+      await processDueWorkItemTransitionJobs();
       return toProjectTaskDto(project, task);
     } catch (e) {
       return mapError(e, reply);

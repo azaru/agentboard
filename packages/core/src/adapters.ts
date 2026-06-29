@@ -323,6 +323,22 @@ export interface WebhookCapability {
 export interface WorkItemSourceCapability {
   externalProvider: string;
   stateMapAliases?: string[];
+  selectIntegration?(input: {
+    task: Task;
+    integrations: EnabledProjectIntegration[];
+  }): EnabledProjectIntegration | null | undefined;
+  transition?(input: {
+    task: Task;
+    from: string;
+    to: string;
+    integration: EnabledProjectIntegration;
+    credentials?: Record<string, unknown> | null;
+    credentialsRef?: string | null;
+  }): Promise<{
+    action: 'transitioned' | 'unchanged' | 'skipped';
+    externalStatus?: string;
+    reason?: string;
+  }>;
 }
 
 export interface CommentMirrorCapability {
