@@ -33,6 +33,42 @@ describe('public dashboard UI', () => {
     expect(hooks.state.dashboardLastEventId).toBe('43');
     expect(harness.fetch).toHaveBeenCalledTimes(2);
   });
+
+  it('does not open the events stream without a selected project', async () => {
+    const harness = loadPublicAppHarness();
+    const hooks = harness.context.__agentboardTestHooks;
+    hooks.state.token = 'token-1';
+    hooks.state.projects = [];
+    hooks.state.projectKey = '';
+
+    await hooks.loadEvents();
+
+    expect(harness.fetch).not.toHaveBeenCalled();
+    expect(harness.eventSources).toHaveLength(0);
+    expect(harness.elements.get('events-log')?.innerHTML).toContain('Select a project');
+  });
+
+  it('loads and streams events for the selected project only', async () => {
+    const harness = loadPublicAppHarness();
+    const hooks = harness.context.__agentboardTestHooks;
+    hooks.state.token = 'token-1';
+    hooks.state.projects = [{ id: 'project-1', slug: 'api-project', name: 'API Project' }];
+    hooks.state.projectKey = 'api-project';
+    harness.fetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => [{ id: '7', type: 'task.created', projectId: 'project-1' }],
+    } as never);
+
+    await hooks.loadEvents();
+
+    expect(harness.fetch).toHaveBeenCalledWith(
+      '/v1/events?since=0&project=project-1',
+      { headers: { Authorization: 'Bearer token-1' } },
+    );
+    expect(harness.eventSources).toHaveLength(1);
+    expect(harness.eventSources[0]?.url).toBe('/v1/events/stream?project=project-1&token=token-1&since=7');
+  });
 });
 
 type ElementStub = {
@@ -126,7 +162,7 @@ function loadPublicAppHarness() {
     readFileSync(resolve(process.cwd(), 'packages/server/public/app.js'), 'utf8'),
     context,
   );
-  return { context: context as typeof context & { __agentboardTestHooks: PublicDashboardHooks }, eventSources, fetch };
+  return { context: context as typeof context & { __agentboardTestHooks: PublicDashboardHooks }, elements, eventSources, fetch };
 }
 
 interface PublicDashboardHooks {
@@ -138,6 +174,7 @@ interface PublicDashboardHooks {
     dashboardLastEventId: string | number;
   };
   loadDashboard(withStream: boolean): Promise<void>;
+  loadEvents(): Promise<void>;
 }
 
 function getElement(elements: Map<string, ElementStub>, id: string): ElementStub {

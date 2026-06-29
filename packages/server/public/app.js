@@ -1377,6 +1377,7 @@ if (typeof window !== 'undefined') {
   window.__agentboardTestHooks = Object.assign(window.__agentboardTestHooks || {}, {
     state: state,
     loadDashboard: loadDashboard,
+    loadEvents: loadEvents,
     startDashboardStream: startDashboardStream,
   });
 }
@@ -1986,10 +1987,16 @@ async function loadEvents() {
   var log = $('events-log');
   log.innerHTML = '';
   state.lastEventId = 0;
+  var project = selectedProject();
+  if (!project) {
+    log.innerHTML = '<div class="empty-msg">Select a project to view events.</div>';
+    setSseDot('disconnected');
+    return;
+  }
+  var projectId = project.id || projectOptionValue(project);
 
-  // JSON backfill first: GET /v1/events?since=0
-  // API params: since, task, type — no project filter
-  var res = await apiFetch('/v1/events?since=0');
+  // JSON backfill first; event log is project-scoped.
+  var res = await apiFetch('/v1/events?since=0&project=' + encodeURIComponent(projectId));
   if (!res) return;
   if (res.ok) {
     var data = await res.json();
@@ -2000,15 +2007,16 @@ async function loadEvents() {
     }
   }
 
-  startEventStream();
+  startEventStream(projectId);
 }
 
-function startEventStream() {
+function startEventStream(projectId) {
   stopEventStream();
-  if (!state.token) return;
+  if (!state.token || !projectId) return;
   // EventSource cannot send headers; token passed as query param
   // server accepts ?token= for this endpoint only
-  var url = '/v1/events/stream?token=' + encodeURIComponent(state.token) +
+  var url = '/v1/events/stream?project=' + encodeURIComponent(projectId) +
+    '&token=' + encodeURIComponent(state.token) +
     '&since=' + state.lastEventId;
   var es = new EventSource(url);
   state.eventsSource = es;
