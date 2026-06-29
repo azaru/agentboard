@@ -346,6 +346,36 @@ describe('executeRun()', () => {
     }));
   });
 
+  it('falls back to failed and cleans up when reporting success is rejected', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    api.finishRun
+      .mockRejectedValueOnce(new Error('HTTP 422'))
+      .mockResolvedValueOnce(undefined);
+    mockCommandResult(0);
+
+    await executeRun(api as never, config, run);
+
+    expect(api.finishRun).toHaveBeenCalledTimes(2);
+    expect(api.finishRun).toHaveBeenNthCalledWith(1, run.id, expect.objectContaining({
+      status: 'succeeded',
+    }));
+    expect(api.finishRun).toHaveBeenNthCalledWith(2, run.id, expect.objectContaining({
+      status: 'failed',
+      error: 'runner failed to report succeeded: HTTP 422',
+      output: expect.objectContaining({
+        finish_report_failed: true,
+        attempted_status: 'succeeded',
+        finish_error: 'HTTP 422',
+      }),
+    }));
+    expect(removeWorktree).toHaveBeenCalledWith({
+      repoPath: '/repo',
+      worktreeDir: '/tmp/wt/SOFT-1-550e8400',
+    });
+    expect(api.releaseProjectTask).toHaveBeenCalledWith('project-1', 'SOFT-1', 'runner-1');
+  });
+
   it('defaults clarify workflow to artifacts_only and succeeds without commit or head', async () => {
     const { executeRun } = await loadExecuteRun();
     const api = makeApi();
@@ -432,6 +462,44 @@ describe('executeRun()', () => {
         mutation_policy: 'artifacts_only',
       }),
     }));
+  });
+
+  it('releases waiting-on-human runs when fallback finish marks them failed', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    api.finishRun
+      .mockRejectedValueOnce(new Error('HTTP 422'))
+      .mockResolvedValueOnce(undefined);
+    const clarifyRun = { ...run, workflow: 'clarify' };
+    const clarifyConfig = {
+      ...config,
+      workflows: {
+        clarify: { command: 'echo clarify', mutationPolicy: 'artifacts_only' as const },
+      },
+    };
+    mockCommandResult(1);
+    existsSync.mockImplementation((file: string) => file.endsWith('waiting-on-human'));
+    readFileSync.mockReturnValue('Which customer segment is in scope?');
+    listWorktreeChanges.mockResolvedValue([
+      { status: '??', path: '.agentboard/context.md' },
+      { status: '??', path: '.agentboard/waiting-on-human' },
+    ]);
+
+    await executeRun(api as never, clarifyConfig, clarifyRun);
+
+    expect(api.finishRun).toHaveBeenCalledTimes(2);
+    expect(api.finishRun).toHaveBeenNthCalledWith(1, run.id, expect.objectContaining({
+      status: 'waiting_on_human',
+    }));
+    expect(api.finishRun).toHaveBeenNthCalledWith(2, run.id, expect.objectContaining({
+      status: 'failed',
+      error: 'runner failed to report waiting_on_human: HTTP 422',
+    }));
+    expect(removeWorktree).toHaveBeenCalledWith({
+      repoPath: '/repo',
+      worktreeDir: '/tmp/wt/SOFT-1-550e8400',
+    });
+    expect(api.releaseProjectTask).toHaveBeenCalledWith('project-1', 'SOFT-1', 'runner-1');
   });
 
   it('selects repo per task metadata for worktree, push, command env and cleanup', async () => {

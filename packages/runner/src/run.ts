@@ -7,7 +7,7 @@ import {
 } from 'node:fs';
 import { join, basename } from 'node:path';
 
-import type { RunUsage, RunVerificationResult } from '@agentboard/api-client';
+import type { FinishRunPayload, RunUsage, RunVerificationResult } from '@agentboard/api-client';
 
 import type { ApiClient, PendingRun } from './api.js';
 import {
@@ -125,6 +125,48 @@ async function releaseRunTask(
   input: { projectId: string; taskKey: string; worker: string },
 ): Promise<void> {
   await api.releaseProjectTask(input.projectId, input.taskKey, input.worker);
+}
+
+async function releaseRunTaskBestEffort(
+  api: ApiClient,
+  input: { projectId: string; taskKey: string; worker: string },
+): Promise<void> {
+  try {
+    await releaseRunTask(api, input);
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`[runner] Failed to release task ${input.taskKey}: ${msg}`);
+  }
+}
+
+async function finishRunWithFailureFallback(
+  api: ApiClient,
+  runId: string,
+  payload: FinishRunPayload,
+): Promise<'reported' | 'fallback_failed'> {
+  try {
+    await api.finishRun(runId, payload);
+    return 'reported';
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`[runner] Failed to finish run ${runId} as ${payload.status}: ${msg}`);
+    if (payload.status === 'failed') throw err;
+
+    await api.finishRun(runId, {
+      worker: payload.worker,
+      status: 'failed',
+      error: `runner failed to report ${payload.status}: ${msg}`,
+      artifacts: payload.artifacts,
+      usage: payload.usage,
+      output: {
+        ...(typeof payload.output === 'object' && payload.output !== null ? payload.output : {}),
+        finish_report_failed: true,
+        attempted_status: payload.status,
+        finish_error: msg,
+      },
+    });
+    return 'fallback_failed';
+  }
 }
 
 export async function executeRun(
@@ -503,7 +545,7 @@ export async function executeRun(
       question = '';
     }
 
-    await api.finishRun(runId, {
+    const finishResult = await finishRunWithFailureFallback(api, runId, {
       worker: config.worker,
       status: 'waiting_on_human',
       comments: question ? [{ body: question }] : [],
@@ -523,7 +565,10 @@ export async function executeRun(
       },
     });
     await cleanupWorktree(selectedRepo, worktreeDir);
-    // waiting_on_human releases lease server-side; skip explicit release
+    if (finishResult === 'fallback_failed') {
+      await releaseRunTaskBestEffort(api, { projectId, taskKey, worker: config.worker });
+    }
+    // Successful waiting_on_human releases lease server-side; skip explicit release.
     return;
   }
 
@@ -626,7 +671,7 @@ export async function executeRun(
       }
     }
 
-    await api.finishRun(runId, {
+    await finishRunWithFailureFallback(api, runId, {
       worker: config.worker,
       status: 'succeeded',
       artifacts,
@@ -659,7 +704,7 @@ export async function executeRun(
     });
     await cleanupWorktree(selectedRepo, worktreeDir);
     // Agent itself may have called done/move; release is best-effort
-    await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
+    await releaseRunTaskBestEffort(api, { projectId, taskKey, worker: config.worker });
   } else {
     await api.finishRun(runId, {
       worker: config.worker,
