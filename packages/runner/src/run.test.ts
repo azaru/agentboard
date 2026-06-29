@@ -1318,6 +1318,45 @@ describe('executeRun()', () => {
     });
   });
 
+  it('renders direct profile prompt and clarification protocol early for clarify-capable profiles', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    api.getWorkItem.mockResolvedValueOnce({
+      run: { ...run, workflow: 'clarify' },
+      task: { key: 'SOFT-1', projectId: 'project-1', title: 'Task title', description: 'Task description' },
+      workflowConfig: {},
+      agentProfileSnapshot: {
+        key: 'technical-clarifier',
+        capability: 'clarify',
+        capabilities: ['clarify'],
+        promptTemplate: 'Clarify technical decisions. Attach tech-spec.md, acceptance.json, and technical-scope.json when clear.',
+      },
+      contextDocs: [{ name: 'product.md', content: 'Product context' }],
+      contextEvidence: [],
+      comments: [],
+      conversation: [],
+      previousRuns: [],
+    });
+    mockCommandResult(0);
+
+    await executeRun(api as never, config, { ...run, workflow: 'clarify' });
+
+    const contextWrite = writeFileSync.mock.calls.find(([file]) =>
+      String(file).endsWith('/.agentboard/context.md')
+    );
+    const contextMd = String(contextWrite?.[1]);
+    expect(contextMd).toContain('## Direct instructions');
+    expect(contextMd).toContain('Clarify technical decisions. Attach tech-spec.md, acceptance.json, and technical-scope.json when clear.');
+    expect(contextMd).toContain('## Clarification protocol');
+    expect(contextMd).toContain('Clarification question generation:');
+    expect(contextMd).toContain('write the human-facing question to `.agentboard/waiting-on-human`');
+    expect(contextMd).toContain('write `.agentboard/artifacts/clarification-question-analysis.md`');
+    expect(contextMd).toContain('known facts, inferred intent, missing blocking decisions, generated questions, and why each question is blocking');
+    expect(contextMd.indexOf('## Direct instructions')).toBeGreaterThan(-1);
+    expect(contextMd.indexOf('## Clarification protocol')).toBeGreaterThan(contextMd.indexOf('## Direct instructions'));
+    expect(contextMd.indexOf('## Context docs')).toBeGreaterThan(contextMd.indexOf('## Clarification protocol'));
+  });
+
   it('fails before invoking the agent when delivered context audit cannot be recorded', async () => {
     const { executeRun } = await loadExecuteRun();
     const api = makeApi();
@@ -1428,7 +1467,11 @@ describe('executeRun()', () => {
       run,
       task: { key: 'SOFT-1', projectId: 'project-1', title: 'Task title', description: 'Task description' },
       workflowConfig: { resume_from: 'previous-run' },
-      agentProfileSnapshot: { key: 'codex-cli', executorKey: 'codex-cli' },
+      agentProfileSnapshot: {
+        key: 'codex-cli',
+        executorKey: 'codex-cli',
+        promptTemplate: 'Use the AgentBoard context file as the source of truth, make the requested code change in the worktree, write artifacts under .agentboard/artifacts, and leave verification to the runner.',
+      },
       contextDocs: [{
         name: 'product.md',
         content: 'Stable product context',
@@ -1461,6 +1504,8 @@ describe('executeRun()', () => {
       String(file).endsWith('/.agentboard/context.md')
     );
     const contextMd = String(contextWrite?.[1]);
+    const directInstructionsIndex = contextMd.indexOf('## Direct instructions');
+    const directPromptIndex = contextMd.indexOf('Use the AgentBoard context file as the source of truth');
     const docsIndex = contextMd.indexOf('## Context docs');
     const docContentIndex = contextMd.indexOf('Stable product context');
     const evidenceIndex = contextMd.indexOf('## Context evidence');
@@ -1470,9 +1515,12 @@ describe('executeRun()', () => {
     const metadataIndex = contextMd.indexOf('## Run metadata');
     const runIdIndex = contextMd.indexOf(`Run ID: ${run.id}`);
     const workflowConfigIndex = contextMd.indexOf('Workflow config: {"resume_from":"previous-run"}');
-    const agentProfileIndex = contextMd.indexOf('Agent profile: {"key":"codex-cli","executorKey":"codex-cli"}');
+    const agentProfileIndex = contextMd.indexOf('Agent profile: {"key":"codex-cli","executorKey":"codex-cli","promptTemplate":"Use the AgentBoard context file as the source of truth, make the requested code change in the worktree, write artifacts under .agentboard/artifacts, and leave verification to the runner."}');
 
+    expect(directInstructionsIndex).toBeGreaterThan(-1);
+    expect(directPromptIndex).toBeGreaterThan(directInstructionsIndex);
     expect(docsIndex).toBeGreaterThan(-1);
+    expect(docsIndex).toBeGreaterThan(directPromptIndex);
     expect(docContentIndex).toBeGreaterThan(docsIndex);
     expect(evidenceIndex).toBeGreaterThan(docContentIndex);
     expect(evidenceContentIndex).toBeGreaterThan(evidenceIndex);
@@ -1482,6 +1530,7 @@ describe('executeRun()', () => {
     expect(runIdIndex).toBeGreaterThan(metadataIndex);
     expect(workflowConfigIndex).toBeGreaterThan(metadataIndex);
     expect(agentProfileIndex).toBeGreaterThan(metadataIndex);
+    expect(contextMd).not.toContain('## Clarification protocol');
     expect(contextMd.indexOf('Run ID:')).toBeGreaterThan(evidenceIndex);
     expect(contextMd.indexOf('Workflow config:')).toBeGreaterThan(evidenceIndex);
     expect(contextMd.indexOf('Agent profile:')).toBeGreaterThan(evidenceIndex);
@@ -1498,7 +1547,11 @@ describe('executeRun()', () => {
         reason: 'default',
       },
       workflowConfig: { resume_from: 'previous-run' },
-      agentProfile: { key: 'codex-cli', executorKey: 'codex-cli' },
+      agentProfile: {
+        key: 'codex-cli',
+        executorKey: 'codex-cli',
+        promptTemplate: 'Use the AgentBoard context file as the source of truth, make the requested code change in the worktree, write artifacts under .agentboard/artifacts, and leave verification to the runner.',
+      },
     });
   });
 

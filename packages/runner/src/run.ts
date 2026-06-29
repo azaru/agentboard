@@ -49,6 +49,31 @@ function renderCommitMessage(
     .replace(/\{workflow\}/g, vars.workflow);
 }
 
+function profilePromptTemplate(agentProfile: unknown): string | undefined {
+  if (!agentProfile || typeof agentProfile !== 'object') return undefined;
+  const promptTemplate = (agentProfile as { promptTemplate?: unknown }).promptTemplate;
+  return typeof promptTemplate === 'string' && promptTemplate.trim() ? promptTemplate.trim() : undefined;
+}
+
+function isClarifyCapableRun(workflow: string, agentProfile: unknown): boolean {
+  if (workflow === 'clarify') return true;
+  if (!agentProfile || typeof agentProfile !== 'object') return false;
+  const typed = agentProfile as { capability?: unknown; capabilities?: unknown };
+  if (typed.capability === 'clarify') return true;
+  return Array.isArray(typed.capabilities) && typed.capabilities.includes('clarify');
+}
+
+function renderClarificationProtocol(): string {
+  return [
+    'Clarification question generation:',
+    '1. Infer everything you can from the task title, description, conversation, context docs, context evidence, repo context, technical scope, previous runs, workflow config, and agent profile before asking questions.',
+    '2. Ask only blocking questions. Do not ask for information that is already knowable or can be reasonably inferred from the provided context and repository.',
+    '3. When blocked, write the human-facing question to `.agentboard/waiting-on-human` and also write `.agentboard/artifacts/clarification-question-analysis.md`.',
+    '4. The clarification audit artifact must include: known facts, inferred intent, missing blocking decisions, generated questions, and why each question is blocking.',
+    '5. If the task is clear enough to proceed, do not ask questions. Produce the expected clarify artifact for this workflow/profile and succeed.',
+  ].join('\n');
+}
+
 function collectArtifacts(worktreeDir: string): Array<{ name: string; content: string; mimeType?: string }> {
   const artifactsDir = join(worktreeDir, '.agentboard', 'artifacts');
   if (!existsSync(artifactsDir)) return [];
@@ -285,10 +310,20 @@ export async function executeRun(
     );
 
     // Keep stable context first so resumes preserve the longest useful prompt prefix.
+    const promptTemplate = profilePromptTemplate(agentProfileForEnv);
+    const clarifyCapableRun = isClarifyCapableRun(run.workflow, agentProfileForEnv);
     const contextMdLines: string[] = [
       `# ${task.title}`,
       '',
       task.description,
+      '',
+      '## Direct instructions',
+      '',
+      promptTemplate ?? 'No direct profile prompt provided.',
+      '',
+      clarifyCapableRun
+        ? `## Clarification protocol\n\n${renderClarificationProtocol()}`
+        : undefined,
       '',
       '## Context docs',
       '',
@@ -348,7 +383,7 @@ export async function executeRun(
       `Repo context hash: ${repoContextHashForOutput ?? 'none'}`,
       `Workflow config: ${JSON.stringify(workflowConfigForEnv)}`,
       `Agent profile: ${JSON.stringify(agentProfileForEnv)}`,
-    ];
+    ].filter((line): line is string => line !== undefined);
     const contextMdContent = contextMdLines.join('\n\n');
     contextMdPath = join(worktreeDir, '.agentboard', 'context.md');
     writeFileSync(contextMdPath, contextMdContent, 'utf8');
