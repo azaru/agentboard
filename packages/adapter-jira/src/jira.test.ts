@@ -159,6 +159,74 @@ describe('jira outbound work item transitions', () => {
 
     fetchMock.mockRestore();
   });
+
+  it('matches Jira transition status names case-insensitively', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        fields: { status: { name: 'Clarify Technical' } },
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        transitions: [
+          { id: '41', name: 'ready to develop', to: { name: 'ready to develop' } },
+        ],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    const result = await jiraAdapter.capabilities.workItems!.transition!({
+      task: {
+        id: 'task-1',
+        projectId: 'project-1',
+        key: '1',
+        title: 'Task',
+        description: '',
+        state: 'ready-to-develop',
+        metadata: {},
+        externalProvider: 'jira',
+        externalId: 'SCRUM-5',
+        externalDeletedAt: null,
+        claimedBy: null,
+        leaseExpiresAt: null,
+        createdAt: new Date('2026-06-29T10:00:00Z'),
+        updatedAt: new Date('2026-06-29T10:00:00Z'),
+      },
+      from: 'clarify-technical',
+      to: 'ready-to-develop',
+      integration: {
+        id: 'integration-1',
+        projectId: 'project-1',
+        provider: 'jira',
+        name: 'Jira',
+        config: {
+          projectKey: 'SCRUM',
+          statusMap: {
+            'Clarify Technical': 'clarify-technical',
+            'Ready to develop': 'ready-to-develop',
+          },
+        },
+        credentialsRef: null,
+        hasCredentials: true,
+        enabled: true,
+        createdAt: new Date('2026-06-29T10:00:00Z'),
+        updatedAt: new Date('2026-06-29T10:00:00Z'),
+        project: {
+          id: 'project-1',
+          slug: 'tickets',
+          name: 'tickets',
+          organizationId: 'org-1',
+          config: { name: 'tickets', initialState: 'intake', doneState: 'done', states: {} },
+        },
+      },
+      credentials: { baseUrl: 'https://azaru.atlassian.net', email: 'a@b.test', apiToken: 'tok' },
+    });
+
+    expect(result).toEqual({ action: 'transitioned', externalStatus: 'Ready to develop' });
+    expect(fetchMock.mock.calls[2]![1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ transition: { id: '41' } }),
+    });
+
+    fetchMock.mockRestore();
+  });
 });
 
 // ---- Unit: ADF flattening ----

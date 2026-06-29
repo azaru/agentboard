@@ -256,6 +256,10 @@ export async function getJiraIssueStatus(input: {
   return payload.fields?.status?.name ?? null;
 }
 
+function comparableJiraStatusName(value: string | null | undefined): string {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 export async function transitionJiraIssueToStatus(input: {
   baseUrl: string;
   email: string;
@@ -264,7 +268,8 @@ export async function transitionJiraIssueToStatus(input: {
   statusName: string;
 }): Promise<'transitioned' | 'unchanged'> {
   const current = await getJiraIssueStatus(input);
-  if (current === input.statusName) return 'unchanged';
+  const targetStatus = comparableJiraStatusName(input.statusName);
+  if (comparableJiraStatusName(current) === targetStatus) return 'unchanged';
 
   const authHeader = jiraBasicAuthHeader(input.email, input.apiToken);
   const transitionsPayload = await fetchJiraJson(
@@ -276,7 +281,8 @@ export async function transitionJiraIssueToStatus(input: {
     ? transitionsPayload.transitions
     : [];
   const transition = transitions.find(candidate =>
-    candidate.to?.name === input.statusName || candidate.name === input.statusName
+    comparableJiraStatusName(candidate.to?.name) === targetStatus ||
+    comparableJiraStatusName(candidate.name) === targetStatus
   );
   if (!transition?.id) {
     throw new Error(`Jira issue '${input.issueKey}' has no transition to '${input.statusName}'`);

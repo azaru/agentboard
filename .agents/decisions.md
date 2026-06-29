@@ -174,6 +174,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 56. Reclamar una cola puede iniciar el trabajo mediante `claim_to`.
     `on_enter.mode: queue` puede declarar `claimTo`/`claim_to`; cuando `claimProjectTask` o `claimNextProjectTask` reclaman una tarea en ese estado, core aplica el cambio de estado en la misma transaccion que el lease, valida las transiciones/gates normales, emite `task.state_changed` con `reason: claim`, dispara `on_enter` del destino y encola `work_item_transition_jobs` si el work item esta espejado. En `software-team`, `ready-to-develop.on_enter.claim_to = in-progress`: clarify tecnico deja la tarea lista para desarrollo, y reclamarla es lo que la mueve a implementacion activa.
 
+57. Las transiciones externas `skipped` no son exito operativo.
+    Un `work_item_transition_job` solo se marca `succeeded` cuando el adapter devuelve `transitioned` o `unchanged`. Si devuelve `skipped` (por ejemplo mapping ambiguo/inexistente), el job queda `failed` con retry para que aparezca como outbox issue y no simule que Jira/GitHub se movio. Jira compara nombres de status/transiciones de forma case-insensitive y normalizando espacios, porque Jira puede devolver `ready to develop` aunque AgentBoard tenga `Ready to develop` en el mapping.
+
 ## Deuda Activa
 
 - (sin deuda activa)

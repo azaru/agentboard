@@ -236,7 +236,12 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
           credentials,
           credentialsRef: integration.credentialsRef ?? null,
         });
-        await markWorkItemTransitionJobSucceeded(pool, job.id);
+        if (result.action === 'skipped') {
+          const reason = result.reason ?? 'transition_skipped';
+          await markWorkItemTransitionJobFailed(pool, job.id, reason);
+        } else {
+          await markWorkItemTransitionJobSucceeded(pool, job.id);
+        }
         await appendEvent(pool, {
           type: result.action === 'transitioned'
             ? 'external_work.transitioned'
