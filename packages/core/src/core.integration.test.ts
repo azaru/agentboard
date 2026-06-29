@@ -13,7 +13,7 @@ import { createPool, migrate, parseConfig,
   enqueuePrOpenJob, claimPrOpenJobs, markPrOpenJobSucceeded,
   listProjectOutboxIssues, retryProjectOutboxIssue,
   createProjectWithIntegrations,
-  finishRunWorkItem, listWorkflowActionRuns,
+  finishRunWorkItem, getRunContextEvidenceSnapshot, getRunWorkItem, listEvents, listWorkflowActionRuns,
   createDesignDecision, getDesignDecision, listDesignDecisions, updateDesignDecision,
   ConflictError, InvalidTransitionError, NotFoundError, ValidationError } from './index.js';
 import type pg from 'pg';
@@ -1362,6 +1362,118 @@ ${actions}
     expect(resumeRun!.status).toBe('pending');
     // workflow_config should include resume_from
     expect((resumeRun!.workflowConfig as Record<string, unknown>)?.['resume_from']).toBe(run!.id);
+  });
+
+  it('clarify resume reuses context evidence snapshot when only comments changed', async () => {
+    const task = await createTaskForProject(pool, 'test-project', { title: 'Resume cache task', state: 'backlog' });
+    await attachContext(pool, taskRef(task), {
+      name: 'requirements.md',
+      content: 'Stable requirement context',
+      createdBy: 'alice',
+    });
+    const run = await createRun(pool, {
+      projectId: task.projectId,
+      taskKey: task.key,
+      workflow: 'clarify',
+      workflowConfig: {},
+    });
+    expect(run).not.toBeNull();
+
+    await getRunWorkItem(pool, {
+      runId: run!.id,
+      taskKey: task.key,
+      projectId: task.projectId,
+      actor: 'runner-1',
+      contextAdapters: [],
+    });
+    const originalSnapshot = await getRunContextEvidenceSnapshot(pool, run!.id);
+    expect(originalSnapshot?.metadata['stableContextHash']).toEqual(expect.any(String));
+
+    await pool.query(`UPDATE runs SET status = 'waiting_on_human' WHERE id = $1`, [run!.id]);
+    await addComment(pool, taskRef(task), {
+      author: 'human-user',
+      body: 'Here is my answer',
+      externalId: 'jira-comment-resume-cache-1',
+    });
+
+    const runs = await listRuns(pool, taskRef(task));
+    const resumeRun = runs.find(candidate => candidate.id !== run!.id);
+    expect(resumeRun).toBeDefined();
+    const workItem = await getRunWorkItem(pool, {
+      runId: resumeRun!.id,
+      taskKey: task.key,
+      projectId: task.projectId,
+      actor: 'runner-1',
+      contextAdapters: [],
+    });
+
+    const resumeSnapshot = await getRunContextEvidenceSnapshot(pool, resumeRun!.id);
+    expect(resumeSnapshot?.metadata['reusedFromRunId']).toBe(run!.id);
+    expect(resumeSnapshot?.metadata['stableContextHash']).toBe(originalSnapshot?.metadata['stableContextHash']);
+    expect(resumeSnapshot?.evidence).toEqual(originalSnapshot?.evidence);
+    expect(workItem.comments.some(comment => comment.body === 'Here is my answer')).toBe(true);
+  });
+
+  it('clarify resume invalidates context evidence snapshot when stable context changes', async () => {
+    const task = await createTaskForProject(pool, 'test-project', { title: 'Resume invalidation task', state: 'backlog' });
+    await attachContext(pool, taskRef(task), {
+      name: 'requirements.md',
+      content: 'Stable requirement context v1',
+      createdBy: 'alice',
+    });
+    const run = await createRun(pool, {
+      projectId: task.projectId,
+      taskKey: task.key,
+      workflow: 'clarify',
+      workflowConfig: {},
+    });
+    expect(run).not.toBeNull();
+
+    await getRunWorkItem(pool, {
+      runId: run!.id,
+      taskKey: task.key,
+      projectId: task.projectId,
+      actor: 'runner-1',
+      contextAdapters: [],
+    });
+    const originalSnapshot = await getRunContextEvidenceSnapshot(pool, run!.id);
+    expect(originalSnapshot?.metadata['stableContextHash']).toEqual(expect.any(String));
+
+    await pool.query(`UPDATE runs SET status = 'waiting_on_human' WHERE id = $1`, [run!.id]);
+    await attachContext(pool, taskRef(task), {
+      name: 'requirements.md',
+      content: 'Stable requirement context v2',
+      createdBy: 'alice',
+    });
+    await addComment(pool, taskRef(task), {
+      author: 'human-user',
+      body: 'Here is my answer after context changed',
+      externalId: 'jira-comment-resume-cache-2',
+    });
+
+    const runs = await listRuns(pool, taskRef(task));
+    const resumeRun = runs.find(candidate => candidate.id !== run!.id);
+    expect(resumeRun).toBeDefined();
+    await getRunWorkItem(pool, {
+      runId: resumeRun!.id,
+      taskKey: task.key,
+      projectId: task.projectId,
+      actor: 'runner-1',
+      contextAdapters: [],
+    });
+
+    const resumeSnapshot = await getRunContextEvidenceSnapshot(pool, resumeRun!.id);
+    expect(resumeSnapshot?.metadata['reusedFromRunId']).toBeUndefined();
+    expect(resumeSnapshot?.metadata['stableContextHash']).not.toBe(originalSnapshot?.metadata['stableContextHash']);
+    const invalidationEvents = await listEvents(pool, {
+      projectId: task.projectId,
+      taskKey: task.key,
+      type: 'context.resume_cache_invalidated',
+    });
+    expect(invalidationEvents.at(-1)?.payload).toMatchObject({
+      resumeFrom: run!.id,
+      reason: 'stable_context_changed',
+    });
   });
 
   // ---- releaseProjectTask ownership: non-owner cannot release another worker's lease ----

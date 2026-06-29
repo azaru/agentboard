@@ -9,16 +9,6 @@ concreto y al riesgo de producto.
 numero de entrada == numero de plan en `.agents/tech_debt_tasks/NNN-*.md`. La
 banda Pn y las dependencias estan en cada titulo y en `## Bandas de prioridad`.
 
-## 006 — Clarify resume con contexto estable y cacheable  · P2 (006a) / P4 (006b)
-
-El runner re-renderiza `context.md` con los bloques VOLATILES primero
-(`run.ts:165-176`) e invalida el prefijo; el resume re-selecciona evidencia (#36) en
-vez de reutilizar el snapshot anterior.
-- Matiz: AgentBoard es BYO-agent; el cache de prompt lo gestiona el agente del
-  cliente. Lo controlable es el orden del archivo + reuso de snapshot (006a barato);
-  la particion/bundle (006b) es beneficio incierto.
-- Plan: `tech_debt_tasks/006-clarify-resume-cache-stability.md`.
-
 ## 007 — Metadata persistente para routing por tarea  · P3 · habilita 011/009
 
 `selectRunnerRepo` prioriza `repoKeyFromTask` -> `task.metadata`, pero ni el tipo
@@ -71,8 +61,7 @@ front/back/infra a la vez sin worktrees mutables de todos.
 ## Bandas de prioridad
 
 ```text
-P2  Loop de clarify correcto (rebanadas baratas, sin tablas)
-    006a reordenar context.md + reuse de snapshot
+P2  Loop de clarify correcto (sin deuda activa)
 
 P3  Estructura de spec (incremental, project-scoped)
     007  tasks.metadata jsonb
@@ -137,6 +126,16 @@ antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
   `commentAuthor`, `correlation`). 005b (`replyToken`) sigue diferido por fragil.
   Ver `packages/core/src/policy.ts`, `packages/core/src/comments.ts` y
   `packages/core/src/policy.test.ts`.
+- ~~Clarify resume con contexto estable y cacheable (006a)~~ - resuelto.
+  El runner escribe `context.md` con docs/evidence estables antes de conversacion,
+  runs previos y metadata volatil; tambien guarda la metadata volatil en
+  `.agentboard/run.json`. Core calcula `stableContextHash` sin comentarios ni
+  `resume_from`; un run de resume reutiliza la evidencia/documentacion del snapshot
+  anterior cuando el hash coincide y crea snapshot propio con `reusedFromRunId`.
+  Si el hash cambia o falta snapshot previo, emite `context.resume_cache_invalidated`
+  y vuelve a gather/select. 006b (bundle/particion stable/thread/delta) sigue
+  diferido. Ver `packages/core/src/application/runUseCases.ts`,
+  `packages/core/src/runContextStableHash.ts` y `packages/runner/src/run.ts`.
 - ~~El outbox tiene dead-letters invisibles~~ - resuelto. Los tres outboxes
   comparten `MAX_OUTBOX_ATTEMPTS` (`core/src/outboxIssues.ts`); los dead-letters se
   exponen via `GET /v1/projects/:id/outbox-issues` y se reintentan con

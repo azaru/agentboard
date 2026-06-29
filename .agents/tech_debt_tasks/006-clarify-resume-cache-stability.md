@@ -1,5 +1,25 @@
 # 006 - Clarify resume con contexto estable y cacheable
 
+Estado: resuelta para 006a. 006b (particion stable/thread/delta) queda diferido.
+
+Evidencia:
+- `context.md` se renderiza con titulo/descripcion, context docs y context evidence
+  antes de conversacion, runs previos y metadata volatil.
+- La metadata volatil tambien se escribe en `.agentboard/run.json`; `context.md`
+  sigue siendo `AGENTBOARD_CONTEXT_FILE`.
+- `stableContextHash` ignora comentarios y `workflow_config.resume_from`, pero
+  incluye task estable, context docs, source keys, decision areas, workflow config
+  estable, agent profile y estado de docs/decisiones/sync.
+- `getRunWorkItem` reutiliza evidencia/documentacion del snapshot previo cuando
+  `resume_from` apunta a un run con el mismo `stableContextHash`, y crea snapshot
+  del run actual con `reusedFromRunId`.
+- Si el snapshot previo falta o el hash cambia, se emite
+  `context.resume_cache_invalidated` y se hace gather/select normal.
+- Tests ejecutados: `npx tsc -p tsconfig.json --noEmit`,
+  `npx vitest run packages/core/src/runContextStableHash.test.ts packages/core/src/application/runUseCases.test.ts packages/runner/src/run.test.ts packages/core/src/core.integration.test.ts`,
+  `pnpm build`, `pnpm test:unit`. La integration de core se ejecuto pero salto por
+  falta de `DATABASE_URL`; quedaron regresiones para reuse e invalidacion real.
+
 ## Problema
 
 El resume de un `clarify` crea un run nuevo con `workflow_config.resume_from`, pero
@@ -67,4 +87,3 @@ Solo si 006a demuestra ser insuficiente con un agente real:
 - Dos resumes con solo comentarios nuevos producen el mismo `stableContextHash` y
   reutilizan el snapshot anterior.
 - Los tests cubren reuse e invalidacion.
-</content>

@@ -359,6 +359,7 @@ describe('executeRun()', () => {
     mockCommandResult(0);
     listWorktreeChanges.mockResolvedValue([
       { status: '??', path: '.agentboard/context.md' },
+      { status: '??', path: '.agentboard/run.json' },
       { status: '??', path: '.agentboard/artifacts/refined-spec.md' },
       { status: '??', path: '.agentboard/usage.json' },
     ]);
@@ -937,6 +938,87 @@ describe('executeRun()', () => {
     expect(contextWrite?.[1]).toContain('### SOFT-2: Prior task');
     expect(contextWrite?.[1]).toContain('Source: similar_tasks');
     expect(contextWrite?.[1]).toContain('Prior implementation notes');
+  });
+
+  it('writes stable context before volatile run metadata and mirrors metadata to run.json', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    api.getWorkItem.mockResolvedValueOnce({
+      run,
+      task: { key: 'SOFT-1', projectId: 'project-1', title: 'Task title', description: 'Task description' },
+      workflowConfig: { resume_from: 'previous-run' },
+      agentProfileSnapshot: { key: 'codex-cli', executorKey: 'codex-cli' },
+      contextDocs: [{
+        name: 'product.md',
+        content: 'Stable product context',
+      }],
+      contextEvidence: [{
+        sourceKey: 'decisions',
+        provider: 'agentboard-context',
+        kind: 'decision',
+        title: 'ADR-1',
+        content: 'Stable decision evidence',
+      }],
+      comments: [{
+        createdAt: '2026-06-29T10:00:00.000Z',
+        author: 'user',
+        body: 'New resume comment',
+      }],
+      conversation: [],
+      previousRuns: [{
+        createdAt: '2026-06-29T09:00:00.000Z',
+        workflow: 'clarify',
+        status: 'waiting_on_human',
+        worker: 'runner-1',
+      }],
+    });
+    mockCommandResult(0);
+
+    await executeRun(api as never, config, run);
+
+    const contextWrite = writeFileSync.mock.calls.find(([file]) =>
+      String(file).endsWith('/.agentboard/context.md')
+    );
+    const contextMd = String(contextWrite?.[1]);
+    const docsIndex = contextMd.indexOf('## Context docs');
+    const docContentIndex = contextMd.indexOf('Stable product context');
+    const evidenceIndex = contextMd.indexOf('## Context evidence');
+    const evidenceContentIndex = contextMd.indexOf('Stable decision evidence');
+    const conversationIndex = contextMd.indexOf('## Conversation');
+    const previousRunsIndex = contextMd.indexOf('## Previous runs');
+    const metadataIndex = contextMd.indexOf('## Run metadata');
+    const runIdIndex = contextMd.indexOf(`Run ID: ${run.id}`);
+    const workflowConfigIndex = contextMd.indexOf('Workflow config: {"resume_from":"previous-run"}');
+    const agentProfileIndex = contextMd.indexOf('Agent profile: {"key":"codex-cli","executorKey":"codex-cli"}');
+
+    expect(docsIndex).toBeGreaterThan(-1);
+    expect(docContentIndex).toBeGreaterThan(docsIndex);
+    expect(evidenceIndex).toBeGreaterThan(docContentIndex);
+    expect(evidenceContentIndex).toBeGreaterThan(evidenceIndex);
+    expect(conversationIndex).toBeGreaterThan(evidenceContentIndex);
+    expect(previousRunsIndex).toBeGreaterThan(conversationIndex);
+    expect(metadataIndex).toBeGreaterThan(previousRunsIndex);
+    expect(runIdIndex).toBeGreaterThan(metadataIndex);
+    expect(workflowConfigIndex).toBeGreaterThan(metadataIndex);
+    expect(agentProfileIndex).toBeGreaterThan(metadataIndex);
+    expect(contextMd.indexOf('Run ID:')).toBeGreaterThan(evidenceIndex);
+    expect(contextMd.indexOf('Workflow config:')).toBeGreaterThan(evidenceIndex);
+    expect(contextMd.indexOf('Agent profile:')).toBeGreaterThan(evidenceIndex);
+
+    const runMetadataWrite = writeFileSync.mock.calls.find(([file]) =>
+      String(file).endsWith('/.agentboard/run.json')
+    );
+    expect(runMetadataWrite?.[2]).toBe('utf8');
+    expect(JSON.parse(String(runMetadataWrite?.[1]))).toEqual({
+      runId: run.id,
+      workflow: 'implement',
+      repository: {
+        key: 'default',
+        reason: 'default',
+      },
+      workflowConfig: { resume_from: 'previous-run' },
+      agentProfile: { key: 'codex-cli', executorKey: 'codex-cli' },
+    });
   });
 
   it('removes worktree after reporting waiting_on_human', async () => {

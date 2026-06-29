@@ -63,6 +63,7 @@ function collectUsage(worktreeDir: string): RunUsage | undefined {
 
 function isRunnerManagedPath(path: string): boolean {
   return path === '.agentboard/context.md' ||
+    path === '.agentboard/run.json' ||
     path.startsWith('.agentboard/context/');
 }
 
@@ -198,37 +199,27 @@ export async function executeRun(
     for (const doc of ctx.docs) {
       writeFileSync(join(contextDir, basename(doc.name)), doc.content, 'utf8');
     }
-    // Write context.md — task title, description, then all docs (per runner.md step 5)
+    const runMetadata = {
+      runId,
+      workflow: run.workflow,
+      repository: {
+        key: selectedRepo.key,
+        reason: selectedRepoReason,
+      },
+      workflowConfig: workflowConfigForEnv,
+      agentProfile: agentProfileForEnv,
+    };
+    writeFileSync(
+      join(worktreeDir, '.agentboard', 'run.json'),
+      `${JSON.stringify(runMetadata, null, 2)}\n`,
+      'utf8',
+    );
+
+    // Keep stable context first so resumes preserve the longest useful prompt prefix.
     const contextMdLines: string[] = [
       `# ${task.title}`,
       '',
       task.description,
-      '',
-      '## Current workflow run',
-      '',
-      `Run: ${runId}`,
-      `Workflow: ${run.workflow}`,
-      `Repository: ${selectedRepo.key} (${selectedRepoReason})`,
-      `Workflow config: ${JSON.stringify(workflowConfigForEnv)}`,
-      `Agent profile: ${JSON.stringify(agentProfileForEnv)}`,
-      '',
-      '## Conversation',
-      '',
-      comments.length === 0
-        ? 'No comments yet.'
-        : comments.map((comment) => {
-          const external = comment.externalId ? ` external:${comment.externalId}` : '';
-          return `- ${comment.createdAt} ${comment.author}${external}: ${comment.body}`;
-        }).join('\n'),
-      '',
-      '## Previous runs',
-      '',
-      workItem.previousRuns.length === 0
-        ? 'No previous runs.'
-        : workItem.previousRuns.map((taskRun) => (
-          `- ${taskRun.createdAt} ${taskRun.workflow} ${taskRun.status} worker:${taskRun.worker ?? ''}` +
-          (taskRun.error ? ` error:${taskRun.error}` : '')
-        )).join('\n'),
       '',
       '## Context docs',
       '',
@@ -249,6 +240,32 @@ export async function executeRun(
           ].filter(Boolean).join('\n');
           return `### ${item.title}\n\n${details}\n\n${item.content}`;
         }).join('\n\n'),
+      '',
+      '## Conversation',
+      '',
+      comments.length === 0
+        ? 'No comments yet.'
+        : comments.map((comment) => {
+          const external = comment.externalId ? ` external:${comment.externalId}` : '';
+          return `- ${comment.createdAt} ${comment.author}${external}: ${comment.body}`;
+        }).join('\n'),
+      '',
+      '## Previous runs',
+      '',
+      workItem.previousRuns.length === 0
+        ? 'No previous runs.'
+        : workItem.previousRuns.map((taskRun) => (
+          `- ${taskRun.createdAt} ${taskRun.workflow} ${taskRun.status} worker:${taskRun.worker ?? ''}` +
+          (taskRun.error ? ` error:${taskRun.error}` : '')
+        )).join('\n'),
+      '',
+      '## Run metadata',
+      '',
+      `Run ID: ${runId}`,
+      `Workflow: ${run.workflow}`,
+      `Repository: ${selectedRepo.key} (${selectedRepoReason})`,
+      `Workflow config: ${JSON.stringify(workflowConfigForEnv)}`,
+      `Agent profile: ${JSON.stringify(agentProfileForEnv)}`,
     ];
     const contextMdContent = contextMdLines.join('\n\n');
     contextMdPath = join(worktreeDir, '.agentboard', 'context.md');

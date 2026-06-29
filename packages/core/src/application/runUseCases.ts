@@ -9,6 +9,10 @@ import {
   createRunContextEvidenceSnapshot,
   getRunContextEvidenceSnapshot,
 } from '../runContextEvidenceSnapshots.js';
+import {
+  loadStableContextSourceState,
+  stableContextHash,
+} from '../runContextStableHash.js';
 import { getProjectTask } from '../tasks.js';
 import { enqueueCommentMirrorJobsForComment } from './commentMirroring.js';
 import { enqueueArtifactPublishJobs } from './publicationOutbox.js';
@@ -43,6 +47,12 @@ import {
   workflowActionContextForTask,
 } from './workflowActionEngine.js';
 import { decideRepair } from './repairPolicy.js';
+
+function resumeFromRunId(workflowConfig: unknown): string | null {
+  if (workflowConfig === null || typeof workflowConfig !== 'object' || Array.isArray(workflowConfig)) return null;
+  const value = (workflowConfig as Record<string, unknown>)['resume_from'];
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
 
 export interface RunWorkItem {
   run: Run;
@@ -118,8 +128,72 @@ export async function getRunWorkItem(
   if (!task) throw new NotFoundError(`Task '${input.taskKey}' not found in project '${input.projectId}'`);
   const previousRuns = runs.filter(candidate => candidate.id !== run.id);
   const actionContext = await workflowActionContextForTask(db, task);
+  const sourceKeys = [...new Set([
+    ...contextSourcesForWorkflow(run.workflowConfig),
+    ...contextPrepareSources(actionContext.onEnterActions),
+  ])];
+  const decisionAreas = decisionCheckAreas(actionContext.onEnterActions);
+  const stableSourceState = await loadStableContextSourceState(db, input.projectId);
+  const currentStableContextHash = stableContextHash({
+    task: {
+      title: task.title,
+      description: task.description,
+      state: task.state,
+    },
+    contextDocs,
+    sourceKeys,
+    decisionAreas,
+    workflowConfig: run.workflowConfig,
+    agentProfileSnapshot: run.agentProfileSnapshot,
+    sourceState: stableSourceState,
+  });
   const snapshot = await getRunContextEvidenceSnapshot(db, run.id);
-  const gatheredEvidence = snapshot?.evidence ?? await gatherContextEvidence({
+  let contextEvidence = snapshot?.evidence;
+  let documentation = snapshot?.documentation;
+  let shouldRecordWorkItemActions = false;
+
+  if (!snapshot) {
+    const resumeFrom = resumeFromRunId(run.workflowConfig);
+    const previousSnapshot = resumeFrom ? await getRunContextEvidenceSnapshot(db, resumeFrom) : null;
+    const previousStableContextHash = previousSnapshot?.metadata?.['stableContextHash'];
+    if (resumeFrom && previousSnapshot && previousStableContextHash === currentStableContextHash) {
+      contextEvidence = previousSnapshot.evidence;
+      documentation = previousSnapshot.documentation;
+      await createRunContextEvidenceSnapshot(db, {
+        projectId: input.projectId,
+        runId: run.id,
+        taskId: task.id,
+        sourceKeys,
+        evidence: contextEvidence,
+        documentation,
+        metadata: {
+          workflow: run.workflow,
+          actor: input.actor,
+          stableContextHash: currentStableContextHash,
+          reusedFromRunId: resumeFrom,
+          contextSelection: {
+            reused: true,
+          },
+        },
+      });
+      shouldRecordWorkItemActions = true;
+    } else {
+      if (resumeFrom) {
+        await appendEvent(db, {
+          type: 'context.resume_cache_invalidated',
+          projectId: input.projectId,
+          taskId: task.id,
+          runId: run.id,
+          actor: input.actor,
+          payload: {
+            resumeFrom,
+            reason: previousSnapshot ? 'stable_context_changed' : 'previous_snapshot_missing',
+            stableContextHash: currentStableContextHash,
+            previousStableContextHash: previousStableContextHash ?? null,
+          },
+        });
+      }
+      const gatheredEvidence = await gatherContextEvidence({
       db,
       projectId: input.projectId,
       actor: input.actor,
@@ -132,53 +206,55 @@ export async function getRunWorkItem(
       previousRuns,
       contextAdapters: input.contextAdapters,
       extraSources: contextPrepareSources(actionContext.onEnterActions),
-      decisionAreas: decisionCheckAreas(actionContext.onEnterActions),
+      decisionAreas,
     });
-  const selection = snapshot ? null : selectContextEvidence({
-    evidence: gatheredEvidence,
-    agentProfileSnapshot: run.agentProfileSnapshot,
-  });
-  const contextEvidence = snapshot?.evidence ?? selection!.evidence;
-  const documentation = snapshot?.documentation ?? documentationFromEvidence(contextEvidence);
-  if (!snapshot) {
-    if (selection!.discarded.length > 0) {
-      await appendEvent(db, {
-        type: 'context.evidence_discarded',
+      const selection = selectContextEvidence({
+        evidence: gatheredEvidence,
+        agentProfileSnapshot: run.agentProfileSnapshot,
+      });
+      contextEvidence = selection.evidence;
+      documentation = documentationFromEvidence(contextEvidence);
+      if (selection.discarded.length > 0) {
+        await appendEvent(db, {
+          type: 'context.evidence_discarded',
+          projectId: input.projectId,
+          taskId: task.id,
+          runId: run.id,
+          actor: input.actor,
+          payload: {
+            count: selection.discarded.length,
+            discarded: selection.discarded,
+            budgetTokens: selection.budgetTokens,
+            estimatedTokens: selection.estimatedTokens,
+            charsPerToken: selection.charsPerToken,
+          },
+        });
+      }
+      await createRunContextEvidenceSnapshot(db, {
         projectId: input.projectId,
-        taskId: task.id,
         runId: run.id,
-        actor: input.actor,
-        payload: {
-          count: selection!.discarded.length,
-          discarded: selection!.discarded,
-          budgetTokens: selection!.budgetTokens,
-          estimatedTokens: selection!.estimatedTokens,
-          charsPerToken: selection!.charsPerToken,
+        taskId: task.id,
+        sourceKeys,
+        evidence: contextEvidence,
+        documentation,
+        metadata: {
+          workflow: run.workflow,
+          actor: input.actor,
+          stableContextHash: currentStableContextHash,
+          contextSelection: {
+            budgetTokens: selection.budgetTokens,
+            estimatedTokens: selection.estimatedTokens,
+            charsPerToken: selection.charsPerToken,
+            discardedCount: selection.discarded.length,
+            discarded: selection.discarded,
+          },
         },
       });
+      shouldRecordWorkItemActions = true;
     }
-    await createRunContextEvidenceSnapshot(db, {
-      projectId: input.projectId,
-      runId: run.id,
-      taskId: task.id,
-      sourceKeys: [...new Set([
-        ...contextSourcesForWorkflow(run.workflowConfig),
-        ...contextPrepareSources(actionContext.onEnterActions),
-      ])],
-      evidence: contextEvidence,
-      documentation,
-      metadata: {
-        workflow: run.workflow,
-        actor: input.actor,
-        contextSelection: {
-          budgetTokens: selection!.budgetTokens,
-          estimatedTokens: selection!.estimatedTokens,
-          charsPerToken: selection!.charsPerToken,
-          discardedCount: selection!.discarded.length,
-          discarded: selection!.discarded,
-        },
-      },
-    });
+  }
+
+  if (shouldRecordWorkItemActions) {
     await recordWorkItemActions(db, {
       projectId: input.projectId,
       task,
@@ -187,6 +263,7 @@ export async function getRunWorkItem(
       actions: actionContext.onEnterActions,
     });
   }
+  if (!contextEvidence || !documentation) throw new Error(`Run context evidence for '${run.id}' was not prepared`);
   return {
     run,
     task,
