@@ -28,6 +28,12 @@ The runner writes:
 - `.agentboard/context/<doc-name>`: individual context documents.
 - `.agentboard/context/acceptance.json`: acceptance criteria when present.
 
+When a workflow enables `repo_context`, `.agentboard/context.md` also includes a
+bounded runner-local `## Repo context` section with read-only tree/root-file
+evidence from declared repos. The runner reports per-repo hashes plus a combined
+`repo_context_hash`; the server does not receive local git credentials or clone
+paths.
+
 The agent may write:
 
 - `.agentboard/artifacts/*`: text or Markdown artifacts attached to the run.

@@ -1,5 +1,7 @@
 # 012 - Contexto multi-repo read-only para clarify  [P4, depende de 009]
 
+Estado: resuelto el 2026-06-29.
+
 > Diferir hasta demanda real. Depende de 009 (technical-scope.json) para saber que
 > repos inspeccionar. El indexador read-only completo es scope grande; abrirlo solo
 > cuando un proyecto real necesite clarify cruzando front/back/infra.
@@ -59,3 +61,27 @@ crear worktrees mutables de todos los repos.
 
 - Clarify tecnico puede citar paths de varios repos.
 - El plan tecnico puede seleccionar repos afectados sin ejecutar codigo.
+
+## Resolucion
+
+- `repo_context` se activa desde `workflow_config` (`true` o config con `repos` y
+  limites) y queda sembrado en el template `software-team`, `agentboard init` y el
+  proyecto built-in.
+- El runner inspecciona solo repos declarados en `runner.yaml`; si no hay lista
+  explicita usa `technical-scope.json` cuando existe y, si no, todos los repos
+  configurados.
+- `.agentboard/context.md` incluye una seccion `## Repo context` con arbol
+  filtrado y root files acotados. `.agentboard/run.json` y `runs.output` guardan
+  hashes por repo y un `repoContextHash`/`repo_context_hash` combinado.
+- La implementacion no mueve git auth, paths permanentes ni clones al server.
+  Search/snippets e indexador profundo quedan fuera del MVP.
+
+## Verificacion
+
+```sh
+npx tsc -p tsconfig.json --noEmit
+npx vitest run packages/runner/src/repoContext.test.ts packages/runner/src/run.test.ts packages/runner/src/config.test.ts packages/core/src/config.test.ts
+pnpm build
+pnpm test:unit
+npx vitest run packages/core/src/core.integration.test.ts packages/server/src/server.integration.test.ts
+```

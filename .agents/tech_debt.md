@@ -9,14 +9,6 @@ concreto y al riesgo de producto.
 numero de entrada == numero de plan en `.agents/tech_debt_tasks/NNN-*.md`. La
 banda Pn y las dependencias estan en cada titulo y en `## Bandas de prioridad`.
 
-## 012 — Contexto multi-repo read-only para clarify  · P4 · depende de 009
-
-Cada run selecciona un solo repo; una clarificacion tecnica no puede inspeccionar
-front/back/infra a la vez sin worktrees mutables de todos.
-- Riesgo: specs parciales, preguntas pobres, acceptance que no cubre impactos
-  cruzados. Diferir hasta demanda real.
-- Plan: `tech_debt_tasks/012-clarify-multi-repo-context.md`.
-
 ## Bandas de prioridad
 
 ```text
@@ -26,7 +18,6 @@ P3  Estructura de spec (incremental, project-scoped)
     (sin deuda activa)
 
 P4  Profundidad multi-repo (diferir hasta demanda real)
-    012  contexto multi-repo          (<- 009)
     006b particion/bundle de contexto (beneficio incierto)
     005b replyToken HTML              (fragil)
 ```
@@ -34,8 +25,8 @@ P4  Profundidad multi-repo (diferir hasta demanda real)
 Aristas duras (no romper sin actualizar este grafo):
 `004 <- 001` · `012 <- 009` · `011 <- 007, 009` · `008 -> proyeccion de events`.
 
-No tocar todavia: 008 con tablas, 006b, 012 indexador completo, 005b replyToken, 011
-antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
+No tocar todavia: 008 con tablas, 006b, indexador completo/search multi-repo,
+005b replyToken. Nada de plumbing/outbox nuevo (freeze #31).
 
 ## Resueltas
 
@@ -145,10 +136,19 @@ antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
   compatibilidad con v1. Runner y CLI usan el parser canonico, validan repo/cwd,
   ejecutan criterios del repo seleccionado en cwd relativo validado y reportan
   `checks[].repo/cwd/command/scope`; criterios de repos configurados pero no
-  seleccionados fallan explicitamente y bloquean el verify hasta que 012 prepare
-  contexto/worktrees multi-repo. Ver decision #47, `packages/core/src/acceptance.ts`,
+  seleccionados fallan explicitamente y bloquean el verify, porque 012 solo
+  prepara contexto read-only multi-repo y no worktrees mutables extra. Ver
+  decision #47, `packages/core/src/acceptance.ts`,
   `packages/runner/src/verify.ts`, `packages/cli/src/commands/verify.ts` y
   `packages/api-client/src/dto.ts`.
+- ~~Contexto multi-repo read-only para clarify~~ - resuelto.
+  `repo_context` vive en `workflow_config` y el runner inspecciona solo repos
+  declarados en `runner.yaml`, renderizando arbol/root files acotados en
+  `.agentboard/context.md`. El output guarda hashes por repo y
+  `repo_context_hash`/`repoContextHash` combinado para auditoria/cache sin mover
+  credenciales ni paths persistentes al server. Ver decision #48,
+  `packages/runner/src/repoContext.ts`, `packages/runner/src/run.ts`,
+  `templates/software-team.yaml` y `packages/cli/src/commands/init.ts`.
 - ~~El outbox tiene dead-letters invisibles~~ - resuelto. Los tres outboxes
   comparten `MAX_OUTBOX_ATTEMPTS` (`core/src/outboxIssues.ts`); los dead-letters se
   exponen via `GET /v1/projects/:id/outbox-issues` y se reintentan con

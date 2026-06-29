@@ -1245,6 +1245,89 @@ describe('executeRun()', () => {
     expect(contextWrite?.[1]).toContain('Prior implementation notes');
   });
 
+  it('renders runner-local multi-repo context into context.md and run metadata', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    const multiRepoConfig = {
+      ...config,
+      repos: [
+        { key: 'api', path: '/repos/api', worktrees: '/tmp/wt/api', workflows: [], git: config.git },
+        { key: 'web', path: '/repos/web', worktrees: '/tmp/wt/web', workflows: [], git: config.git },
+      ],
+      defaultRepo: 'api',
+      repo: '/repos/api',
+      worktrees: '/tmp/wt/api',
+      workflows: {
+        implement: { command: 'echo hi', repo: 'api' },
+      },
+    };
+    api.getWorkItem.mockResolvedValueOnce({
+      run,
+      task: { key: 'SOFT-1', projectId: 'project-1', title: 'Task title', description: 'Task description' },
+      workflowConfig: { repo_context: true },
+      agentProfileSnapshot: {},
+      contextDocs: [],
+      contextEvidence: [],
+      comments: [],
+      conversation: [],
+      previousRuns: [],
+    });
+    existsSync.mockImplementation((path: string) =>
+      path === '/repos/api/package.json' ||
+      path === '/repos/web/README.md' ||
+      path === '/repos/api/src'
+    );
+    readFileSync.mockImplementation((path: string) => {
+      if (path === '/repos/api/package.json') return '{"name":"api"}';
+      if (path === '/repos/web/README.md') return '# Web';
+      throw new Error('ENOENT');
+    });
+    readdirSync.mockImplementation((path: string) => {
+      if (path === '/repos/api/src') {
+        return [{ name: 'server.ts', isDirectory: () => false }];
+      }
+      return [];
+    });
+    mockCommandResult(0);
+
+    await executeRun(api as never, multiRepoConfig, run);
+
+    const contextWrite = writeFileSync.mock.calls.find(([file]) =>
+      String(file).endsWith('/.agentboard/context.md')
+    );
+    const contextMd = String(contextWrite?.[1]);
+    expect(contextMd).toContain('## Repo context');
+    expect(contextMd).toContain('### api');
+    expect(contextMd).toContain('src/server.ts');
+    expect(contextMd).toContain('{"name":"api"}');
+    expect(contextMd).toContain('### web');
+    expect(contextMd).toContain('# Web');
+
+    const runMetadataWrite = writeFileSync.mock.calls.find(([file]) =>
+      String(file).endsWith('/.agentboard/run.json')
+    );
+    const runMetadata = JSON.parse(String(runMetadataWrite?.[1]));
+    expect(runMetadata).toMatchObject({
+      repoContext: {
+        hash: expect.any(String),
+        repos: [
+          expect.objectContaining({ repo: 'api', hash: expect.any(String) }),
+          expect.objectContaining({ repo: 'web', hash: expect.any(String) }),
+        ],
+      },
+      repoContextHash: expect.any(String),
+    });
+    expect(runMetadata.repoContextHash).toBe(runMetadata.repoContext.hash);
+
+    const finishArg = api.finishRun.mock.calls[0]?.[1];
+    expect(finishArg.output).toMatchObject({
+      repo_context: {
+        hash: runMetadata.repoContextHash,
+      },
+      repo_context_hash: runMetadata.repoContextHash,
+    });
+  });
+
   it('writes stable context before volatile run metadata and mirrors metadata to run.json', async () => {
     const { executeRun } = await loadExecuteRun();
     const api = makeApi();

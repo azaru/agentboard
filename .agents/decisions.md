@@ -147,6 +147,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 47. `acceptance.json` v2 expresa repo/cwd/scope; verify ejecuta solo el repo seleccionado.
     Core acepta `schemaVersion: 1` por compatibilidad y promueve `schemaVersion: 2` para nuevos artifacts con `repo`, `cwd` relativo y `scope` opcionales por criterio. `VerificationCheck` propaga `repo`, `cwd`, `command` y `scope`. El runner/CLI validan repo keys y bloquean `cwd` que escape del repo; un criterio de un repo configurado pero no seleccionado falla claro y bloquea el verify. No se preparan worktrees extra aqui: la ejecucion real multi-repo queda para 012.
 
+48. `repo_context` es evidencia read-only local del runner para clarify.
+    El workflow puede activar `repo_context` en `workflow_config`; el runner inspecciona solo repos declarados en `runner.yaml` y renderiza arbol/root files acotados en `.agentboard/context.md`, junto con hashes por repo y un `repoContextHash` combinado en `.agentboard/run.json`, `runs.output.repo_context` y `runs.output.repo_context_hash`. No hay credenciales, paths persistentes ni clones en el server. Si `technical-scope.json` ya declara repos, filtra por esos repos; si no, `repo_context: true` usa los repos configurados con limites estrictos.
+
 ## Deuda Activa
 
 - Extraer normalizers puros por evento si Jira/GitHub crecen mas; los clientes HTTP provider ya estan separados.

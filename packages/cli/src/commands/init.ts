@@ -165,6 +165,8 @@ states:
         # context_sources lists it explicitly so the runner fetches and injects it.
         context_sources: [task.description, context.refined-spec, project.docs, similar_tasks, project.decisions]
         decision_areas: [context, workflow-actions, adapters]
+        # repo_context: runner-local read-only repo index rendered into context.md.
+        repo_context: true
         # tech-spec.md: implementation plan, component list, edge cases, acceptance criteria.
         # technical-scope.json: machine contract for affected repos, paths, owners, risks and verification plan.
         # output_artifacts: files the agent must attach before this state can close.

@@ -23,6 +23,13 @@ import { signVerificationResult } from './attestation.js';
 import { runVerification } from './verify.js';
 import { addWorktree, commitAndPushBranch, listWorktreeChanges, removeWorktree } from './worktree.js';
 import {
+  collectRepoContext,
+  renderRepoContext,
+  repoContextHash,
+  repoContextMetadata,
+  resolveRepoContextConfig,
+} from './repoContext.js';
+import {
   evaluateScopeGuard,
   findTechnicalScopeInDocs,
   resolveScopeGuardConfig,
@@ -201,6 +208,8 @@ export async function executeRun(
   mkdirSync(contextDir, { recursive: true });
 
   let contextMdPath: string;
+  let repoContextForOutput: Record<string, unknown> | undefined;
+  let repoContextHashForOutput: string | undefined;
   try {
     const task = workItem.task;
     const ctx = { docs: workItem.contextDocs };
@@ -210,6 +219,10 @@ export async function executeRun(
       writeFileSync(join(contextDir, basename(doc.name)), doc.content, 'utf8');
     }
     const technicalScopeForMetadata = technicalScope ? technicalScopeSummary(technicalScope) : undefined;
+    const repoContextConfig = resolveRepoContextConfig(workflowConfigForEnv);
+    const repoContextEntries = collectRepoContext(config, repoContextConfig, technicalScope, selectedRepo.key);
+    repoContextForOutput = repoContextMetadata(repoContextEntries);
+    repoContextHashForOutput = repoContextHash(repoContextEntries);
     const runMetadata = {
       runId,
       workflow: run.workflow,
@@ -218,6 +231,8 @@ export async function executeRun(
         reason: selectedRepoReason,
       },
       technicalScope: technicalScopeForMetadata,
+      repoContext: repoContextForOutput,
+      repoContextHash: repoContextHashForOutput,
       workflowConfig: workflowConfigForEnv,
       agentProfile: agentProfileForEnv,
     };
@@ -259,6 +274,10 @@ export async function executeRun(
         ? JSON.stringify(technicalScopeSummary(technicalScope), null, 2)
         : 'No technical scope provided.',
       '',
+      '## Repo context',
+      '',
+      renderRepoContext(repoContextEntries),
+      '',
       '## Conversation',
       '',
       comments.length === 0
@@ -283,6 +302,8 @@ export async function executeRun(
       `Workflow: ${run.workflow}`,
       `Repository: ${selectedRepo.key} (${selectedRepoReason})`,
       `Technical scope: ${technicalScope ? JSON.stringify(technicalScopeSummary(technicalScope)) : 'none'}`,
+      `Repo context: ${repoContextForOutput ? JSON.stringify(repoContextForOutput) : 'none'}`,
+      `Repo context hash: ${repoContextHashForOutput ?? 'none'}`,
       `Workflow config: ${JSON.stringify(workflowConfigForEnv)}`,
       `Agent profile: ${JSON.stringify(agentProfileForEnv)}`,
     ];
@@ -349,6 +370,8 @@ export async function executeRun(
         truncated: result.truncated,
         timed_out: false,
         cancelled: true,
+        repo_context: repoContextForOutput,
+        repo_context_hash: repoContextHashForOutput,
       },
     });
     await cleanupWorktree(selectedRepo, worktreeDir);
@@ -369,6 +392,8 @@ export async function executeRun(
         truncated: result.truncated,
         timed_out: true,
         cancelled: false,
+        repo_context: repoContextForOutput,
+        repo_context_hash: repoContextHashForOutput,
       },
     });
     await cleanupWorktree(selectedRepo, worktreeDir);
@@ -407,6 +432,8 @@ export async function executeRun(
         timed_out: false,
         cancelled: false,
         mutation_policy: mutationPolicy,
+        repo_context: repoContextForOutput,
+        repo_context_hash: repoContextHashForOutput,
       },
     });
     await cleanupWorktree(selectedRepo, worktreeDir);
@@ -430,6 +457,8 @@ export async function executeRun(
         cancelled: false,
         mutation_policy: mutationPolicy,
         mutation_policy_violations: mutationViolations,
+        repo_context: repoContextForOutput,
+        repo_context_hash: repoContextHashForOutput,
       },
     });
     await cleanupWorktree(selectedRepo, worktreeDir);
@@ -456,6 +485,8 @@ export async function executeRun(
         timed_out: false,
         cancelled: false,
         mutation_policy: mutationPolicy,
+        repo_context: repoContextForOutput,
+        repo_context_hash: repoContextHashForOutput,
         ...scopeGuardOutput,
       },
     });
@@ -486,6 +517,8 @@ export async function executeRun(
         timed_out: false,
         cancelled: false,
         mutation_policy: mutationPolicy,
+        repo_context: repoContextForOutput,
+        repo_context_hash: repoContextHashForOutput,
         ...scopeGuardOutput,
       },
     });
@@ -535,6 +568,8 @@ export async function executeRun(
             truncated: result.truncated,
             timed_out: false,
             cancelled: false,
+            repo_context: repoContextForOutput,
+            repo_context_hash: repoContextHashForOutput,
             ...scopeGuardOutput,
           },
         });
@@ -580,6 +615,8 @@ export async function executeRun(
             timed_out: false,
             cancelled: false,
             mutation_policy: mutationPolicy,
+            repo_context: repoContextForOutput,
+            repo_context_hash: repoContextHashForOutput,
             ...scopeGuardOutput,
           },
         });
@@ -604,6 +641,8 @@ export async function executeRun(
         timed_out: false,
         cancelled: false,
         mutation_policy: mutationPolicy,
+        repo_context: repoContextForOutput,
+        repo_context_hash: repoContextHashForOutput,
         ...scopeGuardOutput,
         selected_repo: {
           key: selectedRepo.key,
@@ -635,6 +674,8 @@ export async function executeRun(
         truncated: result.truncated,
         timed_out: false,
         cancelled: false,
+        repo_context: repoContextForOutput,
+        repo_context_hash: repoContextHashForOutput,
         ...scopeGuardOutput,
       },
     });

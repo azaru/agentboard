@@ -81,6 +81,7 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
             required_role: 'engineering',
             context_sources: ['task.description', 'context.refined-spec', 'project.docs', 'similar_tasks', 'project.decisions'],
             decision_areas: ['context', 'workflow-actions', 'adapters'],
+            repo_context: true,
             output_artifacts: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
             technical_scope_artifact: 'technical-scope.json',
             output_artifact: 'tech-spec.md',
