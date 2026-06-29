@@ -4,6 +4,7 @@
  */
 import type pg from 'pg';
 import type { Task } from './types.js';
+import { appendEvent } from './events.js';
 import { createPendingRun } from './runs.js';
 
 /**
@@ -55,6 +56,7 @@ export async function onStateEntered(
 }
 
 type ClarificationResumeComment = {
+  id?: string;
   eventId: string;
   author: string;
   body: string;
@@ -77,6 +79,10 @@ function isAutomatedCommentAuthor(author: string): boolean {
 
 function isAgentBoardEcho(body: string): boolean {
   return body.trimStart().toLowerCase().startsWith('[agentboard]');
+}
+
+function clarificationThreadId(task: Task, workflow: string): string {
+  return `${task.id}:${workflow}`;
 }
 
 /**
@@ -113,6 +119,7 @@ export async function maybeResumeClarificationFromComment(
   if (latestRun.status !== 'waiting_on_human') return;
 
   const workflow = latestRun.workflow;
+  const threadId = clarificationThreadId(task, workflow);
   const inFlightResume = await tx.query<{ id: string }>(
     `SELECT id FROM runs
      WHERE task_id = $1
@@ -124,9 +131,13 @@ export async function maybeResumeClarificationFromComment(
   if (inFlightResume.rows.length > 0) return;
 
   const dedupKey = `${task.id}:${latestRun.id}:${workflow}:resume`;
-  const workflowConfig = { ...(latestRun.workflow_config ?? {}), resume_from: latestRun.id };
+  const workflowConfig = {
+    ...(latestRun.workflow_config ?? {}),
+    resume_from: latestRun.id,
+    clarification_thread_id: threadId,
+  };
 
-  await createPendingRun(tx, {
+  const resumeRun = await createPendingRun(tx, {
     task,
     workflow,
     workflowConfig,
@@ -138,7 +149,9 @@ export async function maybeResumeClarificationFromComment(
     },
     eventPayload: {
       resumeFrom: latestRun.id,
+      threadId,
       commentEventId: comment.eventId,
+      commentId: comment.id ?? null,
       commentExternalId: comment.externalId ?? null,
       commentAuthor: comment.author,
       correlation: {
@@ -147,4 +160,20 @@ export async function maybeResumeClarificationFromComment(
       },
     },
   });
+  if (resumeRun) {
+    await appendEvent(tx, {
+      type: 'clarification.question_answered',
+      projectId: task.projectId,
+      taskId: task.id,
+      runId: resumeRun.id,
+      actor: comment.author,
+      payload: {
+        threadId,
+        answeredCommentId: comment.id ?? comment.eventId,
+        answeredCommentEventId: comment.eventId,
+        answeredCommentExternalId: comment.externalId ?? null,
+        resumeRunId: resumeRun.id,
+      },
+    });
+  }
 }

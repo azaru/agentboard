@@ -1,5 +1,7 @@
 # 008 - Modelo explicito de threads de clarificacion (como PROYECCION)
 
+Estado: resuelto el 2026-06-29.
+
 ## Problema
 
 La clarificacion no tiene entidad propia. Una pregunta vive como comentario de un
@@ -75,4 +77,30 @@ antes de implementarlo.
 - UI/API muestran la pregunta pendiente desde una proyeccion, no desde tablas
   nuevas (salvo decision explicita de Nivel 2).
 - Cada resume tiene `threadId` en su payload/metadata.
-</content>
+
+## Evidencia de cierre
+
+- Sin tablas nuevas: `packages/core/src/application/clarificationThreads.ts`
+  proyecta `clarification.question_opened` y `clarification.question_answered`
+  desde `events`.
+- `finishRunWorkItem` emite `clarification.question_opened` con `threadId`,
+  pregunta, audience y comentario preguntado cuando el run queda
+  `waiting_on_human`.
+- `maybeResumeClarificationFromComment` guarda `clarification_thread_id` en
+  `workflowConfig`, incluye `threadId` en el payload de `run.created` y emite
+  `clarification.question_answered` con comentario y run de resume.
+- HTTP/API client exponen lectura y respuesta project-scoped.
+- La UI de tareas muestra la pregunta abierta desde la proyeccion.
+
+## Verificacion
+
+```sh
+npx tsc -p tsconfig.json --noEmit
+npx vitest run packages/core/src/application/clarificationThreads.test.ts packages/core/src/policy.test.ts packages/core/src/application/runUseCases.test.ts packages/api-client/src/client.test.ts
+npx vitest run packages/server/src/publicDashboard.test.ts
+pnpm build
+pnpm test:unit
+npx vitest run packages/core/src/core.integration.test.ts packages/server/src/server.integration.test.ts
+```
+
+La ultima comprobacion de integracion queda skippeada sin `DATABASE_URL`.

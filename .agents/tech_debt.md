@@ -9,15 +9,6 @@ concreto y al riesgo de producto.
 numero de entrada == numero de plan en `.agents/tech_debt_tasks/NNN-*.md`. La
 banda Pn y las dependencias estan en cada titulo y en `## Bandas de prioridad`.
 
-## 008 — Threads de clarificacion como PROYECCION  · P3
-
-La clarificacion no tiene entidad propia; el estado se reconstruye desde
-runs/comments/events.
-- Restriccion de diseño: #34/#39/#43 establecen "proyectar del event log, sin tabla
-  paralela", y `roadmap.md §0.5/§5/§7` alerta del sobre-build. El plan se modela como
-  proyeccion, NO como dos tablas nuevas.
-- Plan: `tech_debt_tasks/008-clarification-threads.md`.
-
 ## 009 — Contrato tecnico de alcance (technical-scope.json)  · P3 · capstone
 
 `technical-clarifier` produce `tech-spec.md` y `acceptance.json`, pero no un artifact
@@ -56,7 +47,6 @@ front/back/infra a la vez sin worktrees mutables de todos.
 P2  Loop de clarify correcto (sin deuda activa)
 
 P3  Estructura de spec (incremental, project-scoped)
-    008  clarification threads como proyeccion
     009  technical-scope.json (capstone)
     010  SLA de clarificacion
 
@@ -139,6 +129,18 @@ antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
   Ver `packages/core/migrations/022_task_metadata.sql`,
   `packages/core/src/tasks.ts`, `packages/server/src/http/routes/projectTasks.ts`
   y `packages/api-client/src/client.ts`.
+- ~~Threads de clarificacion como PROYECCION~~ - resuelto.
+  `finishRunWorkItem` emite `clarification.question_opened` al terminar en
+  `waiting_on_human`, y `maybeResumeClarificationFromComment` emite
+  `clarification.question_answered` al correlacionar una respuesta humana. La
+  proyeccion `getClarificationThreadProjection` lee solo el event log y la API
+  project-scoped expone `GET /v1/projects/:id/tasks/:key/clarification` y
+  `POST /v1/projects/:id/tasks/:key/clarification/:threadId/answer`; la UI de
+  tareas muestra la pregunta pendiente desde esa proyeccion. Ver
+  `packages/core/src/application/clarificationThreads.ts`,
+  `packages/core/src/application/runUseCases.ts`,
+  `packages/core/src/policy.ts`, `packages/server/src/http/routes/projectTasks.ts`
+  y `packages/server/public/app.js`.
 - ~~El outbox tiene dead-letters invisibles~~ - resuelto. Los tres outboxes
   comparten `MAX_OUTBOX_ATTEMPTS` (`core/src/outboxIssues.ts`); los dead-letters se
   exponen via `GET /v1/projects/:id/outbox-issues` y se reintentan con

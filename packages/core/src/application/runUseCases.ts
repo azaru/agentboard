@@ -54,6 +54,15 @@ function resumeFromRunId(workflowConfig: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value : null;
 }
 
+function stringValue(record: Record<string, unknown>, key: string): string | null {
+  const value = record[key];
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
+
+function clarificationThreadId(taskId: string, workflow: string): string {
+  return `${taskId}:${workflow}`;
+}
+
 export interface RunWorkItem {
   run: Run;
   task: Task;
@@ -372,12 +381,14 @@ export async function finishRunWorkItem(
       });
     }
     const commentMirrorJobs: CommentMirrorJob[] = [];
+    const addedComments: Array<{ id?: string; body: string }> = [];
     for (const comment of input.comments) {
       const added = await addComment(tx, taskRef, {
         author: input.worker,
         body: comment.body,
       });
       if (added) {
+        addedComments.push({ id: added.id, body: added.body });
         commentMirrorJobs.push(...await enqueueCommentMirrorJobsForComment(tx, {
           task,
           comment: added,
@@ -446,6 +457,28 @@ export async function finishRunWorkItem(
       usage: input.usage,
       error: input.error,
     });
+    if (input.status === 'waiting_on_human') {
+      const profile = runBeforeFinish.agentProfileSnapshot as Record<string, unknown>;
+      const workflowConfig = runBeforeFinish.workflowConfig as Record<string, unknown>;
+      const questionComment = addedComments[0];
+      await appendEvent(tx, {
+        type: 'clarification.question_opened',
+        projectId: input.projectId,
+        taskId: task.id,
+        runId: input.runId,
+        actor: input.worker,
+        payload: {
+          runId: input.runId,
+          workflow: runBeforeFinish.workflow,
+          agentProfileKey: stringValue(profile, 'key'),
+          question: questionComment?.body ?? null,
+          reason: input.error ?? null,
+          audience: stringValue(workflowConfig, 'audience'),
+          askedCommentId: questionComment?.id ?? null,
+          threadId: clarificationThreadId(task.id, runBeforeFinish.workflow),
+        },
+      });
+    }
     return { result, task, publishJobs, commentMirrorJobs, prOpenJobs };
   });
 }

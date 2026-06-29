@@ -32,6 +32,8 @@ const ALLOWED: Record<string, Role[]> = {
   'projects:tasks:list': ['admin', 'worker', 'adapter'],
   'projects:tasks:get': ['admin', 'worker', 'adapter'],
   'projects:tasks:context:get': ['admin', 'worker', 'adapter'],
+  'projects:tasks:clarification:read': ['admin', 'worker', 'adapter'],
+  'projects:tasks:clarification:answer': ['admin', 'worker'],
   'projects:tasks:metadata:update': ['admin', 'worker'],
   'projects:tasks:move': ['admin', 'worker', 'adapter'],
   'projects:tasks:checklist:check': ['admin', 'worker'],

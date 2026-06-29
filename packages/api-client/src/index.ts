@@ -8,6 +8,10 @@ export {
 export type {
   ApiError,
   AdapterProviderSummary,
+  ClarificationThread,
+  ClarificationThreadAnswerResult,
+  ClarificationThreadProjection,
+  ClarificationThreadStatus,
   Comment,
   ContextDoc,
   ContextEvidence,

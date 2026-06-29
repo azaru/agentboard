@@ -441,6 +441,13 @@ export {
   type JiraProjectBoardMapping,
 } from './application/jiraBoardMapping.js';
 
+export {
+  answerClarificationThread,
+  getClarificationThreadProjection,
+  type ClarificationThread,
+  type ClarificationThreadProjection,
+} from './application/clarificationThreads.js';
+
 export { attachContext, getContext } from './context.js';
 
 export { addComment, listComments } from './comments.js';

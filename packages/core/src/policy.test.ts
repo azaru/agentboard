@@ -49,6 +49,7 @@ describe('maybeResumeClarificationFromComment', () => {
         resumeFrom: 'run-waiting',
         threadId: 'task-1:clarify',
         commentEventId: 'event-1',
+        commentId: null,
         commentExternalId: 'jira-comment-1',
         commentAuthor: 'alice',
         correlation: {
@@ -66,6 +67,7 @@ describe('maybeResumeClarificationFromComment', () => {
       payload: {
         threadId: 'task-1:clarify',
         answeredCommentId: 'event-1',
+        answeredCommentEventId: 'event-1',
         answeredCommentExternalId: 'jira-comment-1',
         resumeRunId: 'resume-run',
       },

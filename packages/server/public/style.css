@@ -757,6 +757,29 @@ a:hover { text-decoration: underline; }
   color: var(--status-waiting-fg);
 }
 
+.task-card-clarification {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.task-card-clarification-label {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 8px;
+  font-weight: 700;
+  color: var(--status-waiting-fg);
+  text-transform: uppercase;
+}
+
+.task-card-clarification-question {
+  display: block;
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--text);
+  word-break: break-word;
+}
+
 /* ── Events ── */
 #events-panel {
   display: none;

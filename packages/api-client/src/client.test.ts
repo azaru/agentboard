@@ -185,6 +185,41 @@ describe('AgentBoardApiClient task queue contract', () => {
         error: null,
         createdAt: '2026-06-22T00:00:00.000Z',
       }))
+      .mockResolvedValueOnce(jsonResponse(200, {
+        taskKey: 'SOFT-1',
+        openThread: {
+          threadId: 'task-1:clarify',
+          status: 'open',
+          workflow: 'clarify',
+          agentProfileKey: 'business-clarifier',
+          audience: 'business',
+          question: 'Which billing region?',
+          askedBy: 'worker-1',
+          answeredBy: null,
+          openedByRunId: 'run-1',
+          closedByRunId: null,
+          askedCommentId: 'comment-question',
+          answeredCommentId: null,
+          openedAt: '2026-06-29T10:00:00.000Z',
+          answeredAt: null,
+        },
+        threads: [],
+      }))
+      .mockResolvedValueOnce(jsonResponse(201, {
+        comment: {
+          id: 'comment-answer',
+          taskId: 'task-1',
+          author: 'worker-1',
+          body: 'Use EMEA.',
+          externalId: null,
+          createdAt: '2026-06-29T10:05:00.000Z',
+        },
+        projection: {
+          taskKey: 'SOFT-1',
+          openThread: null,
+          threads: [],
+        },
+      }))
       .mockResolvedValueOnce(jsonResponse(200, { ok: true }))
       .mockResolvedValueOnce(jsonResponse(200, projectTaskBody('SOFT-1', 'review', { repo: 'web' })))
       .mockResolvedValueOnce(jsonResponse(200, projectTaskBody('SOFT-1', 'review')));
@@ -201,6 +236,8 @@ describe('AgentBoardApiClient task queue contract', () => {
       createdBy: 'worker-1',
     });
     await client.createProjectTaskRun('api project', 'SOFT-1', { workflow: 'clarify' });
+    await client.getProjectTaskClarification('api project', 'SOFT-1');
+    await client.answerProjectTaskClarification('api project', 'SOFT-1', 'task-1:clarify', 'Use EMEA.');
     await client.checkProjectTaskChecklistItem('api project', 'SOFT-1', 'qa');
     await client.updateProjectTaskMetadata('api project', 'SOFT-1', { repo: 'web' });
     await client.releaseProjectTask('api project', 'SOFT-1', 'worker-1');
@@ -213,6 +250,8 @@ describe('AgentBoardApiClient task queue contract', () => {
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/comments',
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/context',
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/runs',
+      'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/clarification',
+      'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/clarification/task-1%3Aclarify/answer',
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/checklist/items',
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/metadata',
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/release',
@@ -224,11 +263,14 @@ describe('AgentBoardApiClient task queue contract', () => {
       author: 'worker-1',
       body: 'Looks good',
     });
-    expect(JSON.parse(String(fetchMock.mock.calls[7]![1]?.body))).toEqual({
+    expect(JSON.parse(String(fetchMock.mock.calls[8]![1]?.body))).toEqual({
+      body: 'Use EMEA.',
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[9]![1]?.body))).toEqual({
       item: 'qa',
     });
-    expect(fetchMock.mock.calls[8]?.[1]?.method).toBe('PATCH');
-    expect(JSON.parse(String(fetchMock.mock.calls[8]![1]?.body))).toEqual({
+    expect(fetchMock.mock.calls[10]?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchMock.mock.calls[10]![1]?.body))).toEqual({
       metadata: { repo: 'web' },
     });
   });

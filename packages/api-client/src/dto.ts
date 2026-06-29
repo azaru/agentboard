@@ -306,6 +306,36 @@ export interface Comment {
   createdAt: string;
 }
 
+export type ClarificationThreadStatus = 'open' | 'answered';
+
+export interface ClarificationThread {
+  threadId: string;
+  status: ClarificationThreadStatus;
+  workflow: string | null;
+  agentProfileKey: string | null;
+  audience: string | null;
+  question: string | null;
+  askedBy: string | null;
+  answeredBy: string | null;
+  openedByRunId: string | null;
+  closedByRunId: string | null;
+  askedCommentId: string | null;
+  answeredCommentId: string | null;
+  openedAt: string | null;
+  answeredAt: string | null;
+}
+
+export interface ClarificationThreadProjection {
+  taskKey: string;
+  openThread: ClarificationThread | null;
+  threads: ClarificationThread[];
+}
+
+export interface ClarificationThreadAnswerResult {
+  comment: Comment | null;
+  projection: ClarificationThreadProjection;
+}
+
 export interface ContextEvidence {
   sourceKey: string;
   provider: string;

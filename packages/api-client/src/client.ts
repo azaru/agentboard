@@ -1,6 +1,8 @@
 import type {
   ApiError,
   ClaimNextTaskInput,
+  ClarificationThreadAnswerResult,
+  ClarificationThreadProjection,
   Comment,
   ContextDoc,
   ContextResponse,
@@ -473,6 +475,49 @@ export class AgentBoardApiClient {
         status,
         body,
         `Failed to get context for task ${taskKey} in project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async getProjectTaskClarification(
+    projectIdOrSlug: string,
+    taskKey: string,
+  ): Promise<ClarificationThreadProjection> {
+    const { status, body } = await this.request<ClarificationThreadProjection>(
+      'GET',
+      `${projectTaskPath(projectIdOrSlug, taskKey)}/clarification`,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to get clarification thread for task ${taskKey} in project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async answerProjectTaskClarification(
+    projectIdOrSlug: string,
+    taskKey: string,
+    threadId: string,
+    bodyText: string,
+    externalId?: string,
+  ): Promise<ClarificationThreadAnswerResult> {
+    const { status, body } = await this.request<ClarificationThreadAnswerResult>(
+      'POST',
+      `${projectTaskPath(projectIdOrSlug, taskKey)}/clarification/${encodeURIComponent(threadId)}/answer`,
+      {
+        body: bodyText,
+        external_id: externalId,
+      },
+    );
+    if (status !== 201) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to answer clarification thread ${threadId} for task ${taskKey} in project ${projectIdOrSlug}: HTTP ${status}`,
       );
     }
     return body;

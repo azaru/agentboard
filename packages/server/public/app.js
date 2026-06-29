@@ -1440,16 +1440,35 @@ async function loadTasks() {
   var projectDetail = await projectRes.json();
   var tasksData = await tasksRes.json();
   var tasks = Array.isArray(tasksData) ? tasksData : (tasksData.tasks || []);
+  var clarifications = await loadTaskClarifications(project.id, tasks);
   var integrations = state.integrations[project.id] || [];
   if (integrationsRes && integrationsRes.ok) {
     var integrationsData = await integrationsRes.json();
     integrations = Array.isArray(integrationsData) ? integrationsData : [];
     state.integrations[project.id] = integrations;
   }
-  renderProjectTasks(projectDetail, tasks, integrations);
+  renderProjectTasks(projectDetail, tasks, integrations, clarifications);
 }
 
-function renderProjectTasks(project, tasks, integrations) {
+async function loadTaskClarifications(projectId, tasks) {
+  var entries = await Promise.all(tasks.map(async function(task) {
+    var res = await apiFetch(
+      '/v1/projects/' + encodeURIComponent(projectId) +
+      '/tasks/' + encodeURIComponent(task.key) +
+      '/clarification',
+    );
+    if (!res || !res.ok) return [task.key, null];
+    var projection = await res.json();
+    return [task.key, projection.openThread || null];
+  }));
+  var byTask = {};
+  entries.forEach(function(entry) {
+    if (entry[1]) byTask[entry[0]] = entry[1];
+  });
+  return byTask;
+}
+
+function renderProjectTasks(project, tasks, integrations, clarifications) {
   clearLeaseTimers();
   var container = $('workflow-columns');
   container.innerHTML = '';
@@ -1488,7 +1507,7 @@ function renderProjectTasks(project, tasks, integrations) {
       return;
     }
     stateTasks.forEach(function(t) {
-      colBody.appendChild(makeTaskCard(t));
+      colBody.appendChild(makeTaskCard(t, clarifications && clarifications[t.key]));
     });
   });
 }
@@ -1557,7 +1576,7 @@ function workflowStateOrder(config) {
   return order;
 }
 
-function makeTaskCard(t) {
+function makeTaskCard(t, clarification) {
   var card = document.createElement('div');
   card.className = 'task-card';
 
@@ -1582,6 +1601,13 @@ function makeTaskCard(t) {
       state.leaseTimers.push(setInterval(updateLease, 1000));
       return card;
     }
+  }
+
+  if (clarification && clarification.question) {
+    html += '<div class="task-card-clarification">' +
+      '<span class="task-card-clarification-label">clarification</span>' +
+      '<span class="task-card-clarification-question">' + esc(clarification.question) + '</span>' +
+    '</div>';
   }
 
   card.innerHTML = html;

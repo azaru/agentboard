@@ -5,9 +5,11 @@ import {
   checkProjectTaskChecklistItem,
   createProjectTask,
   getProject,
+  getClarificationThreadProjection,
   listProjectTaskItems,
   moveTaskInProject,
   recordAttendedVerification,
+  answerClarificationThread,
   setTaskMetadata,
   type CapabilityAdapter,
   type CommentMirrorJob,
@@ -144,6 +146,40 @@ export function registerProjectTaskRoutes(
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
     return sendTaskContext(pool, { projectId: project.id, taskKey: key }, reply);
+  });
+
+  app.get('/v1/projects/:id/tasks/:key/clarification', { preHandler: auth('projects:tasks:clarification:read') }, async (req, reply) => {
+    const { id, key } = req.params as { id: string; key: string };
+    const project = await requireProjectRouteAccess(id, req, reply);
+    if (!project) return;
+    try {
+      return await getClarificationThreadProjection(pool, { projectId: project.id, taskKey: key });
+    } catch (e) {
+      return mapError(e, reply);
+    }
+  });
+
+  app.post('/v1/projects/:id/tasks/:key/clarification/:threadId/answer', { preHandler: auth('projects:tasks:clarification:answer') }, async (req, reply) => {
+    const { id, key, threadId } = req.params as { id: string; key: string; threadId: string };
+    const b = req.body as { body?: unknown; external_id?: unknown };
+    if (typeof b?.body !== 'string' || !b.body.trim()) {
+      return err(reply, 400, 'bad_request', 'body is required');
+    }
+    const project = await requireProjectRouteAccess(id, req, reply);
+    if (!project) return;
+    try {
+      const result = await answerClarificationThread(pool, {
+        projectId: project.id,
+        taskKey: key,
+        threadId,
+        body: b.body,
+        author: getAuth(req).name,
+        externalId: typeof b.external_id === 'string' ? b.external_id : undefined,
+      });
+      return reply.code(201).send(result);
+    } catch (e) {
+      return mapError(e, reply);
+    }
   });
 
   app.post('/v1/projects/:id/tasks/:key/move', { preHandler: auth('projects:tasks:move') }, async (req, reply) => {

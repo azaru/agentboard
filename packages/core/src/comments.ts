@@ -54,6 +54,7 @@ async function doAddComment(
 
     // Trigger waiting_on_human resume policy
     await maybeResumeClarificationFromComment(tx, task, {
+      id: comment.id,
       eventId: String(event.id),
       author: c.author,
       body: c.body,

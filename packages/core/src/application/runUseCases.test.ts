@@ -7,6 +7,9 @@ const mocks = vi.hoisted(() => ({
   getProjectTask: vi.fn(),
   getContext: vi.fn(),
   listComments: vi.fn(),
+  finishRun: vi.fn(),
+  addComment: vi.fn(),
+  attachContext: vi.fn(),
   getRunContextEvidenceSnapshot: vi.fn(),
   createRunContextEvidenceSnapshot: vi.fn(),
   loadStableContextSourceState: vi.fn(),
@@ -16,15 +19,21 @@ const mocks = vi.hoisted(() => ({
   documentationFromEvidence: vi.fn(),
   selectContextEvidence: vi.fn(),
   appendEvent: vi.fn(),
+  withTransaction: vi.fn(),
   workflowActionContextForTask: vi.fn(),
+  executeRunFinishedActions: vi.fn(),
   contextPrepareSources: vi.fn(),
   decisionCheckAreas: vi.fn(),
   recordWorkItemActions: vi.fn(),
+  enqueueCommentMirrorJobsForComment: vi.fn(),
+  enqueueArtifactPublishJobs: vi.fn(),
+  enqueuePrOpenJobs: vi.fn(),
+  decideRepair: vi.fn(),
 }));
 
 vi.mock('../runs.js', () => ({
   createPendingRun: vi.fn(),
-  finishRun: vi.fn(),
+  finishRun: mocks.finishRun,
   getRun: mocks.getRun,
   listRuns: mocks.listRuns,
   startRun: vi.fn(),
@@ -35,12 +44,12 @@ vi.mock('../tasks.js', () => ({
 }));
 
 vi.mock('../context.js', () => ({
-  attachContext: vi.fn(),
+  attachContext: mocks.attachContext,
   getContext: mocks.getContext,
 }));
 
 vi.mock('../comments.js', () => ({
-  addComment: vi.fn(),
+  addComment: mocks.addComment,
   listComments: mocks.listComments,
 }));
 
@@ -71,32 +80,32 @@ vi.mock('./contextOrchestrator.js', () => ({
 vi.mock('./workflowActionEngine.js', () => ({
   contextPrepareSources: mocks.contextPrepareSources,
   decisionCheckAreas: mocks.decisionCheckAreas,
-  executeRunFinishedActions: vi.fn(),
+  executeRunFinishedActions: mocks.executeRunFinishedActions,
   recordWorkItemActions: mocks.recordWorkItemActions,
   workflowActionContextForTask: mocks.workflowActionContextForTask,
 }));
 
 vi.mock('./commentMirroring.js', () => ({
-  enqueueCommentMirrorJobsForComment: vi.fn(),
+  enqueueCommentMirrorJobsForComment: mocks.enqueueCommentMirrorJobsForComment,
 }));
 
 vi.mock('./publicationOutbox.js', () => ({
-  enqueueArtifactPublishJobs: vi.fn(),
+  enqueueArtifactPublishJobs: mocks.enqueueArtifactPublishJobs,
 }));
 
 vi.mock('./pullRequestOutbox.js', () => ({
-  enqueuePrOpenJobs: vi.fn(),
+  enqueuePrOpenJobs: mocks.enqueuePrOpenJobs,
 }));
 
 vi.mock('../db.js', () => ({
-  withTransaction: vi.fn(),
+  withTransaction: mocks.withTransaction,
 }));
 
 vi.mock('./repairPolicy.js', () => ({
-  decideRepair: vi.fn(),
+  decideRepair: mocks.decideRepair,
 }));
 
-import { getRunWorkItem } from './runUseCases.js';
+import { finishRunWorkItem, getRunWorkItem } from './runUseCases.js';
 
 describe('getRunWorkItem resume context reuse', () => {
   beforeEach(() => {
@@ -188,6 +197,80 @@ describe('getRunWorkItem resume context reuse', () => {
       }),
     }));
     expect(workItem.contextEvidence).toEqual([gatheredEvidence()]);
+  });
+});
+
+describe('finishRunWorkItem clarification events', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getProjectTask.mockResolvedValue(task());
+    mocks.workflowActionContextForTask.mockResolvedValue({
+      workflowConfig: { states: { 'clarify-business': {} } },
+      onRunFinishedActions: [],
+    });
+    mocks.withTransaction.mockImplementation(async (_db: unknown, fn: (tx: unknown) => Promise<unknown>) => fn({ tx: true }));
+    mocks.getRun.mockResolvedValue({
+      ...run(),
+      id: 'run-waiting',
+      status: 'running',
+      workflowConfig: { audience: 'business' },
+    });
+    mocks.executeRunFinishedActions.mockResolvedValue({
+      publishJobs: [],
+      handledDocumentationPublish: false,
+      verifyGateFailed: false,
+    });
+    mocks.decideRepair.mockReturnValue({ action: 'none' });
+    mocks.addComment.mockResolvedValue({
+      id: 'comment-question',
+      taskId: 'task-1',
+      author: 'runner-1',
+      body: 'Which billing region should we use?',
+      externalId: null,
+      createdAt: new Date('2026-06-29T10:00:00Z'),
+    });
+    mocks.finishRun.mockResolvedValue({
+      ...run(),
+      id: 'run-waiting',
+      status: 'waiting_on_human',
+      finishedAt: new Date('2026-06-29T10:00:00Z'),
+    });
+    mocks.enqueueCommentMirrorJobsForComment.mockResolvedValue([]);
+    mocks.enqueueArtifactPublishJobs.mockResolvedValue([]);
+    mocks.enqueuePrOpenJobs.mockResolvedValue([]);
+  });
+
+  it('emits clarification.question_opened when a work item waits on a human', async () => {
+    await finishRunWorkItem({} as never, {
+      runId: 'run-waiting',
+      taskKey: '1',
+      projectId: 'project-1',
+      worker: 'runner-1',
+      status: 'waiting_on_human',
+      error: 'Needs billing context',
+      artifacts: [],
+      comments: [{ body: 'Which billing region should we use?' }],
+      artifactAdapters: [],
+      commentAdapters: [],
+    });
+
+    expect(mocks.appendEvent).toHaveBeenCalledWith(expect.anything(), {
+      type: 'clarification.question_opened',
+      projectId: 'project-1',
+      taskId: 'task-1',
+      runId: 'run-waiting',
+      actor: 'runner-1',
+      payload: {
+        runId: 'run-waiting',
+        workflow: 'clarify',
+        agentProfileKey: 'business-clarifier',
+        question: 'Which billing region should we use?',
+        reason: 'Needs billing context',
+        audience: 'business',
+        askedCommentId: 'comment-question',
+        threadId: 'task-1:clarify',
+      },
+    });
   });
 });
 
