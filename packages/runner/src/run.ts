@@ -67,12 +67,14 @@ function renderClarificationProtocol(): string {
   return [
     'Clarification question generation:',
     '1. Before asking humans anything, inspect the task title, description, conversation, context docs, context evidence, repository code/context, technical scope, previous runs, workflow config, and agent profile.',
-    '2. Infer every answer that can reasonably be inferred from that documentation and code. Treat inferred answers as answered; do not ask humans to restate them.',
-    '3. Ask only for decisions that are still blocking after that analysis. Do not ask for information that is already knowable or reasonably inferable from the provided documentation, code, context, and repository.',
-    '4. Each generated question must state why the answer cannot be inferred from the available documentation/code/context and why it blocks progress.',
-    '5. When blocked, write the human-facing question to `.agentboard/waiting-on-human` and also write `.agentboard/artifacts/clarification-question-analysis.md`.',
-    '6. The clarification audit artifact must include: checked documentation/code/context, known facts, inferred answers, inferred intent, missing blocking decisions, generated questions, and why each question is not inferable and blocking.',
-    '7. If the task is clear enough to proceed, do not ask questions. Produce the expected clarify artifact for this workflow/profile and succeed.',
+    '2. Separate user intent from AgentBoard workflow mechanics. Workflow config tells you which artifacts to produce; it is not the business or technical goal unless the task explicitly says it is.',
+    '3. Infer every answer that can reasonably be inferred from that documentation and code. If a question can be answered by exploring the codebase, explore the codebase instead. Treat inferred answers as answered; do not ask humans to restate them.',
+    '4. Ask only for decisions that are still blocking after that analysis, one question at a time. Do not ask for information that is already knowable or reasonably inferable from the provided documentation, code, context, and repository.',
+    '5. Each generated question must state why the answer cannot be inferred from the available documentation/code/context and why it blocks progress.',
+    '6. When blocked, write the human-facing question to `.agentboard/waiting-on-human` and also write `.agentboard/artifacts/clarification-question-analysis.md`.',
+    '7. The clarification audit artifact must include: checked documentation/code/context, known facts, inferred answers, inferred intent, rejected interpretations, missing blocking decisions, generated questions, and why each question is not inferable and blocking.',
+    '8. If the task is clear enough to proceed, do not ask questions. Produce the expected clarify artifact for this workflow/profile and include a concise audit section with evidence reviewed, inferred answers, rejected interpretations, residual assumptions, and next step.',
+    '9. Business clarify artifacts must describe user/business intent, scope, acceptance criteria, non-goals, and assumptions. Do not describe "creating the artifact" or "validating the workflow" as the business outcome unless the task explicitly asks to test AgentBoard itself.',
   ].join('\n');
 }
 

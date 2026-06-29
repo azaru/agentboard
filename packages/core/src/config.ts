@@ -70,6 +70,7 @@ const OnEnterSchema = z.object({
   workflow_config: WorkflowConfigSchema.optional(),
   mode: z.literal('queue').optional(),
   workers: z.array(z.enum(['human', 'agent'])).optional(),
+  claim_to: z.string().optional(),
   actions: z.array(WorkflowActionSchema).optional(),
 }).strict();
 
@@ -147,6 +148,7 @@ export interface StateConfig {
     workflowConfig?: Record<string, unknown>;
     mode?: 'queue';
     workers?: ('human' | 'agent')[];
+    claimTo?: string;
     actions?: WorkflowAction[];
   };
   onRunFinished?: {
@@ -219,6 +221,7 @@ function convertStateConfig(raw: z.infer<typeof StateConfigSchema>): StateConfig
     if (raw.on_enter.workflow_config !== undefined) result.onEnter.workflowConfig = raw.on_enter.workflow_config as Record<string, unknown>;
     if (raw.on_enter.mode !== undefined) result.onEnter.mode = raw.on_enter.mode;
     if (raw.on_enter.workers !== undefined) result.onEnter.workers = raw.on_enter.workers;
+    if (raw.on_enter.claim_to !== undefined) result.onEnter.claimTo = raw.on_enter.claim_to;
     if (raw.on_enter.actions !== undefined) result.onEnter.actions = raw.on_enter.actions as WorkflowAction[];
   }
   if (raw.on_run_finished) {
@@ -296,6 +299,7 @@ function reachableFrom(config: WorkflowConfig, startState: string): Set<string> 
     const state = config.states[cur];
     if (!state) continue;
     if (state.exit?.to) queue.push(state.exit.to);
+    if (state.onEnter?.claimTo) queue.push(state.onEnter.claimTo);
     if (state.transitions) queue.push(...state.transitions);
   }
   return visited;
@@ -395,6 +399,12 @@ export function parseConfig(yamlSource: string): ValidationResult {
     // 6. mode:queue without workers
     if (state.on_enter?.mode === 'queue' && (!state.on_enter.workers || state.on_enter.workers.length === 0)) {
       errors.push(`State '${id}': on_enter.mode 'queue' requires workers`);
+    }
+    if (state.on_enter?.claim_to && state.on_enter.mode !== 'queue') {
+      errors.push(`State '${id}': on_enter.claim_to requires mode: queue`);
+    }
+    if (state.on_enter?.claim_to && !stateIds.has(state.on_enter.claim_to)) {
+      errors.push(`State '${id}': on_enter.claim_to '${state.on_enter.claim_to}' is not a declared state`);
     }
 
     // 7. run_workflow + mode:queue conflict

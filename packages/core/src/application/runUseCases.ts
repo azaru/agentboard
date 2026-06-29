@@ -122,9 +122,10 @@ function firstSectionMatching(
   usedBodies: Set<string>,
 ): string | null {
   for (const section of sections) {
-    if (!section.heading) continue;
+    const heading = section.heading;
+    if (!heading) continue;
     if (usedBodies.has(section.body)) continue;
-    if (patterns.some(pattern => pattern.test(section.heading))) {
+    if (patterns.some(pattern => pattern.test(heading))) {
       usedBodies.add(section.body);
       return section.body;
     }

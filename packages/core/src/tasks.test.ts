@@ -196,6 +196,7 @@ describe('claimProjectTask', () => {
     });
     const query = vi.fn()
       .mockResolvedValueOnce({ rows: [row] })
+      .mockResolvedValueOnce({ rows: [{ config: { states: { todo: {} } } }] })
       .mockResolvedValueOnce({ rows: [row], rowCount: 1 })
       .mockResolvedValueOnce({
         rows: [{
@@ -214,11 +215,77 @@ describe('claimProjectTask', () => {
     const task = await claimProjectTask(db, { projectId: 'project-id', taskKey: 'AB-1' }, 'worker-1', 600, 'attended-cli');
 
     expect(task.claimedBy).toBe('worker-1');
-    expect(query.mock.calls[2]?.[1]?.[5]).toEqual(JSON.stringify({
+    expect(query.mock.calls[3]?.[1]?.[5]).toEqual(JSON.stringify({
       worker: 'worker-1',
       ttlSeconds: 600,
       source: 'attended-cli',
     }));
+  });
+
+  it('moves a queued task to claim_to while claiming its lease', async () => {
+    const now = new Date('2026-06-22T10:00:00Z');
+    const config = {
+      name: 'claim-to-test',
+      initialState: 'ready-to-develop',
+      doneState: 'done',
+      states: {
+        'ready-to-develop': {
+          onEnter: { mode: 'queue' as const, workers: ['agent' as const], claimTo: 'in-progress' },
+          transitions: ['in-progress'],
+        },
+        'in-progress': { transitions: ['done'] },
+        done: {},
+      },
+    };
+    const queued = taskRow({
+      state: 'ready-to-develop',
+      created_at: now,
+      updated_at: now,
+    });
+    const claimed = taskRow({
+      state: 'in-progress',
+      claimed_by: 'worker-1',
+      lease_expires_at: new Date('2026-06-22T11:00:00Z'),
+      created_at: now,
+      updated_at: now,
+    });
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [queued] })
+      .mockResolvedValueOnce({ rows: [{ config }] })
+      .mockResolvedValueOnce({ rows: [claimed], rowCount: 1 })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'state-event',
+          occurred_at: now,
+          type: 'task.state_changed',
+          project_id: 'project-id',
+          task_id: 'task-id',
+          run_id: null,
+          actor: 'worker-1',
+          payload: { from: 'ready-to-develop', to: 'in-progress', reason: 'claim' },
+        }],
+      })
+      .mockResolvedValueOnce({ rows: [{ config }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'claim-event',
+          occurred_at: now,
+          type: 'task.claimed',
+          project_id: 'project-id',
+          task_id: 'task-id',
+          run_id: null,
+          actor: 'worker-1',
+          payload: { worker: 'worker-1', ttlSeconds: 600, source: 'attended-cli' },
+        }],
+      });
+    const db = { query } as unknown as Db;
+
+    const task = await claimProjectTask(db, { projectId: 'project-id', taskKey: 'AB-1' }, 'worker-1', 600, 'attended-cli');
+
+    expect(task).toMatchObject({ state: 'in-progress', claimedBy: 'worker-1' });
+    expect(query.mock.calls[2]?.[0]).toContain('SET state = COALESCE');
+    expect(query.mock.calls[3]?.[1]?.[0]).toBe('task.state_changed');
+    expect(query.mock.calls[5]?.[1]?.[0]).toBe('task.claimed');
   });
 
   it('throws claim_taken when another worker still owns the lease', async () => {
@@ -230,8 +297,6 @@ describe('claimProjectTask', () => {
       updated_at: now,
     });
     const query = vi.fn()
-      .mockResolvedValueOnce({ rows: [row] })
-      .mockResolvedValueOnce({ rows: [], rowCount: 0 })
       .mockResolvedValueOnce({ rows: [row] });
     const db = { query } as unknown as Db;
 
@@ -240,7 +305,7 @@ describe('claimProjectTask', () => {
     ).rejects.toMatchObject({ code: 'claim_taken' });
   });
 
-  it('throws lease_lost when an expired lease was claimed by another worker first', async () => {
+  it('claims an expired lease for a different worker', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-06-22T10:00:00Z'));
     try {
@@ -250,22 +315,33 @@ describe('claimProjectTask', () => {
         created_at: new Date('2026-06-22T08:00:00Z'),
         updated_at: new Date('2026-06-22T09:00:00Z'),
       });
-      const current = taskRow({
-        claimed_by: 'worker-c',
+      const claimed = taskRow({
+        claimed_by: 'worker-b',
         lease_expires_at: new Date('2026-06-22T11:00:00Z'),
         created_at: new Date('2026-06-22T08:00:00Z'),
         updated_at: new Date('2026-06-22T10:00:00Z'),
       });
       const query = vi.fn()
         .mockResolvedValueOnce({ rows: [expired] })
-        .mockResolvedValueOnce({ rows: [], rowCount: 0 })
-        .mockResolvedValueOnce({ rows: [current] });
+        .mockResolvedValueOnce({ rows: [{ config: { states: { todo: {} } } }] })
+        .mockResolvedValueOnce({ rows: [claimed], rowCount: 1 })
+        .mockResolvedValueOnce({
+          rows: [{
+            id: '1',
+            occurred_at: new Date('2026-06-22T10:00:00Z'),
+            type: 'task.claimed',
+            project_id: 'project-id',
+            task_id: 'task-id',
+            run_id: null,
+            actor: 'worker-b',
+            payload: { worker: 'worker-b', ttlSeconds: 3600 },
+          }],
+        });
       const db = { query } as unknown as Db;
 
-      const result = claimProjectTask(db, { projectId: 'project-id', taskKey: 'AB-1' }, 'worker-b');
-
-      await expect(result).rejects.toBeInstanceOf(ClaimConflictError);
-      await expect(result).rejects.toMatchObject({ code: 'lease_lost' });
+      await expect(claimProjectTask(db, { projectId: 'project-id', taskKey: 'AB-1' }, 'worker-b')).resolves.toMatchObject({
+        claimedBy: 'worker-b',
+      });
     } finally {
       vi.useRealTimers();
     }

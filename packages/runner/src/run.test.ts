@@ -1351,11 +1351,13 @@ describe('executeRun()', () => {
     expect(contextMd).toContain('Clarification question generation:');
     expect(contextMd).toContain('Before asking humans anything, inspect the task title, description, conversation, context docs, context evidence, repository code/context');
     expect(contextMd).toContain('Treat inferred answers as answered; do not ask humans to restate them.');
-    expect(contextMd).toContain('Ask only for decisions that are still blocking after that analysis.');
+    expect(contextMd).toContain('Ask only for decisions that are still blocking after that analysis, one question at a time.');
+    expect(contextMd).toContain('Separate user intent from AgentBoard workflow mechanics.');
     expect(contextMd).toContain('Each generated question must state why the answer cannot be inferred from the available documentation/code/context');
     expect(contextMd).toContain('write the human-facing question to `.agentboard/waiting-on-human`');
     expect(contextMd).toContain('write `.agentboard/artifacts/clarification-question-analysis.md`');
-    expect(contextMd).toContain('checked documentation/code/context, known facts, inferred answers, inferred intent, missing blocking decisions');
+    expect(contextMd).toContain('checked documentation/code/context, known facts, inferred answers, inferred intent, rejected interpretations, missing blocking decisions');
+    expect(contextMd).toContain('Do not describe "creating the artifact" or "validating the workflow" as the business outcome');
     expect(contextMd.indexOf('## Direct instructions')).toBeGreaterThan(-1);
     expect(contextMd.indexOf('## Clarification protocol')).toBeGreaterThan(contextMd.indexOf('## Direct instructions'));
     expect(contextMd.indexOf('## Context docs')).toBeGreaterThan(contextMd.indexOf('## Clarification protocol'));

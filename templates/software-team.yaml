@@ -51,6 +51,9 @@ done_state: done
 #   on_enter.workers        — which worker types may claim from this queue.
 #                             Values: human, agent. Both can coexist.
 #
+#   on_enter.claim_to       — optional state transition applied atomically when
+#                             a worker claims an item from the queue.
+#
 #   exit.requires           — gate before a task may leave this state.
 #                             human_approve: a human explicitly calls `agentboard move`.
 #                             checklist: [item, …]: named checklist items must be
@@ -147,8 +150,9 @@ states:
   # ── 3. Clarify — Technical ─────────────────────────────────────────────────
   # Engineering reads refined-spec.md and produces a technical breakdown:
   # affected components, approach options, edge cases, acceptance criteria.
-  # A tech lead or senior dev (human_approve gate) signs off before dev starts.
-  # The output (tech-spec.md) is what the implementing agent receives on claim.
+  # If no blocking technical question remains, the item auto-advances to the
+  # development queue. The output (tech-spec.md) is what the implementing agent
+  # receives on claim.
   clarify-technical:
     on_enter:
       actions:
@@ -197,7 +201,6 @@ states:
           required: [tech-spec.md, acceptance.json, technical-scope.json]
           acceptance: [acceptance.json]
     exit:
-      requires: human_approve
       to: ready-to-develop
     clarify_sla:
       warn_after: 2d
@@ -224,6 +227,8 @@ states:
       # workers: human and agent are both valid claimants; the protocol is identical.
       # An agent runner uses `agentboard next --claim`; a developer does the same.
       workers: [human, agent]
+      # Claiming work starts implementation and mirrors the transition externally.
+      claim_to: in-progress
     # in-progress is the only valid next step — skip straight to review is not allowed.
     transitions: [in-progress]
 

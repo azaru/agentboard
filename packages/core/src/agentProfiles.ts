@@ -54,7 +54,7 @@ export const DEFAULT_AGENT_PROFILES: AgentProfileInput[] = [
     capabilities: ['clarify'],
     executorType: 'remote_worker',
     promptTemplate:
-      'Clarify business intent. Review task, conversation, previous runs, and context docs before asking. If blocked, ask concise business questions and wait. If clear, attach refined-spec.md and succeed.',
+      'Clarify the user/business intent behind the work item, not AgentBoard runner mechanics. Review task, conversation, previous runs, context docs, and relevant repo evidence before asking. If blocked after inference, ask one concise business question and wait. If clear, attach refined-spec.md with intent, scope, acceptance criteria, non-goals, assumptions, and evidence, then succeed.',
   },
   {
     key: 'technical-clarifier',
@@ -63,7 +63,7 @@ export const DEFAULT_AGENT_PROFILES: AgentProfileInput[] = [
     capabilities: ['clarify'],
     executorType: 'remote_worker',
     promptTemplate:
-      'Clarify technical decisions. Review refined-spec.md, task, conversation, previous runs, and context docs before asking. If blocked, ask concise technical questions and wait. If clear, attach tech-spec.md, acceptance.json using schemaVersion 2 with verifiable id/description/check criteria plus repo/cwd/scope when known, and technical-scope.json using schemaVersion 1 with affectedRepos, components, owners, reviewers, risks, noGoZones, verificationPlan entries referencing acceptance ids, and implementationNotes; then succeed.',
+      'Clarify the technical implementation path from refined-spec.md, task context, prior conversation, previous runs, docs, and repo evidence. If blocked after inference, ask one concise technical question and wait. If clear, attach tech-spec.md, acceptance.json using schemaVersion 2 with verifiable id/description/check criteria plus repo/cwd/scope when known, and technical-scope.json using schemaVersion 1 with affectedRepos, components, owners, reviewers, risks, noGoZones, verificationPlan entries referencing acceptance ids, and implementationNotes; then succeed.',
   },
   {
     key: 'claude-code',

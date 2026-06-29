@@ -697,6 +697,89 @@ async function doMoveTask(
   return movedTask;
 }
 
+function claimTransitionTarget(config: WorkflowConfig, state: string): string | null {
+  const onEnter = config.states[state]?.onEnter;
+  if (onEnter?.mode !== 'queue') return null;
+  return typeof onEnter.claimTo === 'string' && onEnter.claimTo.trim().length > 0
+    ? onEnter.claimTo
+    : null;
+}
+
+async function validateClaimTransition(
+  tx: pg.PoolClient,
+  input: {
+    config: WorkflowConfig;
+    task: Task;
+    to: string;
+    principal: TransitionPrincipal;
+  },
+): Promise<void> {
+  const from = input.task.state;
+  const allowed = allowedTransitions(input.config, from);
+  if (allowed !== 'any' && !allowed.includes(input.to)) {
+    throw new InvalidTransitionError(
+      `Transition from '${from}' to '${input.to}' is not allowed`
+    );
+  }
+  if (!input.config.states[input.to]) {
+    throw new InvalidTransitionError(`State '${input.to}' is not declared in project config`);
+  }
+
+  const exitRequirementBlock = await evaluateExitRequirementsForTransition(tx, {
+    config: input.config,
+    task: input.task,
+    from,
+    to: input.to,
+    principal: input.principal,
+  });
+  if (exitRequirementBlock) throw exitRequirementBlock.error;
+  const decisionGateBlock = await evaluateDecisionChecksForExit(tx, {
+    task: input.task,
+    from,
+    to: input.to,
+    actor: input.principal.name,
+    actions: decisionCheckActionsForExit(input.config, from),
+  });
+  if (decisionGateBlock) throw decisionGateBlock.error;
+  const policyGateBlock = await evaluatePolicyGatesForTransition(tx, {
+    config: input.config,
+    task: input.task,
+    from,
+    to: input.to,
+    actor: input.principal.name,
+  });
+  if (policyGateBlock) throw policyGateBlock.error;
+}
+
+async function recordClaimTransition(
+  tx: pg.PoolClient,
+  input: {
+    before: Task;
+    after: Task;
+    to: string;
+    principal: TransitionPrincipal;
+  },
+): Promise<void> {
+  const event = await appendEvent(tx, {
+    type: 'task.state_changed',
+    projectId: input.before.projectId,
+    taskId: input.before.id,
+    actor: input.principal.name,
+    payload: { from: input.before.state, to: input.to, reason: 'claim' },
+  });
+  if (shouldMirrorExternalTransition(input.before, input.principal)) {
+    await enqueueWorkItemTransitionJob(tx, {
+      provider: input.before.externalProvider!,
+      projectId: input.before.projectId,
+      taskId: input.before.id,
+      fromState: input.before.state,
+      toState: input.to,
+      requestedBy: input.principal.name,
+    });
+  }
+  await onStateEntered(tx, input.after, String(event.id));
+}
+
 export async function moveProjectTask(
   db: Db,
   projectIdOrSlug: string,
@@ -750,52 +833,73 @@ export async function claimProjectTask(
   source?: string,
   actor?: string
 ): Promise<Task> {
-  const ttl = ttlSeconds ?? 3600;
-  const key = lookup.taskKey;
+  const doClaim = async (tx: pg.PoolClient): Promise<Task> => {
+    const ttl = ttlSeconds ?? 3600;
+    const key = lookup.taskKey;
+    const principal = normalizeTransitionPrincipal(actor ?? worker);
 
-  // Check task exists first (for a clear NotFoundError)
-  const existing = await queryProjectTaskRow(db, lookup);
-  if (!existing) throw new NotFoundError(taskNotFoundMessage(lookup));
+    const existing = await queryProjectTaskRow(tx, lookup, 'FOR UPDATE');
+    if (!existing) throw new NotFoundError(taskNotFoundMessage(lookup));
+    const existingTask = rowToTask(existing);
 
-  // Atomic single-statement claim: only succeeds if unclaimed, already ours, or lease expired
-  const updated = await db.query<TaskRow>(
-    `UPDATE tasks
-     SET claimed_by = $1, lease_expires_at = now() + ($2::int * interval '1 second'), updated_at = now()
-     WHERE project_id = $3
-       AND key = $4
-       AND external_deleted_at IS NULL
-       AND (claimed_by IS NULL OR claimed_by = $1 OR lease_expires_at < now())
-     RETURNING *`,
-    [worker, ttl, lookup.projectId, lookup.taskKey]
-  );
-
-  if (updated.rows.length === 0) {
-    const current = await queryProjectTaskRow(db, lookup);
-    const currentOwner = current?.claimed_by ?? existing.claimed_by ?? 'unknown';
-    const existingLeaseExpired = existing.lease_expires_at !== null && existing.lease_expires_at < new Date();
-    if (existingLeaseExpired) {
+    const currentOwner = existing.claimed_by ?? 'unknown';
+    const leaseAvailable = existing.claimed_by === null ||
+      existing.claimed_by === worker ||
+      (existing.lease_expires_at !== null && existing.lease_expires_at < new Date());
+    if (!leaseAvailable) {
       throw new ClaimConflictError(
-        `Task '${key}' lease expired and was claimed by '${currentOwner}'. Re-run next or claim another task.`,
-        'lease_lost',
+        `Task '${key}' is already claimed by '${currentOwner}'. Wait for the lease to expire or ask the owner to release it.`,
+        'claim_taken',
       );
     }
-    throw new ClaimConflictError(
-      `Task '${key}' is already claimed by '${currentOwner}'. Wait for the lease to expire or ask the owner to release it.`,
-      'claim_taken',
+
+    const config = await projectConfig(tx, existing.project_id);
+    const claimTo = claimTransitionTarget(config, existing.state);
+    if (claimTo) {
+      await validateClaimTransition(tx, {
+        config,
+        task: existingTask,
+        to: claimTo,
+        principal,
+      });
+    }
+
+    const updated = await tx.query<TaskRow>(
+      `UPDATE tasks
+       SET state = COALESCE($1, state),
+           claimed_by = $2,
+           lease_expires_at = now() + ($3::int * interval '1 second'),
+           updated_at = now()
+       WHERE id = $4
+         AND external_deleted_at IS NULL
+       RETURNING *`,
+      [claimTo, worker, ttl, existing.id],
     );
-  }
+    const claimed = rowToTask(updated.rows[0]!);
 
-  const claimed = rowToTask(updated.rows[0]!);
+    if (claimTo) {
+      await recordClaimTransition(tx, {
+        before: existingTask,
+        after: claimed,
+        to: claimTo,
+        principal,
+      });
+    }
 
-  await appendEvent(db, {
-    type: 'task.claimed',
-    projectId: claimed.projectId,
-    taskId: claimed.id,
-    actor: actor ?? worker,
-    payload: { worker, ttlSeconds: ttl, ...(source ? { source } : {}) },
-  });
+    await appendEvent(tx, {
+      type: 'task.claimed',
+      projectId: claimed.projectId,
+      taskId: claimed.id,
+      actor: actor ?? worker,
+      payload: { worker, ttlSeconds: ttl, ...(source ? { source } : {}) },
+    });
 
-  return claimed;
+    return claimed;
+  };
+
+  return 'totalCount' in db
+    ? withTransaction(db as pg.Pool, doClaim)
+    : doClaim(db as pg.PoolClient);
 }
 
 export async function claimNext(
@@ -807,36 +911,69 @@ export async function claimNext(
   source?: string,
   actor?: string
 ): Promise<Task | null> {
-  const ttl = ttlSeconds ?? 3600;
+  const doClaimNext = async (tx: pg.PoolClient): Promise<Task | null> => {
+    const ttl = ttlSeconds ?? 3600;
+    const principal = normalizeTransitionPrincipal(actor ?? worker);
+    const config = await projectConfig(tx, projectId);
+    const claimTo = claimTransitionTarget(config, state);
 
-  const res = await db.query<TaskRow>(
-    `UPDATE tasks
-     SET claimed_by = $1, lease_expires_at = now() + ($2::int * interval '1 second'), updated_at = now()
-     WHERE id = (
-       SELECT id FROM tasks
-       WHERE project_id = $3 AND state = $4
+    const selected = await tx.query<TaskRow>(
+      `SELECT * FROM tasks
+       WHERE project_id = $1 AND state = $2
          AND external_deleted_at IS NULL
          AND (claimed_by IS NULL OR lease_expires_at < now())
        ORDER BY created_at
        FOR UPDATE SKIP LOCKED
-       LIMIT 1
-     )
-     RETURNING *`,
-    [worker, ttl, projectId, state]
-  );
+       LIMIT 1`,
+      [projectId, state],
+    );
+    if (selected.rows.length === 0) return null;
 
-  if (res.rows.length === 0) return null;
-  const task = rowToTask(res.rows[0]!);
+    const beforeClaim = rowToTask(selected.rows[0]!);
+    if (claimTo) {
+      await validateClaimTransition(tx, {
+        config,
+        task: beforeClaim,
+        to: claimTo,
+        principal,
+      });
+    }
 
-  await appendEvent(db, {
-    type: 'task.claimed',
-    projectId: task.projectId,
-    taskId: task.id,
-    actor: actor ?? worker,
-    payload: { worker, ttlSeconds: ttl, ...(source ? { source } : {}) },
-  });
+    const res = await tx.query<TaskRow>(
+      `UPDATE tasks
+       SET state = COALESCE($1, state),
+           claimed_by = $2,
+           lease_expires_at = now() + ($3::int * interval '1 second'),
+           updated_at = now()
+       WHERE id = $4
+       RETURNING *`,
+      [claimTo, worker, ttl, beforeClaim.id],
+    );
+    const task = rowToTask(res.rows[0]!);
 
-  return task;
+    if (claimTo) {
+      await recordClaimTransition(tx, {
+        before: beforeClaim,
+        after: task,
+        to: claimTo,
+        principal,
+      });
+    }
+
+    await appendEvent(tx, {
+      type: 'task.claimed',
+      projectId: task.projectId,
+      taskId: task.id,
+      actor: actor ?? worker,
+      payload: { worker, ttlSeconds: ttl, ...(source ? { source } : {}) },
+    });
+
+    return task;
+  };
+
+  return 'totalCount' in db
+    ? withTransaction(db as pg.Pool, doClaimNext)
+    : doClaimNext(db as pg.PoolClient);
 }
 
 export async function claimNextProjectTask(

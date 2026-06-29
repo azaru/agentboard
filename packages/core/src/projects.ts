@@ -95,7 +95,6 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
         ],
       },
       exit: {
-        requires: 'human_approve',
         to: 'ready-to-develop',
       },
       clarifySla: {
@@ -108,6 +107,7 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
       onEnter: {
         mode: 'queue',
         workers: ['human', 'agent'],
+        claimTo: 'in-progress',
       },
       transitions: ['in-progress'],
     },

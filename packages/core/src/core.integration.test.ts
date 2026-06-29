@@ -792,6 +792,10 @@ states:
         acceptance: ['acceptance.json'],
       },
     ]);
+    expect(template!.defaultConfig.states['clarify-technical']?.exit).toEqual({
+      to: 'ready-to-develop',
+    });
+    expect(template!.defaultConfig.states['ready-to-develop']?.onEnter?.claimTo).toBe('in-progress');
   });
 
   it('beforeEach provisions the internal project workflow', async () => {
@@ -1377,6 +1381,49 @@ ${actions}
     expect(claimed1!.id).not.toBe(claimed2!.id);
     expect(claimed1!.claimedBy).toBe('worker-1');
     expect(claimed2!.claimedBy).toBe('worker-2');
+  });
+
+  it('claimNext moves queue items through claim_to while preserving the lease', async () => {
+    const project = await createProject(pool, {
+      name: 'Claim To Queue',
+      config: {
+        name: 'claim-to',
+        initialState: 'ready-to-develop',
+        doneState: 'done',
+        states: {
+          'ready-to-develop': {
+            onEnter: { mode: 'queue', workers: ['agent'], claimTo: 'in-progress' },
+            transitions: ['in-progress'],
+          },
+          'in-progress': { transitions: ['done'] },
+          done: {},
+        },
+      },
+    });
+    const task = await createTaskForProject(pool, project.id, { title: 'Claim starts implementation', state: 'ready-to-develop' });
+
+    const claimed = await claimNextProjectTask(pool, project.slug, 'ready-to-develop', 'worker-claim', 3600, 'attended-cli');
+
+    expect(claimed).toMatchObject({
+      id: task.id,
+      state: 'in-progress',
+      claimedBy: 'worker-claim',
+    });
+    expect(claimed!.leaseExpiresAt).not.toBeNull();
+
+    const events = await pool.query<{ type: string; payload: Record<string, unknown> }>(
+      `SELECT type, payload
+       FROM events
+       WHERE task_id = $1 AND type IN ('task.state_changed', 'task.claimed')
+       ORDER BY occurred_at, id`,
+      [task.id],
+    );
+    expect(events.rows.map(row => row.type)).toEqual(['task.state_changed', 'task.claimed']);
+    expect(events.rows[0]!.payload).toMatchObject({
+      from: 'ready-to-develop',
+      to: 'in-progress',
+      reason: 'claim',
+    });
   });
 
   // ---- claimNext returns null on empty queue ----

@@ -50,13 +50,13 @@ states:
           required: [tech-spec.md, acceptance.json, technical-scope.json]
           acceptance: [acceptance.json]
     exit:
-      requires: human_approve
       to: ready-to-develop
 
   ready-to-develop:
     on_enter:
       mode: queue
       workers: [human, agent]
+      claim_to: in-progress
     transitions: [in-progress]
 
   in-progress:
@@ -115,8 +115,10 @@ describe('parseConfig', () => {
       required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
       acceptance: ['acceptance.json'],
     });
+    expect(cfg.states['clarify-technical']?.exit).toEqual({ to: 'ready-to-develop' });
     expect(cfg.states['ready-to-develop']?.onEnter?.mode).toBe('queue');
     expect(cfg.states['ready-to-develop']?.onEnter?.workers).toEqual(['human', 'agent']);
+    expect(cfg.states['ready-to-develop']?.onEnter?.claimTo).toBe('in-progress');
     expect(cfg.adapters?.jira?.project).toBe('AB');
     expect(cfg.adapters?.jira?.statusMap?.['Backlog']).toBe('intake');
   });
@@ -558,6 +560,42 @@ adapters:
 `);
     expect(result.valid).toBe(false);
     expect(result.errors.some(e => e.includes('ghost'))).toBe(true);
+  });
+
+  it('errors when claim_to is used outside queue mode', () => {
+    const result = parseConfig(`
+name: test
+initial_state: ready
+done_state: done
+states:
+  ready:
+    on_enter:
+      claim_to: in-progress
+    transitions: [in-progress]
+  in-progress:
+    transitions: [done]
+  done: {}
+`);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(e => e.includes("on_enter.claim_to requires mode: queue"))).toBe(true);
+  });
+
+  it('errors when claim_to references an undeclared state', () => {
+    const result = parseConfig(`
+name: test
+initial_state: ready
+done_state: done
+states:
+  ready:
+    on_enter:
+      mode: queue
+      workers: [agent]
+      claim_to: ghost
+    transitions: [done]
+  done: {}
+`);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(e => e.includes("on_enter.claim_to 'ghost'"))).toBe(true);
   });
 
   it('parses explicit policy gates without introducing a generic DSL', () => {

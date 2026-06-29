@@ -229,7 +229,15 @@ export function registerProjectTaskRoutes(
     const b = req.body as { worker?: unknown; ttl_seconds?: unknown; source?: unknown };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
-    return sendClaimTask(pool, { projectId: project.id, taskKey: key }, b, getAuth(req).name, reply, task => toProjectTaskDto(project, task));
+    return sendClaimTask(
+      pool,
+      { projectId: project.id, taskKey: key },
+      b,
+      getAuth(req).name,
+      reply,
+      task => toProjectTaskDto(project, task),
+      processDueWorkItemTransitionJobs,
+    );
   });
 
   app.post('/v1/projects/:id/tasks/:key/release', { preHandler: auth('projects:tasks:release') }, async (req, reply) => {
@@ -331,6 +339,7 @@ export function registerProjectTaskRoutes(
         source: typeof b.source === 'string' ? b.source : undefined,
       });
       if (task === null) return reply.code(204).send();
+      await processDueWorkItemTransitionJobs();
       return reply.code(200).send(toProjectTaskDto(project, task));
     } catch (e) {
       return mapError(e, reply);

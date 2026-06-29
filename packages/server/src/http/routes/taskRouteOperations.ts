@@ -52,6 +52,7 @@ export async function sendClaimTask(
   actor: string,
   reply: FastifyReply,
   presentTask: PresentTask = identityTaskPresenter,
+  afterClaim?: () => Promise<void>,
 ) {
   if (typeof body?.worker !== 'string') return err(reply, 400, 'bad_request', 'worker is required');
   try {
@@ -62,6 +63,7 @@ export async function sendClaimTask(
       ttlSeconds: typeof body.ttl_seconds === 'number' ? body.ttl_seconds : undefined,
       source: typeof body.source === 'string' ? body.source : undefined,
     });
+    if (afterClaim) await afterClaim();
     return presentTask(task);
   } catch (e) {
     return mapError(e, reply);
