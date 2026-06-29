@@ -254,8 +254,9 @@ describe('validate()', () => {
       workflow: 'mapped',
       technicalScope: {
         raw: {},
+        affectedRepos: [{ repo: 'worker', reason: 'Worker change', confidence: 'high' }],
         repo: 'worker',
-        components: [],
+        components: [{ repo: 'worker', pathGlob: 'packages/worker/**', type: 'worker' }],
         noGoZones: [],
       },
     })).toMatchObject({ repo: { key: 'api' }, reason: 'workflow' });
@@ -263,8 +264,9 @@ describe('validate()', () => {
       workflow: 'fallback',
       technicalScope: {
         raw: {},
+        affectedRepos: [{ repo: 'worker', reason: 'Worker change', confidence: 'high' }],
         repo: 'worker',
-        components: [],
+        components: [{ repo: 'worker', pathGlob: 'packages/worker/**', type: 'worker' }],
         noGoZones: [],
       },
     })).toMatchObject({ repo: { key: 'worker' }, reason: 'technical_scope' });

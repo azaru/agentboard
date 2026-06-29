@@ -390,7 +390,7 @@ export async function executeRun(
   try {
     const worktreeChanges = await listWorktreeChanges(worktreeDir);
     mutationViolations = findMutationPolicyViolations(worktreeChanges, mutationPolicy);
-    scopeGuardResult = evaluateScopeGuard(worktreeChanges, technicalScope, scopeGuardConfig);
+    scopeGuardResult = evaluateScopeGuard(worktreeChanges, technicalScope, scopeGuardConfig, selectedRepo.key);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     await api.finishRun(runId, {

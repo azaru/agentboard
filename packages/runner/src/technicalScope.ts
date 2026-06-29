@@ -1,10 +1,18 @@
 export interface TechnicalScopeComponent {
-  name?: string;
-  paths: string[];
+  repo: string;
+  pathGlob: string;
+  type: string;
+}
+
+export interface TechnicalScopeAffectedRepo {
+  repo: string;
+  reason: string;
+  confidence: 'low' | 'medium' | 'high';
 }
 
 export interface TechnicalScope {
   raw: unknown;
+  affectedRepos: TechnicalScopeAffectedRepo[];
   repo?: string;
   components: TechnicalScopeComponent[];
   noGoZones: string[];
@@ -49,66 +57,49 @@ function normalizePathPattern(value: string): string {
   return value.trim().replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/\/+$/, '');
 }
 
-function firstStringList(record: Record<string, unknown>, keys: string[]): string[] {
-  for (const key of keys) {
-    const values = trimmedStringList(record[key]);
-    if (values.length > 0) return values;
-  }
-  return [];
+function parseAffectedRepos(value: unknown): TechnicalScopeAffectedRepo[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): TechnicalScopeAffectedRepo[] => {
+    const repo = asRecord(item);
+    const key = optionalTrimmedString(repo['repo']) ?? optionalTrimmedString(repo['repository']);
+    const reason = optionalTrimmedString(repo['reason']) ?? '';
+    const confidence = repo['confidence'];
+    if (!key || !reason || (confidence !== 'low' && confidence !== 'medium' && confidence !== 'high')) return [];
+    return [{ repo: key, reason, confidence }];
+  });
 }
 
 function parseComponents(value: unknown): TechnicalScopeComponent[] {
-  if (Array.isArray(value)) {
-    return value.flatMap((item): TechnicalScopeComponent[] => {
-      if (typeof item === 'string' && item.trim()) {
-        return [{ name: item.trim(), paths: item.includes('/') ? [normalizePathPattern(item)] : [] }];
-      }
-      const component = asRecord(item);
-      const paths = firstStringList(component, ['paths', 'pathPatterns', 'allowedPaths', 'includes', 'include']);
-      const name = optionalTrimmedString(component['name']) ?? optionalTrimmedString(component['key']);
-      if (!name && paths.length === 0) return [];
-      return [{ ...(name ? { name } : {}), paths }];
-    });
-  }
-
-  const record = asRecord(value);
-  return Object.entries(record).flatMap(([name, rawComponent]): TechnicalScopeComponent[] => {
-    if (Array.isArray(rawComponent)) {
-      return [{ name, paths: trimmedStringList(rawComponent) }];
-    }
-    const component = asRecord(rawComponent);
-    const paths = firstStringList(component, ['paths', 'pathPatterns', 'allowedPaths', 'includes', 'include']);
-    return [{ name, paths }];
-  }).filter(component => component.name || component.paths.length > 0);
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): TechnicalScopeComponent[] => {
+    const component = asRecord(item);
+    const repo = optionalTrimmedString(component['repo']) ?? optionalTrimmedString(component['repository']);
+    const pathGlob = optionalTrimmedString(component['pathGlob']) ?? optionalTrimmedString(component['path_glob']);
+    const type = optionalTrimmedString(component['type']) ?? '';
+    if (!repo || !pathGlob || !type) return [];
+    return [{ repo, pathGlob: normalizePathPattern(pathGlob), type }];
+  });
 }
 
 function parseNoGoZones(value: unknown): string[] {
-  if (Array.isArray(value)) return trimmedStringList(value);
-  const record = asRecord(value);
-  return firstStringList(record, ['paths', 'pathPatterns', 'blockedPaths', 'excludes', 'exclude']);
+  return Array.isArray(value) ? trimmedStringList(value) : [];
 }
 
 export function parseTechnicalScope(value: unknown): TechnicalScope | undefined {
   const root = asRecord(value);
   if (Object.keys(root).length === 0) return undefined;
-  const scope = asRecord(root['scope']);
-  const source = Object.keys(scope).length > 0 ? { ...root, ...scope } : root;
+  if (root['schemaVersion'] !== 1) return undefined;
 
-  const repo =
-    optionalTrimmedString(source['runnerRepo']) ??
-    optionalTrimmedString(source['repo']) ??
-    optionalTrimmedString(source['repository']);
-  const components = parseComponents(source['components']);
-  const noGoZones = parseNoGoZones(
-    source['noGoZones'] ??
-    source['no_go_zones'] ??
-    source['blockedPaths'] ??
-    source['forbiddenPaths'],
-  );
+  const affectedRepos = parseAffectedRepos(root['affectedRepos']);
+  const components = parseComponents(root['components']);
+  const noGoZones = parseNoGoZones(root['noGoZones']);
+  const uniqueRepos = [...new Set(affectedRepos.map(repo => repo.repo))];
+  const repo = uniqueRepos.length === 1 ? uniqueRepos[0] : undefined;
 
-  if (!repo && components.length === 0 && noGoZones.length === 0) return undefined;
+  if (affectedRepos.length === 0 && components.length === 0 && noGoZones.length === 0) return undefined;
   return {
     raw: value,
+    affectedRepos,
     ...(repo ? { repo } : {}),
     components,
     noGoZones,
@@ -154,10 +145,13 @@ export function evaluateScopeGuard(
   changes: Array<{ path: string }>,
   technicalScope: TechnicalScope | undefined,
   guard: ScopeGuardConfig | undefined,
+  selectedRepoKey?: string,
 ): ScopeGuardResult | undefined {
   if (!guard || !technicalScope) return undefined;
 
-  const allowedPaths = [...new Set(technicalScope.components.flatMap(component => component.paths))];
+  const allowedPaths = [...new Set(technicalScope.components
+    .filter(component => !selectedRepoKey || component.repo === selectedRepoKey)
+    .map(component => component.pathGlob))];
   const noGoZones = technicalScope.noGoZones;
   const violations: ScopeGuardViolation[] = [];
 
@@ -185,6 +179,7 @@ export function evaluateScopeGuard(
 export function technicalScopeSummary(scope: TechnicalScope): Record<string, unknown> {
   return {
     ...(scope.repo ? { repo: scope.repo } : {}),
+    affectedRepos: scope.affectedRepos,
     components: scope.components,
     noGoZones: scope.noGoZones,
   };
