@@ -9,16 +9,6 @@ concreto y al riesgo de producto.
 numero de entrada == numero de plan en `.agents/tech_debt_tasks/NNN-*.md`. La
 banda Pn y las dependencias estan en cada titulo y en `## Bandas de prioridad`.
 
-## 005 — Correlacion de comentarios que reanudan clarify  · P2 (005a) / P4 (005b)
-
-`onCommentAdded` (`policy.ts:84`) resume si el ultimo run esta `waiting_on_human`,
-sin validar autor/tipo/correlacion; el dedup `${task.id}:${commentEventId}:${workflow}`
-permite dos resumes concurrentes desde dos comentarios.
-- Riesgo: ruido de Jira/GitHub/API dispara runs y puede correr dos clarify
-  concurrentes sobre la misma task.
-- Plan: `tech_debt_tasks/005-comment-resume-correlation.md`
-  (005a politica de autor / 005b replyToken diferido).
-
 ## 006 — Clarify resume con contexto estable y cacheable  · P2 (006a) / P4 (006b)
 
 El runner re-renderiza `context.md` con los bloques VOLATILES primero
@@ -82,7 +72,6 @@ front/back/infra a la vez sin worktrees mutables de todos.
 
 ```text
 P2  Loop de clarify correcto (rebanadas baratas, sin tablas)
-    005a politica de autor + anti-concurrencia
     006a reordenar context.md + reuse de snapshot
 
 P3  Estructura de spec (incremental, project-scoped)
@@ -138,6 +127,16 @@ antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
   CLI y api-client tienen wrapper. Ver `packages/core/src/tasks.ts`,
   `packages/server/src/http/routes/projectTasks.ts` y
   `packages/cli/src/commands/checklist.ts`.
+- ~~Correlacion de comentarios que reanudan clarify (005a)~~ - resuelto.
+  `onCommentAdded` fue reemplazado por `maybeResumeClarificationFromComment`:
+  core solo reanuda desde comentarios humanos/no-echo cuando el ultimo run esta
+  `waiting_on_human`. El resume queda deduplicado por task + run esperado
+  (`${task.id}:${waitingRun.id}:${workflow}:resume`) y no crea un segundo run si
+  ya existe uno `pending`/`running` con `workflow_config.resume_from`. `run.created`
+  incluye evidencia de correlacion (`commentEventId`, `commentExternalId`,
+  `commentAuthor`, `correlation`). 005b (`replyToken`) sigue diferido por fragil.
+  Ver `packages/core/src/policy.ts`, `packages/core/src/comments.ts` y
+  `packages/core/src/policy.test.ts`.
 - ~~El outbox tiene dead-letters invisibles~~ - resuelto. Los tres outboxes
   comparten `MAX_OUTBOX_ATTEMPTS` (`core/src/outboxIssues.ts`); los dead-letters se
   exponen via `GET /v1/projects/:id/outbox-issues` y se reintentan con

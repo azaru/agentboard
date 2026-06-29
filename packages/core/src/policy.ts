@@ -54,15 +54,44 @@ export async function onStateEntered(
   });
 }
 
+type ClarificationResumeComment = {
+  eventId: string;
+  author: string;
+  body: string;
+  externalId?: string | null;
+};
+
+function isAutomatedCommentAuthor(author: string): boolean {
+  const normalized = author.trim().toLowerCase();
+  return normalized === '' ||
+    normalized === 'system' ||
+    normalized === 'runner' ||
+    normalized === 'adapter' ||
+    normalized === 'bot' ||
+    normalized.endsWith('[bot]') ||
+    normalized.startsWith('worker') ||
+    normalized.startsWith('runner-') ||
+    normalized.endsWith('-adapter') ||
+    normalized.endsWith('-worker');
+}
+
+function isAgentBoardEcho(body: string): boolean {
+  return body.trimStart().toLowerCase().startsWith('[agentboard]');
+}
+
 /**
  * Called after comment.added on a task.
- * If the task's latest run is waiting_on_human → resume with a new run.
+ * If the task's latest run is waiting_on_human and the comment looks like an
+ * external/human answer, creates one resume run for that waiting run.
  */
-export async function onCommentAdded(
+export async function maybeResumeClarificationFromComment(
   tx: pg.PoolClient,
   task: Task,
-  commentEventId: string
+  comment: ClarificationResumeComment
 ): Promise<void> {
+  if (isAutomatedCommentAuthor(comment.author)) return;
+  if (isAgentBoardEcho(comment.body)) return;
+
   // Find latest run for this task
   const runRes = await tx.query<{
     id: string;
@@ -84,7 +113,17 @@ export async function onCommentAdded(
   if (latestRun.status !== 'waiting_on_human') return;
 
   const workflow = latestRun.workflow;
-  const dedupKey = `${task.id}:${commentEventId}:${workflow}`;
+  const inFlightResume = await tx.query<{ id: string }>(
+    `SELECT id FROM runs
+     WHERE task_id = $1
+       AND status IN ('pending', 'running')
+       AND workflow_config->>'resume_from' = $2
+     LIMIT 1`,
+    [task.id, latestRun.id],
+  );
+  if (inFlightResume.rows.length > 0) return;
+
+  const dedupKey = `${task.id}:${latestRun.id}:${workflow}:resume`;
   const workflowConfig = { ...(latestRun.workflow_config ?? {}), resume_from: latestRun.id };
 
   await createPendingRun(tx, {
@@ -97,6 +136,15 @@ export async function onCommentAdded(
       profileId: latestRun.agent_profile_id,
       snapshot: latestRun.agent_profile_snapshot ?? {},
     },
-    eventPayload: { resumeFrom: latestRun.id },
+    eventPayload: {
+      resumeFrom: latestRun.id,
+      commentEventId: comment.eventId,
+      commentExternalId: comment.externalId ?? null,
+      commentAuthor: comment.author,
+      correlation: {
+        type: comment.externalId ? 'external_comment' : 'comment',
+        reason: 'human_comment_on_waiting_run',
+      },
+    },
   });
 }

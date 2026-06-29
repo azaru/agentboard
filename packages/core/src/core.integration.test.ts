@@ -1393,8 +1393,18 @@ ${actions}
   });
 
   // ---- waiting_on_human dedup ----
-  it('adding comment twice with the same external_id is deduped (null on second)', async () => {
+  it('adding comment twice with the same external_id does not create a second resume run', async () => {
     const task = await createTaskForProject(pool, 'test-project', { title: 'Dedup comment', state: 'backlog' });
+    const run = await createRun(pool, {
+      projectId: task.projectId,
+      taskKey: task.key,
+      workflow: 'clarify',
+    });
+    expect(run).not.toBeNull();
+    await pool.query(
+      `UPDATE runs SET status = 'waiting_on_human' WHERE id = $1`,
+      [run!.id]
+    );
 
     const c1 = await addComment(pool, taskRef(task), {
       author: 'user',
@@ -1409,6 +1419,9 @@ ${actions}
       externalId: 'jira-comment-1', // same external id
     });
     expect(c2).toBeNull();
+
+    const runs = await listRuns(pool, taskRef(task));
+    expect(runs).toHaveLength(2);
   });
 
   it('applyProjectConfig with partial migrate map fails without moving tasks or config', async () => {

@@ -2,7 +2,7 @@ import type pg from 'pg';
 import type { Db, Comment } from './types.js';
 import { NotFoundError } from './errors.js';
 import { appendEvent } from './events.js';
-import { onCommentAdded } from './policy.js';
+import { maybeResumeClarificationFromComment } from './policy.js';
 import { withTransaction } from './db.js';
 import { getProjectTask, type ProjectTaskRef } from './tasks.js';
 
@@ -53,7 +53,12 @@ async function doAddComment(
     });
 
     // Trigger waiting_on_human resume policy
-    await onCommentAdded(tx, task, String(event.id));
+    await maybeResumeClarificationFromComment(tx, task, {
+      eventId: String(event.id),
+      author: c.author,
+      body: c.body,
+      externalId: c.externalId ?? null,
+    });
 
     return comment;
   } catch (err: unknown) {

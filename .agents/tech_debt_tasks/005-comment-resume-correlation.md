@@ -1,5 +1,23 @@
 # 005 - Correlacion robusta de comentarios que reanudan clarify
 
+Estado: resuelta para 005a. 005b (`replyToken`) queda diferido.
+
+Evidencia:
+- `onCommentAdded` fue reemplazado por `maybeResumeClarificationFromComment`.
+- `comments.ts` pasa `eventId`, `author`, `body` y `externalId` al dominio.
+- Core bloquea autores automatizados y comentarios echo `[agentboard]` antes de
+  inspeccionar runs.
+- El resume solo nace si el ultimo run esta `waiting_on_human` y no existe ya un
+  resume `pending`/`running` con `workflow_config.resume_from` igual al run en espera.
+- El dedup key del resume se ata al run esperado, no al comentario:
+  `${task.id}:${waitingRun.id}:${workflow}:resume`.
+- `run.created` registra evidencia de correlacion: `resumeFrom`, `commentEventId`,
+  `commentExternalId`, `commentAuthor` y `correlation`.
+- Tests ejecutados: `npx tsc -p tsconfig.json --noEmit`,
+  `npx vitest run packages/core/src/policy.test.ts`, `pnpm build`,
+  `pnpm test:unit`. `npx vitest run packages/core/src/core.integration.test.ts`
+  se ejecuto pero salto por falta de `DATABASE_URL`.
+
 ## Problema
 
 `onCommentAdded` (`policy.ts:84`) reanuda si el ultimo run esta `waiting_on_human`,
@@ -54,4 +72,3 @@ propio canal puede no soportarlo). Si se hace:
 - `onCommentAdded` deja de resumir por cualquier autor.
 - No hay dos resumes concurrentes para la misma task.
 - Cada resume tiene evidencia de correlacion en el event payload.
-</content>
