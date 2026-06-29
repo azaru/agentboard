@@ -223,12 +223,17 @@ describe.skipIf(!DB_URL)('server integration', () => {
       method: 'POST',
       url: `/v1/projects/${projectId}/tasks`,
       headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
-      payload: JSON.stringify({ title: 'Project API task', description: 'Created without board input' }),
+      payload: JSON.stringify({
+        title: 'Project API task',
+        description: 'Created without board input',
+        metadata: { repo: 'api', taskType: 'feature', components: ['backend'] },
+      }),
     });
     expect(createRes.statusCode).toBe(201);
     const created = JSON.parse(createRes.body);
     expect(created.state).toBe('intake');
     expect(created.projectId).toBe(projectId);
+    expect(created.metadata).toEqual({ repo: 'api', taskType: 'feature', components: ['backend'] });
     expect(created.boardId).toBeUndefined();
 
     const listRes = await app.inject({
@@ -239,7 +244,17 @@ describe.skipIf(!DB_URL)('server integration', () => {
     expect(listRes.statusCode).toBe(200);
     const listed = JSON.parse(listRes.body).find((task: { key: string }) => task.key === created.key);
     expect(listed.projectId).toBe(projectId);
+    expect(listed.metadata).toEqual({ repo: 'api', taskType: 'feature', components: ['backend'] });
     expect(listed.boardId).toBeUndefined();
+
+    const metadataRes = await app.inject({
+      method: 'PATCH',
+      url: `/v1/projects/${projectId}/tasks/${created.key}/metadata`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ metadata: { repo: 'web', components: ['frontend'] } }),
+    });
+    expect(metadataRes.statusCode).toBe(200);
+    expect(JSON.parse(metadataRes.body).metadata).toEqual({ repo: 'web', components: ['frontend'] });
 
     const moveRes = await app.inject({
       method: 'POST',
@@ -1373,6 +1388,7 @@ describe.skipIf(!DB_URL)('server integration', () => {
       payload: JSON.stringify({
         title: 'Clarify remote worker contract',
         description: 'Need a remote worker API contract.',
+        metadata: { repo: 'api' },
       }),
     });
     expect(taskRes.statusCode).toBe(201);
@@ -1465,6 +1481,7 @@ describe.skipIf(!DB_URL)('server integration', () => {
     const workItem = JSON.parse(workItemRes.body);
     expect(workItem.task.key).toBe(taskKey);
     expect(workItem.task.projectId).toBe(projectId);
+    expect(workItem.task.metadata).toEqual({ repo: 'api' });
     expect(workItem.task.boardId).toBeUndefined();
     expect(workItem.workflowConfig).toEqual({ output_artifact: 'refined-spec.md' });
     expect(workItem.agentProfileSnapshot.key).toBe('business-clarifier');

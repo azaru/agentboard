@@ -61,6 +61,7 @@ export interface TaskDetail {
   title: string;
   state?: string;
   description: string;
+  metadata: Record<string, unknown>;
   claimedBy?: string | null;
   createdAt?: string;
   updatedAt?: string;

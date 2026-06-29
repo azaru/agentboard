@@ -42,6 +42,7 @@ type ClaimedCommentMirrorJobRow = {
   task_title: string;
   task_description: string;
   task_state: string;
+  task_metadata: unknown;
   task_external_provider: string | null;
   task_external_id: string | null;
   task_external_deleted_at: Date | null;
@@ -85,6 +86,9 @@ function rowToTask(row: ClaimedCommentMirrorJobRow): Task {
     title: row.task_title,
     description: row.task_description,
     state: row.task_state,
+    metadata: row.task_metadata && typeof row.task_metadata === 'object' && !Array.isArray(row.task_metadata)
+      ? row.task_metadata as Record<string, unknown>
+      : {},
     externalProvider: row.task_external_provider,
     externalId: row.task_external_id,
     externalDeletedAt: row.task_external_deleted_at,
@@ -205,6 +209,7 @@ export async function claimCommentMirrorJobs(
        t.title AS task_title,
        t.description AS task_description,
        t.state AS task_state,
+       t.metadata AS task_metadata,
        t.external_provider AS task_external_provider,
        t.external_id AS task_external_id,
        t.external_deleted_at AS task_external_deleted_at,

@@ -53,6 +53,7 @@ describe('comment mirror application helpers', () => {
       title: 'Task',
       description: '',
       state: 'ready',
+      metadata: {},
       externalProvider: 'jira',
       externalId: 'AB-1',
       externalDeletedAt: null,

@@ -26,6 +26,7 @@ import {
   listProjectTasks,
   moveProjectTask,
   releaseProjectTask,
+  updateProjectTaskMetadata,
   type ProjectTaskRef,
   type TransitionPrincipal,
 } from '../tasks.js';
@@ -62,6 +63,7 @@ export async function createProjectTask(
     state?: string;
     externalProvider?: string;
     externalId?: string;
+    metadata?: unknown;
     actor?: string;
   },
 ): Promise<Task> {
@@ -71,6 +73,7 @@ export async function createProjectTask(
     state: input.state,
     externalProvider: input.externalProvider,
     externalId: input.externalId,
+    metadata: input.metadata,
     actor: input.actor,
   });
 }
@@ -98,6 +101,13 @@ export async function getTaskContextDocs(
   input: ProjectTaskRef,
 ): Promise<ContextDoc[]> {
   return getContext(db, input);
+}
+
+export async function setTaskMetadata(
+  db: Db,
+  input: ProjectTaskRef & { metadata: unknown; actor: string },
+): Promise<Task> {
+  return updateProjectTaskMetadata(db, input, input.metadata, input.actor);
 }
 
 export async function moveTaskInProject(

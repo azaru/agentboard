@@ -59,6 +59,32 @@ describe('AgentBoardApiClient task queue contract', () => {
     });
   });
 
+  it('creates project tasks with metadata through the project-first endpoint', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse(201, projectTaskBody('SOFT-1', 'ready', { repo: 'web' })),
+    );
+    const client = new AgentBoardApiClient('http://agentboard.test', 'test-token');
+
+    const task = await client.createProjectTask('api project', {
+      title: 'Implement web change',
+      description: 'Route to frontend',
+      metadata: { repo: 'web', components: ['frontend'] },
+    });
+
+    expect(task.metadata).toEqual({ repo: 'web' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://agentboard.test/v1/projects/api%20project/tasks',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          title: 'Implement web change',
+          description: 'Route to frontend',
+          metadata: { repo: 'web', components: ['frontend'] },
+        }),
+      }),
+    );
+  });
+
   it('gets project adoption through the project-first endpoint', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       jsonResponse(200, {
@@ -160,6 +186,7 @@ describe('AgentBoardApiClient task queue contract', () => {
         createdAt: '2026-06-22T00:00:00.000Z',
       }))
       .mockResolvedValueOnce(jsonResponse(200, { ok: true }))
+      .mockResolvedValueOnce(jsonResponse(200, projectTaskBody('SOFT-1', 'review', { repo: 'web' })))
       .mockResolvedValueOnce(jsonResponse(200, projectTaskBody('SOFT-1', 'review')));
     const client = new AgentBoardApiClient('http://agentboard.test');
 
@@ -175,6 +202,7 @@ describe('AgentBoardApiClient task queue contract', () => {
     });
     await client.createProjectTaskRun('api project', 'SOFT-1', { workflow: 'clarify' });
     await client.checkProjectTaskChecklistItem('api project', 'SOFT-1', 'qa');
+    await client.updateProjectTaskMetadata('api project', 'SOFT-1', { repo: 'web' });
     await client.releaseProjectTask('api project', 'SOFT-1', 'worker-1');
 
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
@@ -186,6 +214,7 @@ describe('AgentBoardApiClient task queue contract', () => {
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/context',
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/runs',
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/checklist/items',
+      'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/metadata',
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/release',
     ]);
     expect(JSON.parse(String(fetchMock.mock.calls[2]![1]?.body))).toEqual({
@@ -197,6 +226,10 @@ describe('AgentBoardApiClient task queue contract', () => {
     });
     expect(JSON.parse(String(fetchMock.mock.calls[7]![1]?.body))).toEqual({
       item: 'qa',
+    });
+    expect(fetchMock.mock.calls[8]?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchMock.mock.calls[8]![1]?.body))).toEqual({
+      metadata: { repo: 'web' },
     });
   });
 
@@ -361,18 +394,19 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
-function taskBody(key: string, state: string) {
+function taskBody(key: string, state: string, metadata: Record<string, unknown> = {}) {
   return {
     key,
     state,
     title: 'Implement API',
     description: '',
+    metadata,
   };
 }
 
-function projectTaskBody(key: string, state: string) {
+function projectTaskBody(key: string, state: string, metadata: Record<string, unknown> = {}) {
   return {
-    ...taskBody(key, state),
+    ...taskBody(key, state, metadata),
     projectId: 'project-1',
   };
 }

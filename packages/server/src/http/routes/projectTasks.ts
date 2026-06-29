@@ -8,6 +8,7 @@ import {
   listProjectTaskItems,
   moveTaskInProject,
   recordAttendedVerification,
+  setTaskMetadata,
   type CapabilityAdapter,
   type CommentMirrorJob,
   type RunVerificationResult,
@@ -61,11 +62,16 @@ export function registerProjectTaskRoutes(
       state?: unknown;
       external_provider?: unknown;
       external_id?: unknown;
+      metadata?: unknown;
     };
     if (typeof b?.title !== 'string') return err(reply, 400, 'bad_request', 'title is required');
     const project = await getProject(pool, id);
     if (!project) return err(reply, 404, 'not_found', `Project '${id}' not found`);
-    if (!requireProjectAccess(getAuth(req), project.id, reply)) return;
+    const authInfo = getAuth(req);
+    if (!requireProjectAccess(authInfo, project.id, reply)) return;
+    if (b.metadata !== undefined && authInfo.role === 'adapter') {
+      return err(reply, 403, 'forbidden', 'Adapters cannot set task metadata');
+    }
     try {
       const task = await createProjectTask(pool, {
         projectId: project.id,
@@ -74,7 +80,8 @@ export function registerProjectTaskRoutes(
         state: typeof b.state === 'string' ? b.state : undefined,
         externalProvider: typeof b.external_provider === 'string' ? b.external_provider : undefined,
         externalId: typeof b.external_id === 'string' ? b.external_id : undefined,
-        actor: getAuth(req).name,
+        metadata: b.metadata,
+        actor: authInfo.name,
       });
       return reply.code(201).send(toProjectTaskDto(project, task));
     } catch (e) {
@@ -112,6 +119,24 @@ export function registerProjectTaskRoutes(
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
     return sendTaskDetail(pool, { projectId: project.id, taskKey: key }, reply, task => toProjectTaskDto(project, task));
+  });
+
+  app.patch('/v1/projects/:id/tasks/:key/metadata', { preHandler: auth('projects:tasks:metadata:update') }, async (req, reply) => {
+    const { id, key } = req.params as { id: string; key: string };
+    const b = req.body as { metadata?: unknown };
+    const project = await requireProjectRouteAccess(id, req, reply);
+    if (!project) return;
+    try {
+      const task = await setTaskMetadata(pool, {
+        projectId: project.id,
+        taskKey: key,
+        metadata: b?.metadata,
+        actor: getAuth(req).name,
+      });
+      return reply.code(200).send(toProjectTaskDto(project, task));
+    } catch (e) {
+      return mapError(e, reply);
+    }
   });
 
   app.get('/v1/projects/:id/tasks/:key/context', { preHandler: auth('projects:tasks:context:get') }, async (req, reply) => {

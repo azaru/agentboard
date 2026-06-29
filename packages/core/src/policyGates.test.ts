@@ -168,6 +168,7 @@ function task(): Task {
     title: 'Policy task',
     description: '',
     state: 'review',
+    metadata: {},
     externalProvider: null,
     externalId: null,
     externalDeletedAt: null,

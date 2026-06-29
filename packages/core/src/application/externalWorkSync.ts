@@ -40,6 +40,7 @@ type TaskRow = {
   title: string;
   description: string;
   state: string;
+  metadata: unknown;
   external_provider: string | null;
   external_id: string | null;
   external_deleted_at: Date | null;
@@ -57,6 +58,9 @@ function rowToTask(row: TaskRow): Task {
     title: row.title,
     description: row.description,
     state: row.state,
+    metadata: row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
+      ? row.metadata as Record<string, unknown>
+      : {},
     externalProvider: row.external_provider,
     externalId: row.external_id,
     externalDeletedAt: row.external_deleted_at,

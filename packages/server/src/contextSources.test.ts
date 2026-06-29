@@ -44,7 +44,7 @@ describe('context source helpers', () => {
         cache: { get: vi.fn(), set: vi.fn() },
       },
       projectId: 'project-id',
-      task: { id: 'task-id', projectId: 'project-id', key: 'AB-2', title: 'Task', description: '', state: 'todo', externalProvider: null, externalId: null, externalDeletedAt: null, claimedBy: null, leaseExpiresAt: null, createdAt: new Date(), updatedAt: new Date() },
+      task: { id: 'task-id', projectId: 'project-id', key: 'AB-2', title: 'Task', description: '', state: 'todo', metadata: {}, externalProvider: null, externalId: null, externalDeletedAt: null, claimedBy: null, leaseExpiresAt: null, createdAt: new Date(), updatedAt: new Date() },
       run: { id: 'run-id', taskId: 'task-id', workflow: 'clarify', dedupKey: null, status: 'pending', worker: null, workflowConfig: {}, agentProfileId: null, agentProfileSnapshot: {}, output: {}, error: null, startedAt: null, finishedAt: null, createdAt: new Date() },
       source: 'similar_tasks',
       query: 'billing retry',

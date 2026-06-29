@@ -304,6 +304,39 @@ export class AgentBoardApiClient {
     return body;
   }
 
+  async createProjectTask(
+    projectIdOrSlug: string,
+    input: {
+      title: string;
+      description?: string;
+      state?: string;
+      externalProvider?: string;
+      externalId?: string;
+      metadata?: Record<string, unknown>;
+    },
+  ): Promise<ProjectTaskDetail> {
+    const { status, body } = await this.request<ProjectTaskDetail>(
+      'POST',
+      `/v1/projects/${encodeURIComponent(projectIdOrSlug)}/tasks`,
+      {
+        title: input.title,
+        description: input.description,
+        state: input.state,
+        external_provider: input.externalProvider,
+        external_id: input.externalId,
+        metadata: input.metadata,
+      },
+    );
+    if (status !== 201) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to create project task for ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
   async getProjectAdoption(
     projectIdOrSlug: string,
     input: { windowDays?: number } = {},
@@ -402,6 +435,26 @@ export class AgentBoardApiClient {
         status,
         body,
         `Failed to get task ${taskKey} in project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+    return body;
+  }
+
+  async updateProjectTaskMetadata(
+    projectIdOrSlug: string,
+    taskKey: string,
+    metadata: Record<string, unknown>,
+  ): Promise<ProjectTaskDetail> {
+    const { status, body } = await this.request<ProjectTaskDetail>(
+      'PATCH',
+      `${projectTaskPath(projectIdOrSlug, taskKey)}/metadata`,
+      { metadata },
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to update metadata for task ${taskKey} in project ${projectIdOrSlug}: HTTP ${status}`,
       );
     }
     return body;

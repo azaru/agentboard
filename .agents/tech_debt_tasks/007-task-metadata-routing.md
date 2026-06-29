@@ -1,5 +1,24 @@
 # 007 - Metadata persistente para routing por tarea  [P3, habilita 011/009]
 
+Estado: resuelta.
+
+Evidencia:
+- Migracion `022_task_metadata.sql` anade `tasks.metadata jsonb not null default '{}'`.
+- `Task` y DTOs project-scoped exponen `metadata`.
+- `createTaskForProject` acepta metadata validada y `updateProjectTaskMetadata`
+  reemplaza metadata con evento `task.metadata_updated`.
+- La validacion solo acepta `runnerRepo`, `repo`, `repository`, `taskType` y
+  `components`; rechaza objetos no validos, keys arbitrarias y exceso de tamano.
+- HTTP acepta metadata en create para no-adapters y expone
+  `PATCH /v1/projects/:id/tasks/:key/metadata` para admin/worker.
+- `api-client` tiene wrappers `createProjectTask` y `updateProjectTaskMetadata`.
+- El work item ya entrega `task.metadata`, asi que el runner puede seleccionar repo
+  por prioridad `task_metadata`.
+- Tests ejecutados: `npx tsc -p tsconfig.json --noEmit`,
+  `npx vitest run packages/core/src/tasks.test.ts packages/api-client/src/client.test.ts packages/runner/src/config.test.ts packages/runner/src/run.test.ts`,
+  `npx vitest run packages/server/src/server.integration.test.ts packages/core/src/core.integration.test.ts`.
+  Las integrations saltaron por falta de `DATABASE_URL`.
+
 ## Problema
 
 El runner prioriza `task.metadata.runnerRepo/repo/repository`, pero `tasks` no

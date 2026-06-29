@@ -374,6 +374,7 @@ function task(overrides: Partial<Task> = {}): Task {
     createdAt: now,
     updatedAt: now,
     ...overrides,
+    metadata: overrides.metadata ?? {},
   };
 }
 

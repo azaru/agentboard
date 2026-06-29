@@ -237,6 +237,7 @@ function task(): Task {
     title: 'Clarify task',
     description: 'Needs business details',
     state: 'clarify-business',
+    metadata: {},
     externalProvider: null,
     externalId: null,
     externalDeletedAt: null,

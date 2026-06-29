@@ -5,6 +5,7 @@ import {
   completeProjectTask,
   getTaskByExternal,
   moveProjectTask,
+  validateTaskMetadata,
   type Db,
 } from './index.js';
 
@@ -37,6 +38,29 @@ describe('task external lookup', () => {
       expect.stringContaining('tasks.project_id = $3'),
       ['jira', 'AB-1', 'project-id']
     );
+  });
+});
+
+describe('task metadata validation', () => {
+  it('normalizes supported routing metadata keys', () => {
+    expect(validateTaskMetadata({
+      repo: ' web ',
+      taskType: ' feature ',
+      components: [' api ', 'web', 'api'],
+    })).toEqual({
+      repo: 'web',
+      taskType: 'feature',
+      components: ['api', 'web'],
+    });
+  });
+
+  it('rejects invalid, arbitrary, or oversized metadata', () => {
+    expect(() => validateTaskMetadata(['repo'])).toThrow('metadata must be an object');
+    expect(() => validateTaskMetadata({ token: 'secret' })).toThrow('Invalid task metadata');
+    expect(() => validateTaskMetadata({ repo: '' })).toThrow('Invalid task metadata');
+    expect(() => validateTaskMetadata({ components: ['api', 42] })).toThrow('Invalid task metadata');
+    expect(() => validateTaskMetadata({ components: Array.from({ length: 51 }, (_, i) => `c${i}`) }))
+      .toThrow('Invalid task metadata');
   });
 });
 
@@ -455,6 +479,7 @@ function taskRow(overrides: Partial<{
   title: string;
   description: string;
   state: string;
+  metadata: Record<string, unknown>;
   external_provider: string | null;
   external_id: string | null;
   external_deleted_at: Date | null;
@@ -471,6 +496,7 @@ function taskRow(overrides: Partial<{
     title: 'Task',
     description: '',
     state: 'todo',
+    metadata: {},
     external_provider: null,
     external_id: null,
     external_deleted_at: null,

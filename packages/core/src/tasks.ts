@@ -18,6 +18,7 @@ type TaskRow = {
   title: string;
   description: string;
   state: string;
+  metadata: unknown;
   external_provider: string | null;
   external_id: string | null;
   external_deleted_at: Date | null;
@@ -37,7 +38,14 @@ export interface TransitionPrincipal {
   role?: string;
 }
 
+export type TaskMetadata = Record<string, unknown>;
+
 type TransitionActor = string | TransitionPrincipal;
+
+const TASK_METADATA_ALLOWED_KEYS = new Set(['runnerRepo', 'repo', 'repository', 'taskType', 'components']);
+const TASK_METADATA_MAX_BYTES = 4096;
+const TASK_METADATA_STRING_MAX_LENGTH = 120;
+const TASK_METADATA_COMPONENTS_MAX_ITEMS = 50;
 
 function normalizeTransitionPrincipal(actor: TransitionActor): TransitionPrincipal {
   return typeof actor === 'string' ? { name: actor } : actor;
@@ -56,6 +64,65 @@ function isAutomationPrincipal(principal: TransitionPrincipal): boolean {
     name.endsWith('-worker');
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+export function validateTaskMetadata(value: unknown): TaskMetadata {
+  if (value === undefined) return {};
+  const record = asRecord(value);
+  if (!record) throw new ValidationError('metadata must be an object', ['metadata must be an object']);
+
+  const errors: string[] = [];
+  const metadata: TaskMetadata = {};
+  for (const [key, rawValue] of Object.entries(record)) {
+    if (!TASK_METADATA_ALLOWED_KEYS.has(key)) {
+      errors.push(`metadata.${key} is not an allowed key`);
+      continue;
+    }
+    if (key === 'components') {
+      if (!Array.isArray(rawValue)) {
+        errors.push('metadata.components must be an array of strings');
+        continue;
+      }
+      if (rawValue.length > TASK_METADATA_COMPONENTS_MAX_ITEMS) {
+        errors.push(`metadata.components must have at most ${TASK_METADATA_COMPONENTS_MAX_ITEMS} items`);
+      }
+      const components = rawValue
+        .map(item => typeof item === 'string' ? item.trim() : item)
+        .filter((item): item is string => typeof item === 'string' && item.length > 0);
+      if (components.length !== rawValue.length) {
+        errors.push('metadata.components must contain only non-empty strings');
+      }
+      if (components.some(item => item.length > TASK_METADATA_STRING_MAX_LENGTH)) {
+        errors.push(`metadata.components items must be at most ${TASK_METADATA_STRING_MAX_LENGTH} characters`);
+      }
+      metadata.components = [...new Set(components)];
+      continue;
+    }
+
+    if (typeof rawValue !== 'string' || !rawValue.trim()) {
+      errors.push(`metadata.${key} must be a non-empty string`);
+      continue;
+    }
+    const trimmed = rawValue.trim();
+    if (trimmed.length > TASK_METADATA_STRING_MAX_LENGTH) {
+      errors.push(`metadata.${key} must be at most ${TASK_METADATA_STRING_MAX_LENGTH} characters`);
+      continue;
+    }
+    metadata[key] = trimmed;
+  }
+
+  const byteLength = Buffer.byteLength(JSON.stringify(metadata), 'utf8');
+  if (byteLength > TASK_METADATA_MAX_BYTES) {
+    errors.push(`metadata must be at most ${TASK_METADATA_MAX_BYTES} bytes`);
+  }
+  if (errors.length > 0) throw new ValidationError('Invalid task metadata', errors);
+  return metadata;
+}
+
 function rowToTask(row: TaskRow): Task {
   return {
     id: row.id,
@@ -64,6 +131,7 @@ function rowToTask(row: TaskRow): Task {
     title: row.title,
     description: row.description,
     state: row.state,
+    metadata: asRecord(row.metadata) ?? {},
     externalProvider: row.external_provider,
     externalId: row.external_id,
     externalDeletedAt: row.external_deleted_at,
@@ -119,6 +187,7 @@ async function doCreateTask(
     state?: string;
     externalProvider?: string;
     externalId?: string;
+    metadata?: unknown;
     actor?: string;
   }
 ): Promise<Task> {
@@ -130,13 +199,14 @@ async function doCreateTask(
     );
   }
   const key = await allocateKey(tx, project.id);
+  const metadata = validateTaskMetadata(t.metadata);
 
   const taskRes = await tx.query<TaskRow>(
-    `INSERT INTO tasks (project_id, key, title, description, state, external_provider, external_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `INSERT INTO tasks (project_id, key, title, description, state, external_provider, external_id, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING *`,
     [project.id, key, t.title, t.description ?? '', initialState,
-     t.externalProvider ?? null, t.externalId ?? null]
+     t.externalProvider ?? null, t.externalId ?? null, JSON.stringify(metadata)]
   );
   const task = rowToTask(taskRes.rows[0]!);
   await enqueueSemanticMemoryIndexJob({
@@ -152,7 +222,7 @@ async function doCreateTask(
     projectId: project.id,
     taskId: task.id,
     actor: t.actor ?? 'system',
-    payload: { key, title: t.title, state: initialState },
+    payload: { key, title: t.title, state: initialState, metadata },
   });
 
   // Trigger policy on initial state entry
@@ -170,6 +240,7 @@ export async function createTaskForProject(
     state?: string;
     externalProvider?: string;
     externalId?: string;
+    metadata?: unknown;
     actor?: string;
   }
 ): Promise<Task> {
@@ -187,6 +258,36 @@ export async function createTaskForProject(
 export async function getProjectTask(db: Db, ref: ProjectTaskRef): Promise<Task | null> {
   const row = await queryProjectTaskRow(db, ref);
   return row ? rowToTask(row) : null;
+}
+
+export async function updateProjectTaskMetadata(
+  db: Db,
+  lookup: ProjectTaskRef,
+  metadataInput: unknown,
+  actor: string,
+): Promise<Task> {
+  const metadata = validateTaskMetadata(metadataInput);
+  const task = await getProjectTask(db, lookup);
+  if (!task) throw new NotFoundError(taskNotFoundMessage(lookup));
+  const res = await db.query<TaskRow>(
+    `UPDATE tasks
+     SET metadata = $1, updated_at = now()
+     WHERE project_id = $2 AND key = $3
+     RETURNING *`,
+    [JSON.stringify(metadata), lookup.projectId, lookup.taskKey],
+  );
+  const updated = rowToTask(res.rows[0]!);
+  await appendEvent(db, {
+    type: 'task.metadata_updated',
+    projectId: updated.projectId,
+    taskId: updated.id,
+    actor,
+    payload: {
+      previous: task.metadata,
+      metadata,
+    },
+  });
+  return updated;
 }
 
 export interface ExternalTaskScope {

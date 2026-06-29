@@ -149,7 +149,10 @@ export {
   completeProjectTask,
   markTaskExternalDeleted,
   restoreTaskExternal,
+  updateProjectTaskMetadata,
+  validateTaskMetadata,
   type ProjectTaskRef,
+  type TaskMetadata,
   type TransitionPrincipal,
 } from './tasks.js';
 
@@ -386,6 +389,7 @@ export {
   listTaskComments,
   moveTaskInProject,
   releaseProjectTaskWork,
+  setTaskMetadata,
   type TaskDetail,
 } from './application/taskOperations.js';
 

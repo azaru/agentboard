@@ -9,14 +9,6 @@ concreto y al riesgo de producto.
 numero de entrada == numero de plan en `.agents/tech_debt_tasks/NNN-*.md`. La
 banda Pn y las dependencias estan en cada titulo y en `## Bandas de prioridad`.
 
-## 007 — Metadata persistente para routing por tarea  · P3 · habilita 011/009
-
-`selectRunnerRepo` prioriza `repoKeyFromTask` -> `task.metadata`, pero ni el tipo
-`Task` (`types.ts`) ni la tabla `tasks` tienen `metadata`. La prioridad
-`task_metadata` es codigo muerto.
-- Riesgo: routing por tarea fantasma; fuerza workflows artificiales.
-- Plan: `tech_debt_tasks/007-task-metadata-routing.md`.
-
 ## 008 — Threads de clarificacion como PROYECCION  · P3
 
 La clarificacion no tiene entidad propia; el estado se reconstruye desde
@@ -64,7 +56,6 @@ front/back/infra a la vez sin worktrees mutables de todos.
 P2  Loop de clarify correcto (sin deuda activa)
 
 P3  Estructura de spec (incremental, project-scoped)
-    007  tasks.metadata jsonb
     008  clarification threads como proyeccion
     009  technical-scope.json (capstone)
     010  SLA de clarificacion
@@ -136,6 +127,18 @@ antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
   y vuelve a gather/select. 006b (bundle/particion stable/thread/delta) sigue
   diferido. Ver `packages/core/src/application/runUseCases.ts`,
   `packages/core/src/runContextStableHash.ts` y `packages/runner/src/run.ts`.
+- ~~Metadata persistente para routing por tarea~~ - resuelto.
+  `tasks.metadata jsonb not null default '{}'` existe por migracion 022 y `Task`
+  expone `metadata`. Core valida una superficie estrecha (`runnerRepo`, `repo`,
+  `repository`, `taskType`, `components`), rechaza objetos arbitrarios/no validos
+  y permite create/update con evento `task.metadata_updated`. HTTP expone metadata
+  en DTOs project-scoped, permite create con metadata para no-adapters y anade
+  `PATCH /v1/projects/:id/tasks/:key/metadata` para admin/worker. El api-client
+  tiene wrappers typed para create/update, y el work item entrega `task.metadata`
+  al runner, haciendo alcanzable la prioridad `task_metadata` de `selectRunnerRepo`.
+  Ver `packages/core/migrations/022_task_metadata.sql`,
+  `packages/core/src/tasks.ts`, `packages/server/src/http/routes/projectTasks.ts`
+  y `packages/api-client/src/client.ts`.
 - ~~El outbox tiene dead-letters invisibles~~ - resuelto. Los tres outboxes
   comparten `MAX_OUTBOX_ATTEMPTS` (`core/src/outboxIssues.ts`); los dead-letters se
   exponen via `GET /v1/projects/:id/outbox-issues` y se reintentan con

@@ -115,6 +115,7 @@ export interface Task {
   title: string;
   description: string;
   state: string;
+  metadata: Record<string, unknown>;
   externalProvider: string | null;
   externalId: string | null;
   externalDeletedAt: Date | null;
