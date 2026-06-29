@@ -141,6 +141,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 45. `technical-scope.json` es el contrato maquina de la salida tecnica de clarify.
     `tech-spec.md` sigue siendo la narrativa humana y `acceptance.json` sigue siendo el contrato de verificacion; `technical-scope.json` (`schemaVersion: 1`) declara repos afectados, componentes repo/path, owners/reviewers, riesgos, zonas no-go, plan de verificacion referenciando acceptance ids e implementationNotes. Core lo valida dentro de `artifact.validate` cuando el workflow lo requiere. El runner puede usarlo como selector declarativo de repo solo despues de metadata de tarea, workflow_config y mapping de workflow, y `scopeGuard` (`warn`/`fail`) compara cambios contra componentes/no-go zones sin convertirse en rules engine generico. La UI solo proyecta el alcance ya adjuntado; no calcula producto ni sustituye revision humana.
 
+46. Las aclaraciones abiertas tienen SLA declarativo y se escalan via comment mirror.
+    `clarify_sla` vive en el estado del workflow (`warn_after`, `escalate_after`, `notify`) y no muta estado: solo proyecta antiguedad/owner esperado y emite `clarification.sla_breached`. La identidad de una pregunta abierta es el run que la abrio (`openedRunId`), no solo `threadId`, porque el mismo workflow puede abrir ciclos posteriores. El barrido se ejecuta en el scheduler/outbox-worker existente antes de comment mirror; crea un comentario `system` idempotente y reusa `comment_mirror_jobs`. No hay broker, scheduler ni job type nuevo.
+
 ## Deuda Activa
 
 - Extraer normalizers puros por evento si Jira/GitHub crecen mas; los clientes HTTP provider ya estan separados.

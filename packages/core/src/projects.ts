@@ -38,13 +38,14 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
         ],
         runWorkflow: 'clarify',
         agentProfile: 'business-clarifier',
-        workflowConfig: {
-          audience: 'business',
-          context_sources: ['task.description', 'project.docs', 'similar_tasks', 'project.decisions'],
-          decision_areas: ['context', 'workflow-actions', 'adapters'],
-          output_artifact: 'refined-spec.md',
+          workflowConfig: {
+            audience: 'business',
+            required_role: 'product',
+            context_sources: ['task.description', 'project.docs', 'similar_tasks', 'project.decisions'],
+            decision_areas: ['context', 'workflow-actions', 'adapters'],
+            output_artifact: 'refined-spec.md',
+          },
         },
-      },
       onRunFinished: {
         actions: [
           { type: 'artifact.validate', required: ['refined-spec.md'] },
@@ -54,6 +55,11 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
       exit: {
         requires: 'human_approve',
         to: 'clarify-technical',
+      },
+      clarifySla: {
+        warnAfter: '2d',
+        escalateAfter: '5d',
+        notify: { comment: true },
       },
     },
     'clarify-technical': {
@@ -70,13 +76,14 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
         ],
         runWorkflow: 'clarify',
         agentProfile: 'technical-clarifier',
-        workflowConfig: {
-          audience: 'technical',
-          context_sources: ['task.description', 'context.refined-spec', 'project.docs', 'similar_tasks', 'project.decisions'],
-          decision_areas: ['context', 'workflow-actions', 'adapters'],
-          output_artifacts: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
-          technical_scope_artifact: 'technical-scope.json',
-          output_artifact: 'tech-spec.md',
+          workflowConfig: {
+            audience: 'technical',
+            required_role: 'engineering',
+            context_sources: ['task.description', 'context.refined-spec', 'project.docs', 'similar_tasks', 'project.decisions'],
+            decision_areas: ['context', 'workflow-actions', 'adapters'],
+            output_artifacts: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
+            technical_scope_artifact: 'technical-scope.json',
+            output_artifact: 'tech-spec.md',
         },
       },
       onRunFinished: {
@@ -92,6 +99,11 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
       exit: {
         requires: 'human_approve',
         to: 'ready-to-develop',
+      },
+      clarifySla: {
+        warnAfter: '2d',
+        escalateAfter: '5d',
+        notify: { comment: true },
       },
     },
     'ready-to-develop': {

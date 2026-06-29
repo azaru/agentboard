@@ -46,7 +46,13 @@ describe('computeProjectAdoption', () => {
         taskId: 'task-2',
         payload: { source: 'daemon' },
       }),
-    ], { documents: 2, acceptedDecisions: 1 });
+      event({
+        type: 'clarification.question_opened',
+        occurredAt: new Date('2026-06-25T09:00:00.000Z'),
+        taskId: 'task-1',
+        payload: { threadId: 'task-1:clarify' },
+      }),
+    ], { documents: 2, acceptedDecisions: 1 }, { now: baseTime });
 
     expect(adoption).toMatchObject({
       attendedWorkersActive: 1,
@@ -58,6 +64,9 @@ describe('computeProjectAdoption', () => {
       memoryDocuments: 2,
       acceptedDecisions: 1,
       memoryAccumulating: true,
+      waitingOnHumanOpenCount: 1,
+      waitingOnHumanAgeP50Seconds: 3600,
+      waitingOnHumanAgeP95Seconds: 3600,
     });
   });
 
@@ -92,6 +101,9 @@ describe('computeProjectAdoption', () => {
       memoryDocuments: null,
       acceptedDecisions: null,
       memoryAccumulating: null,
+      waitingOnHumanOpenCount: 0,
+      waitingOnHumanAgeP50Seconds: null,
+      waitingOnHumanAgeP95Seconds: null,
     });
   });
 });

@@ -1,11 +1,14 @@
 import type { Db } from '../types.js';
 import { getProjectWorkflow } from '../projectWorkflow.js';
+import { computeWaitingOnHumanAgeMetrics } from './projectMetrics.js';
 
 const ADOPTION_EVENT_TYPES = [
   'task.claimed',
   'task.state_changed',
   'workflow.verify_passed',
   'workflow.verify_failed',
+  'clarification.question_opened',
+  'clarification.question_answered',
 ];
 
 export interface ProjectAdoption {
@@ -20,6 +23,9 @@ export interface ProjectAdoption {
   memoryDocuments: number | null;
   acceptedDecisions: number | null;
   memoryAccumulating: boolean | null;
+  waitingOnHumanOpenCount: number;
+  waitingOnHumanAgeP50Seconds: number | null;
+  waitingOnHumanAgeP95Seconds: number | null;
 }
 
 export interface AdoptionEvent {
@@ -46,7 +52,7 @@ function eventSource(event: AdoptionEvent): string {
 export function computeProjectAdoption(
   events: AdoptionEvent[],
   memory: { documents: number | null; acceptedDecisions: number | null },
-  options: { doneState?: string } = {},
+  options: { doneState?: string; now?: Date } = {},
 ): Omit<ProjectAdoption, 'windowDays' | 'generatedAt'> {
   const doneState = options.doneState ?? 'done';
   const attendedClaims = events.filter(event =>
@@ -81,6 +87,7 @@ export function computeProjectAdoption(
   const attendedVerifyTotal = attendedVerifyPassed + attendedVerifyFailed;
   const memorySignals = [memory.documents, memory.acceptedDecisions]
     .filter((value): value is number => typeof value === 'number');
+  const waitingOnHumanAge = computeWaitingOnHumanAgeMetrics(events, options.now ?? new Date());
 
   return {
     attendedWorkersActive: attendedWorkers.size,
@@ -94,6 +101,9 @@ export function computeProjectAdoption(
     memoryAccumulating: memorySignals.length > 0
       ? memorySignals.some(value => value > 0)
       : null,
+    waitingOnHumanOpenCount: waitingOnHumanAge.openCount,
+    waitingOnHumanAgeP50Seconds: waitingOnHumanAge.p50Seconds,
+    waitingOnHumanAgeP95Seconds: waitingOnHumanAge.p95Seconds,
   };
 }
 
@@ -140,6 +150,7 @@ export async function getProjectAdoption(
     acceptedDecisions: Number(decisions.rows[0]?.count ?? 0),
   }, {
     doneState,
+    now: windowEnd,
   });
 
   return {

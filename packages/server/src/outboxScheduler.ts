@@ -9,6 +9,7 @@ export function startOutboxScheduler(
   effects: Pick<ApplicationEffects,
     | 'processDueCommentMirrorJobs'
     | 'processDuePublishJobs'
+    | 'processDueClarificationSlaBreaches'
     | 'processDuePrOpenJobs'
     | 'processDueSemanticMemoryJobs'
   >,
@@ -28,6 +29,7 @@ export function startOutboxScheduler(
     try {
       await effects.processDuePublishJobs();
       await effects.processDueSemanticMemoryJobs();
+      await effects.processDueClarificationSlaBreaches();
       await effects.processDueCommentMirrorJobs();
       await effects.processDuePrOpenJobs();
     } catch (err) {

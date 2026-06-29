@@ -62,6 +62,11 @@ describe('computeProjectMetrics', () => {
       latencyMs: { average: null },
       byAgentProfile: [],
     });
+    expect(metrics.waitingOnHumanAge).toEqual({
+      openCount: 0,
+      p50Seconds: null,
+      p95Seconds: null,
+    });
   });
 
   it('reopens counts backward gate transitions', () => {
@@ -149,6 +154,35 @@ describe('computeProjectMetrics', () => {
     ], opts);
 
     expect(metrics.verifyPassRate).toBeCloseTo(2 / 3);
+  });
+
+  it('reports waiting-on-human age percentiles from clarification threads', () => {
+    const metrics = computeProjectMetrics([
+      event({
+        type: 'clarification.question_opened',
+        occurredAt: at(0),
+        taskId: 'task-1',
+        payload: { threadId: 'task-1:clarify' },
+      }),
+      event({
+        type: 'clarification.question_answered',
+        occurredAt: at(120),
+        taskId: 'task-1',
+        payload: { threadId: 'task-1:clarify' },
+      }),
+      event({
+        type: 'clarification.question_opened',
+        occurredAt: at(60),
+        taskId: 'task-2',
+        payload: { threadId: 'task-2:clarify' },
+      }),
+    ], opts);
+
+    expect(metrics.waitingOnHumanAge).toEqual({
+      openCount: 1,
+      p50Seconds: 120,
+      p95Seconds: 3540,
+    });
   });
 
   it('prsVerifiedGreen counts verified green runs with opened PRs', () => {

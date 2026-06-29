@@ -2,12 +2,14 @@ import type { Db, DocumentationSyncIssue, RunStatus } from '../types.js';
 import { listProjectMemorySyncIssues } from './projectMemoryQueries.js';
 import { getProjectMetrics, type ProjectMetrics } from './projectMetrics.js';
 import { listProjectOutboxIssues, type OutboxIssue } from '../outboxIssues.js';
+import { listProjectClarificationSlaItems, type ClarificationSlaItem } from './clarificationSla.js';
 
 export interface ProjectDashboard {
   projectId: string;
   generatedAt: string;
   metrics: ProjectMetrics;
   taskStateCounts: Array<{ state: string; count: number }>;
+  openClarifications: ClarificationSlaItem[];
   recentRuns: Array<{
     id: string;
     taskKey: string;
@@ -57,9 +59,10 @@ export async function getProjectDashboard(
   input: { projectId: string; windowDays?: number; now?: Date }
 ): Promise<ProjectDashboard> {
   const now = input.now ?? new Date();
-  const [metrics, taskStates, recentRuns, verifyFailures, outboxIssues, syncIssues] = await Promise.all([
+  const [metrics, taskStates, openClarifications, recentRuns, verifyFailures, outboxIssues, syncIssues] = await Promise.all([
     getProjectMetrics(db, { projectId: input.projectId, windowDays: input.windowDays, now }),
     getTaskStateCounts(db, input.projectId),
+    listProjectClarificationSlaItems(db, { projectId: input.projectId, now, limit: 20 }),
     getRecentRuns(db, input.projectId),
     getRecentVerifyFailures(db, input.projectId),
     listProjectOutboxIssues(db, { projectId: input.projectId, limit: 20 }),
@@ -71,6 +74,7 @@ export async function getProjectDashboard(
     generatedAt: now.toISOString(),
     metrics,
     taskStateCounts: taskStates,
+    openClarifications,
     recentRuns,
     verifyFailures,
     outboxIssues,

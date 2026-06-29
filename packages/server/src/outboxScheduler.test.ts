@@ -11,6 +11,9 @@ describe('outbox scheduler', () => {
       processDueSemanticMemoryJobs: vi.fn(async () => {
         calls.push('semantic-memory');
       }),
+      processDueClarificationSlaBreaches: vi.fn(async () => {
+        calls.push('clarification-sla');
+      }),
       processDueCommentMirrorJobs: vi.fn(async () => {
         calls.push('comments');
       }),
@@ -25,7 +28,7 @@ describe('outbox scheduler', () => {
     await scheduler.runOnce();
     scheduler.stop();
 
-    expect(calls).toEqual(['publish', 'semantic-memory', 'comments', 'pr-open']);
+    expect(calls).toEqual(['publish', 'semantic-memory', 'clarification-sla', 'comments', 'pr-open']);
   });
 
   it('does not overlap runs', async () => {
@@ -44,6 +47,7 @@ describe('outbox scheduler', () => {
     const scheduler = startOutboxScheduler({
       processDuePublishJobs,
       processDueSemanticMemoryJobs: vi.fn(async () => {}),
+      processDueClarificationSlaBreaches: vi.fn(async () => {}),
       processDueCommentMirrorJobs: vi.fn(async () => {}),
       processDuePrOpenJobs: vi.fn(async () => {}),
     }, {

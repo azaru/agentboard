@@ -24,6 +24,7 @@ describe('project dashboard routes', () => {
   it('returns the project-scoped dashboard aggregate for admins', async () => {
     const now = new Date('2026-06-25T12:00:00.000Z');
     const query = vi.fn(async (sql: string, params?: unknown[]) => {
+      if (sql.includes("type = 'clarification.question_opened'")) return { rows: [] };
       if (sql.includes('JOIN project_workflow')) {
         expect(['api-project', 'project-1']).toContain(params?.[0]);
         return { rows: [projectRow(now)] };
@@ -56,6 +57,7 @@ describe('project dashboard routes', () => {
       projectId: 'project-1',
       metrics: { windowDays: 7 },
       taskStateCounts: [{ state: 'ready', count: 2 }],
+      openClarifications: [],
       outboxIssues: [],
       syncIssues: [],
     });

@@ -4,6 +4,24 @@ import { parse as parseYaml } from 'yaml';
 // ---- Zod Schema (snake_case input, mapped to camelCase output) ----
 
 const WorkflowConfigSchema = z.record(z.unknown());
+const ClarifySlaDurationSchema = z.union([
+  z.number().positive(),
+  z.string().trim().regex(/^\d+\s*(ms|s|m|h|d)$/),
+]);
+const ClarifySlaNotifySchema = z.union([
+  z.boolean(),
+  z.object({
+    comment: z.boolean().optional(),
+    message: z.string().trim().min(1).optional(),
+  }).strict(),
+]);
+const ClarifySlaSchema = z.object({
+  warn_after: ClarifySlaDurationSchema.optional(),
+  escalate_after: ClarifySlaDurationSchema.optional(),
+  notify: ClarifySlaNotifySchema.optional(),
+}).strict().refine(value => value.warn_after !== undefined || value.escalate_after !== undefined, {
+  message: 'clarify_sla requires warn_after or escalate_after',
+});
 
 const WorkflowActionSchema = z.discriminatedUnion('type', [
   z.object({
@@ -72,6 +90,7 @@ const StateConfigSchema = z.object({
   on_run_finished: OnRunFinishedSchema.optional(),
   exit: ExitSchema.optional(),
   transitions: z.array(z.string()).optional(),
+  clarify_sla: ClarifySlaSchema.optional(),
   repair: z.object({
     enabled: z.boolean().optional(),
     max_attempts: z.number().int().positive().optional(),
@@ -138,7 +157,14 @@ export interface StateConfig {
     to?: string;
   };
   transitions?: string[];
+  clarifySla?: ClarifySlaConfig;
   repair?: { enabled?: boolean; maxAttempts?: number; agentProfile?: string };
+}
+
+export interface ClarifySlaConfig {
+  warnAfter?: string | number;
+  escalateAfter?: string | number;
+  notify?: boolean | { comment?: boolean; message?: string };
 }
 
 export interface AgentProfileRouting {
@@ -207,6 +233,13 @@ function convertStateConfig(raw: z.infer<typeof StateConfigSchema>): StateConfig
     if (raw.exit.to !== undefined) result.exit.to = raw.exit.to;
   }
   if (raw.transitions !== undefined) result.transitions = raw.transitions;
+  if (raw.clarify_sla !== undefined) {
+    result.clarifySla = {
+      warnAfter: raw.clarify_sla.warn_after,
+      escalateAfter: raw.clarify_sla.escalate_after,
+      notify: raw.clarify_sla.notify,
+    };
+  }
   if (raw.repair) {
     result.repair = {
       enabled: raw.repair.enabled,

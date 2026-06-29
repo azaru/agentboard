@@ -1,5 +1,7 @@
 # 010 - SLA, owner y escalacion de `waiting_on_human`  [P3]
 
+Estado: resuelto el 2026-06-29.
+
 ## Problema
 
 Un run que termina `waiting_on_human` libera el lease y la task espera
@@ -48,4 +50,33 @@ una escalacion definida, sin introducir scheduler nuevo de plumbing (freeze #31)
 - Una pregunta abierta muestra antiguedad y owner esperado en el dashboard.
 - Superar el umbral emite `clarification.sla_breached` y notifica via comment.
 - Existe una metrica de tiempo en `waiting_on_human` sobre datos reales.
-</content>
+
+## Evidencia de cierre
+
+- `clarify_sla` queda validado en `config.ts` y el template `software-team`
+  configura `warn_after: 2d`, `escalate_after: 5d`, `notify.comment: true` para
+  business/technical clarify.
+- `workflow_config.required_role` se guarda en `clarification.question_opened` y
+  la proyeccion de SLA muestra owner esperado, antiguedad, estado `open/warning/escalated`
+  y umbrales.
+- `processClarificationSlaBreaches` barre preguntas abiertas desde el event log,
+  deduplica por `openedRunId`, emite `clarification.sla_breached`, crea un comentario
+  `system` idempotente y encola los `comment_mirror_jobs` existentes.
+- El scheduler/outbox-worker existente ejecuta el barrido antes de comment mirror;
+  no se crea broker, scheduler ni job type nuevo.
+- Dashboard, metrics y adoption exponen preguntas abiertas y p50/p95/open count de
+  `waiting_on_human`.
+- Decision #46 fija el contrato.
+
+## Verificacion
+
+```sh
+node --check packages/server/public/app.js
+npx tsc -p tsconfig.json --noEmit
+npx vitest run packages/core/src/application/clarificationSla.test.ts packages/core/src/config.test.ts packages/core/src/projectMetrics.test.ts packages/core/src/projectAdoption.test.ts packages/core/src/projectDashboard.test.ts packages/server/src/outboxScheduler.test.ts packages/server/src/http/routes/projectDashboard.test.ts packages/server/src/http/routes/projectAdoption.test.ts packages/server/src/publicDashboard.test.ts packages/core/src/application/runUseCases.test.ts
+pnpm build
+pnpm test:unit
+npx vitest run packages/core/src/core.integration.test.ts packages/server/src/server.integration.test.ts
+```
+
+La comprobacion de integracion queda skippeada sin `DATABASE_URL`.

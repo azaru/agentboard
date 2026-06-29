@@ -6,6 +6,32 @@ describe('project dashboard aggregate', () => {
     const now = new Date('2026-06-25T12:00:00.000Z');
     const db = {
       query: async (sql: string) => {
+        if (sql.includes("type = 'clarification.question_opened'")) {
+          return { rows: [{
+            project_id: 'project-1',
+            task_id: 'task-1',
+            task_key: '1',
+            task_title: 'Clarify billing',
+            task_state: 'clarify-business',
+            run_id: 'run-clarify',
+            occurred_at: new Date('2026-06-25T10:00:00.000Z'),
+            payload: {
+              runId: 'run-clarify',
+              threadId: 'task-1:clarify',
+              workflow: 'clarify',
+              audience: 'business',
+              requiredRole: 'product',
+              question: 'Who signs off?',
+            },
+            workflow_config: {
+              states: {
+                'clarify-business': {
+                  clarifySla: { warnAfter: '1h', escalateAfter: '4h', notify: { comment: true } },
+                },
+              },
+            },
+          }] };
+        }
         if (sql.includes('JOIN project_workflow')) {
           return { rows: [{
             id: 'project-1',
@@ -78,6 +104,12 @@ describe('project dashboard aggregate', () => {
     });
 
     expect(dashboard.taskStateCounts).toEqual([{ state: 'ready', count: 2 }]);
+    expect(dashboard.openClarifications[0]).toMatchObject({
+      taskKey: '1',
+      expectedOwner: 'product',
+      ageSeconds: 7200,
+      status: 'warning',
+    });
     expect(dashboard.recentRuns[0]).toMatchObject({ id: 'run-1', taskKey: '1', agentProfile: 'codex-cli' });
     expect(dashboard.verifyFailures[0]).toMatchObject({ id: 'event-verify', runId: 'run-1' });
     expect(dashboard.metrics.usage).toMatchObject({

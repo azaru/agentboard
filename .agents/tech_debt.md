@@ -9,14 +9,6 @@ concreto y al riesgo de producto.
 numero de entrada == numero de plan en `.agents/tech_debt_tasks/NNN-*.md`. La
 banda Pn y las dependencias estan en cada titulo y en `## Bandas de prioridad`.
 
-## 010 — SLA, owner y escalacion de `waiting_on_human`  · P3
-
-Un run `waiting_on_human` libera el lease y espera indefinidamente: sin timeout,
-re-notificacion, owner ni escalacion.
-- Riesgo: una task puede quedar parada en clarify para siempre. Mina la tesis de
-  producto (los tickets mal especificados son el cuello de botella).
-- Plan: `tech_debt_tasks/010-clarification-sla.md`.
-
 ## 011 — Acceptance y verify repo-scoped  · P4 · depende de 007 y 009
 
 `acceptance.ts` esta en `schemaVersion: 1` sin `repo`/`cwd`; el verify del runner
@@ -39,7 +31,7 @@ front/back/infra a la vez sin worktrees mutables de todos.
 P2  Loop de clarify correcto (sin deuda activa)
 
 P3  Estructura de spec (incremental, project-scoped)
-    010  SLA de clarificacion
+    (sin deuda activa)
 
 P4  Profundidad multi-repo (diferir hasta demanda real)
     011  acceptance repo-scoped       (<- 007, 009)
@@ -144,6 +136,19 @@ antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
   `packages/core/src/application/workflowActionEngine.ts`,
   `packages/runner/src/technicalScope.ts`, `packages/runner/src/run.ts`,
   `templates/software-team.yaml` y `packages/server/public/app.js`.
+- ~~SLA, owner y escalacion de `waiting_on_human`~~ - resuelto.
+  `clarify_sla` queda validado en el DSL y el template `software-team` lo declara
+  en los estados de business/technical clarify con `required_role` como owner
+  esperado. `clarification.question_opened` guarda `requiredRole`; el dashboard
+  proyecta preguntas abiertas con antiguedad/status/owner, y metricas/adoption
+  exponen `waitingOnHuman` p50/p95/open count. El barrido corre en el
+  outbox-worker/scheduler existente antes de comment mirror, emite
+  `clarification.sla_breached` por `openedRunId`, crea comentario `system`
+  idempotente y reusa `comment_mirror_jobs`. Ver decision #46,
+  `packages/core/src/application/clarificationSla.ts`,
+  `packages/core/src/application/projectDashboard.ts`,
+  `packages/core/src/application/projectMetrics.ts`,
+  `packages/server/src/outboxScheduler.ts` y `packages/server/public/app.js`.
 - ~~El outbox tiene dead-letters invisibles~~ - resuelto. Los tres outboxes
   comparten `MAX_OUTBOX_ATTEMPTS` (`core/src/outboxIssues.ts`); los dead-letters se
   exponen via `GET /v1/projects/:id/outbox-issues` y se reintentan con

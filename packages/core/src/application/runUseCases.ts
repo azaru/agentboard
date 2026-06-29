@@ -474,6 +474,7 @@ export async function finishRunWorkItem(
           question: questionComment?.body ?? null,
           reason: input.error ?? null,
           audience: stringValue(workflowConfig, 'audience'),
+          requiredRole: stringValue(workflowConfig, 'required_role'),
           askedCommentId: questionComment?.id ?? null,
           threadId: clarificationThreadId(task.id, runBeforeFinish.workflow),
         },

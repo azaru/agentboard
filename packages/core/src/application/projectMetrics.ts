@@ -9,6 +9,8 @@ const METRIC_EVENT_TYPES = [
   'workflow.verify_passed',
   'workflow.verify_failed',
   'run.usage_reported',
+  'clarification.question_opened',
+  'clarification.question_answered',
 ];
 
 export interface ProjectMetrics {
@@ -22,7 +24,14 @@ export interface ProjectMetrics {
   verifyPassRate: number | null;
   reopens: number;
   clarifyToPrMedianSeconds: number | null;
+  waitingOnHumanAge: WaitingOnHumanAgeMetrics;
   usage: ProjectUsageMetrics;
+}
+
+export interface WaitingOnHumanAgeMetrics {
+  openCount: number;
+  p50Seconds: number | null;
+  p95Seconds: number | null;
 }
 
 export interface ProjectUsageMetrics {
@@ -93,6 +102,7 @@ export function computeProjectMetrics(
   );
   const reopens = countReopens(events, opts);
   const clarifyToPrMedianSeconds = computeClarifyToPrMedianSeconds(events);
+  const waitingOnHumanAge = computeWaitingOnHumanAgeMetrics(events, opts.windowEnd);
   const usage = computeUsageMetrics(events);
 
   return {
@@ -104,6 +114,7 @@ export function computeProjectMetrics(
     verifyPassRate: verifyEventsTotal > 0 ? verifyPassed.length / verifyEventsTotal : null,
     reopens,
     clarifyToPrMedianSeconds,
+    waitingOnHumanAge,
     usage,
   };
 }
@@ -187,6 +198,51 @@ function computeClarifyToPrMedianSeconds(events: MetricsEvent[]): number | null 
   durations.sort((a, b) => a - b);
   // Lower-mid is intentionally stable for even counts: [100, 200] reports 100.
   return durations[Math.floor((durations.length - 1) / 2)]!;
+}
+
+export function computeWaitingOnHumanAgeMetrics(
+  events: Array<Pick<MetricsEvent, 'type' | 'occurredAt' | 'taskId' | 'payload'>>,
+  now: Date,
+): WaitingOnHumanAgeMetrics {
+  const opened = new Map<string, { taskId: string | null; openedAt: Date }>();
+  const durations: number[] = [];
+
+  for (const event of events) {
+    if (event.type !== 'clarification.question_opened' && event.type !== 'clarification.question_answered') continue;
+    const threadId = threadIdFromPayload(event.payload);
+    if (!threadId) continue;
+    const key = `${event.taskId ?? ''}:${threadId}`;
+    if (event.type === 'clarification.question_opened') {
+      opened.set(key, { taskId: event.taskId, openedAt: event.occurredAt });
+      continue;
+    }
+    const existing = opened.get(key);
+    if (!existing) continue;
+    durations.push(Math.max(0, Math.floor((event.occurredAt.getTime() - existing.openedAt.getTime()) / 1000)));
+    opened.delete(key);
+  }
+
+  for (const open of opened.values()) {
+    durations.push(Math.max(0, Math.floor((now.getTime() - open.openedAt.getTime()) / 1000)));
+  }
+
+  return {
+    openCount: opened.size,
+    p50Seconds: percentile(durations, 0.5),
+    p95Seconds: percentile(durations, 0.95),
+  };
+}
+
+function threadIdFromPayload(payload: Record<string, unknown>): string | null {
+  const value = payload['threadId'];
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
+
+function percentile(values: number[], quantile: number): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const index = Math.min(sorted.length - 1, Math.ceil(sorted.length * quantile) - 1);
+  return sorted[index]!;
 }
 
 function rowToMetricsEvent(row: MetricsEventRow): MetricsEvent {

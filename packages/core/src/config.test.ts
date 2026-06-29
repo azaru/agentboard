@@ -33,6 +33,11 @@ states:
     exit:
       requires: human_approve
       to: clarify-technical
+    clarify_sla:
+      warn_after: 2d
+      escalate_after: 5d
+      notify:
+        comment: true
 
   clarify-technical:
     on_enter:
@@ -100,6 +105,11 @@ describe('parseConfig', () => {
     expect(cfg.states['clarify-business']?.onRunFinished?.actions?.[0]).toEqual({
       type: 'artifact.validate',
       required: ['refined-spec.md'],
+    });
+    expect(cfg.states['clarify-business']?.clarifySla).toEqual({
+      warnAfter: '2d',
+      escalateAfter: '5d',
+      notify: { comment: true },
     });
     expect(cfg.states['clarify-technical']?.onRunFinished?.actions?.[0]).toEqual({
       type: 'artifact.validate',

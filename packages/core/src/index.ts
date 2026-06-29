@@ -301,6 +301,7 @@ export {
   type ComputeMetricsOptions,
   type MetricsEvent,
   type ProjectMetrics,
+  type WaitingOnHumanAgeMetrics,
 } from './application/projectMetrics.js';
 
 export {
@@ -410,6 +411,15 @@ export {
   type AddTaskCommentResult,
   type CommentMirrorPlanInput,
 } from './application/commentMirroring.js';
+
+export {
+  clarifySlaDurationSeconds,
+  listProjectClarificationSlaItems,
+  processClarificationSlaBreaches,
+  type ClarificationSlaItem,
+  type ClarificationSlaStatus,
+  type ClarificationSlaSweepResult,
+} from './application/clarificationSla.js';
 
 export {
   addExternalComment,

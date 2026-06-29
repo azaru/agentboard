@@ -121,6 +121,7 @@ states:
         # "business" instructs the agent to avoid implementation detail and focus
         # on goals, acceptance criteria, and user-facing behaviour.
         audience: business
+        required_role: product
         # context_sources: what the agent MUST read before asking anything.
         # Reading context first prevents asking questions already answered in docs.
         #   task.description  — the raw ticket text as submitted
@@ -138,6 +139,11 @@ states:
       # No auto-advance here — business sign-off is the gate.
       requires: human_approve
       to: clarify-technical
+    clarify_sla:
+      warn_after: 2d
+      escalate_after: 5d
+      notify:
+        comment: true
 
   # ── 3. Clarify — Technical ─────────────────────────────────────────────────
   # Engineering reads refined-spec.md and produces a technical breakdown:
@@ -154,6 +160,7 @@ states:
       run_workflow: clarify
       workflow_config:
         audience: technical
+        required_role: engineering
         # At this stage the agent also has refined-spec.md from the previous step —
         # context_sources lists it explicitly so the runner fetches and injects it.
         context_sources: [task.description, context.refined-spec, project.docs, similar_tasks, project.decisions]
@@ -191,6 +198,11 @@ states:
     exit:
       requires: human_approve
       to: ready-to-develop
+    clarify_sla:
+      warn_after: 2d
+      escalate_after: 5d
+      notify:
+        comment: true
 
   # ── 4. Ready to Develop ────────────────────────────────────────────────────
   # Pull queue — both humans and agents claim work from here.

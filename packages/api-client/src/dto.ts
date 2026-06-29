@@ -114,6 +114,11 @@ export interface ProjectMetrics {
   verifyPassRate: number | null; // null when verify signal is absent; zero is a real measured rate.
   reopens: number;
   clarifyToPrMedianSeconds: number | null; // null when no completed clarify-to-PR cycle exists in the window.
+  waitingOnHumanAge: {
+    openCount: number;
+    p50Seconds: number | null;
+    p95Seconds: number | null;
+  };
   usage: ProjectUsageMetrics;
 }
 
@@ -159,6 +164,7 @@ export interface ProjectDashboard {
   generatedAt: string;
   metrics: ProjectMetrics;
   taskStateCounts: Array<{ state: string; count: number }>;
+  openClarifications: ProjectDashboardClarification[];
   recentRuns: Array<{
     id: string;
     taskKey: string;
@@ -180,6 +186,31 @@ export interface ProjectDashboard {
   }>;
   outboxIssues: unknown[];
   syncIssues: unknown[];
+}
+
+export interface ProjectDashboardClarification {
+  projectId: string;
+  taskId: string;
+  taskKey: string;
+  taskTitle: string;
+  state: string;
+  threadId: string;
+  openedRunId: string | null;
+  runId: string | null;
+  workflow: string | null;
+  question: string | null;
+  audience: string | null;
+  requiredRole: string | null;
+  expectedOwner: string;
+  openedAt: string;
+  ageSeconds: number;
+  warnAfterSeconds: number | null;
+  escalateAfterSeconds: number | null;
+  warnAt: string | null;
+  escalateAt: string | null;
+  status: string;
+  notifyComment: boolean;
+  notifyMessage: string | null;
 }
 
 export interface ProjectCreateInput {
@@ -269,6 +300,9 @@ export interface ProjectAdoption {
   memoryDocuments: number | null;
   acceptedDecisions: number | null;
   memoryAccumulating: boolean | null;
+  waitingOnHumanOpenCount: number;
+  waitingOnHumanAgeP50Seconds: number | null;
+  waitingOnHumanAgeP95Seconds: number | null;
 }
 
 export interface ProjectAuditEvent {

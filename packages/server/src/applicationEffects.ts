@@ -15,6 +15,7 @@ import {
   markPrOpenJobSucceeded,
   createEmbeddingProviderFromEnv,
   processSemanticMemoryIndexJobs,
+  processClarificationSlaBreaches,
   type CommentMirrorJob,
   upsertDocumentationDocument,
 } from '@agentboard/core';
@@ -36,6 +37,7 @@ export interface PrOpenJobRef {
 export interface ApplicationEffects {
   processCommentMirrorJobRefs: (refs: CommentMirrorJob[]) => Promise<void>;
   processDuePublishJobs: () => Promise<void>;
+  processDueClarificationSlaBreaches: () => Promise<void>;
   processDueCommentMirrorJobs: () => Promise<void>;
   processDuePrOpenJobs: () => Promise<void>;
   processDueSemanticMemoryJobs: () => Promise<void>;
@@ -300,6 +302,12 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
     }
   };
 
+  const processDueClarificationSlaBreaches: ApplicationEffects['processDueClarificationSlaBreaches'] = async () => {
+    await processClarificationSlaBreaches(pool, {
+      commentAdapters: adaptersWithCapability('comments'),
+    });
+  };
+
   const processDueSemanticMemoryJobs: ApplicationEffects['processDueSemanticMemoryJobs'] = async () => {
     await processSemanticMemoryIndexJobs({
       db: pool,
@@ -309,6 +317,7 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
 
   return {
     processCommentMirrorJobRefs,
+    processDueClarificationSlaBreaches,
     processDueCommentMirrorJobs,
     processDuePublishJobs,
     processDuePrOpenJobs,

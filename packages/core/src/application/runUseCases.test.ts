@@ -267,6 +267,7 @@ describe('finishRunWorkItem clarification events', () => {
         question: 'Which billing region should we use?',
         reason: 'Needs billing context',
         audience: 'business',
+        requiredRole: null,
         askedCommentId: 'comment-question',
         threadId: 'task-1:clarify',
       },

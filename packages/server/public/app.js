@@ -1207,7 +1207,7 @@ async function loadDashboard(withStream) {
 
 function setDashboardEmpty(message) {
   $('dashboard-summary').innerHTML = '<div class="empty-msg">' + esc(message) + '</div>';
-  ['dashboard-task-states', 'dashboard-usage-agents', 'dashboard-runs', 'dashboard-verify', 'dashboard-outbox', 'dashboard-sync']
+  ['dashboard-task-states', 'dashboard-clarifications', 'dashboard-usage-agents', 'dashboard-runs', 'dashboard-verify', 'dashboard-outbox', 'dashboard-sync']
     .forEach(function(id) {
       var el = $(id);
       if (el) el.innerHTML = '<tr><td class="empty-msg">' + esc(message) + '</td></tr>';
@@ -1223,12 +1223,15 @@ function renderDashboard(dashboard) {
     metricTile('Run → PR', fmtRate(metrics.runToPrRate)),
     metricTile('Verify pass', fmtRate(metrics.verifyPassRate)),
     metricTile('Reopens', metrics.reopens),
+    metricTile('WOH open', metrics.waitingOnHumanAge ? metrics.waitingOnHumanAge.openCount : 0),
+    metricTile('WOH p95', metrics.waitingOnHumanAge && metrics.waitingOnHumanAge.p95Seconds !== null ? fmtDuration(metrics.waitingOnHumanAge.p95Seconds) : '—'),
     metricTile('Usage runs', usage.runsReported || 0),
     metricTile('Tokens', usage.tokens && usage.tokens.total !== null ? usage.tokens.total : '—'),
     metricTile('Cost', fmtCost(usage.cost)),
     metricTile('Latency avg', usage.latencyMs && usage.latencyMs.average !== null ? Math.round(usage.latencyMs.average) + 'ms' : '—'),
   ].join('');
   renderDashboardTaskStates(dashboard.taskStateCounts || []);
+  renderDashboardClarifications(dashboard.openClarifications || []);
   renderDashboardUsageAgents((usage && usage.byAgentProfile) || []);
   renderDashboardRuns(dashboard.recentRuns || []);
   renderDashboardVerify(dashboard.verifyFailures || []);
@@ -1252,11 +1255,35 @@ function fmtCost(cost) {
   return cost.amount.toFixed ? cost.amount.toFixed(2) + ' ' + cost.currency : String(cost.amount) + ' ' + cost.currency;
 }
 
+function fmtDuration(seconds) {
+  if (seconds === null || seconds === undefined) return '—';
+  var value = Number(seconds);
+  if (!Number.isFinite(value)) return '—';
+  if (value < 60) return Math.round(value) + 's';
+  if (value < 3600) return Math.round(value / 60) + 'm';
+  if (value < 86400) return Math.round(value / 3600) + 'h';
+  return Math.round(value / 86400) + 'd';
+}
+
 function renderDashboardTaskStates(rows) {
   var tbody = $('dashboard-task-states');
   if (!rows.length) { tbody.innerHTML = '<tr><td class="empty-msg">No tasks.</td></tr>'; return; }
   tbody.innerHTML = rows.map(function(row) {
     return '<tr><td>' + esc(row.state) + '</td><td class="mono-dim">' + esc(row.count) + '</td></tr>';
+  }).join('');
+}
+
+function renderDashboardClarifications(rows) {
+  var tbody = $('dashboard-clarifications');
+  if (!rows.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty-msg">No open clarifications.</td></tr>'; return; }
+  tbody.innerHTML = rows.map(function(row) {
+    return '<tr>' +
+      '<td class="mono-dim">' + esc(row.taskKey) + '</td>' +
+      '<td class="truncate">' + esc(row.expectedOwner || row.requiredRole || row.audience || 'human') + '</td>' +
+      '<td class="mono-dim">' + esc(fmtDuration(row.ageSeconds)) + '</td>' +
+      '<td>' + chip(row.status || 'open') + '</td>' +
+      '<td class="truncate">' + esc(row.question || '') + '</td>' +
+    '</tr>';
   }).join('');
 }
 
