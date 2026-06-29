@@ -389,6 +389,10 @@ export interface VerificationCheck {
   passed: boolean;
   status?: 'passed' | 'failed' | 'skipped';
   type?: 'command' | 'test' | 'manual';
+  repo?: string;
+  cwd?: string;
+  command?: string;
+  scope?: string;
   details?: string;
 }
 

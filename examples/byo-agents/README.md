@@ -82,15 +82,19 @@ marks a result `attested` only after signature validation.
 
 ## Acceptance And Verify
 
-`acceptance.json` uses schema version `1`:
+`acceptance.json` uses schema version `2` for repo-scoped checks. Schema version
+`1` artifacts are still accepted for existing tasks.
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "criteria": [
     {
       "id": "unit-tests",
       "description": "Relevant unit tests pass",
+      "repo": "api",
+      "cwd": ".",
+      "scope": "service",
       "check": { "type": "command", "command": "pnpm test:unit" }
     }
   ]
@@ -98,8 +102,9 @@ marks a result `attested` only after signature validation.
 ```
 
 The runner executes command checks from the worktree after the main
-`verifyCommand`. Manual and test-selector checks are reported as skipped and do
-not block.
+`verifyCommand`. Checks for the selected repo may set a relative `cwd`; unknown
+repos, non-selected repos, or `cwd` values that escape the repo fail clearly.
+Manual and test-selector checks are reported as skipped and do not block.
 
 ## Usage
 

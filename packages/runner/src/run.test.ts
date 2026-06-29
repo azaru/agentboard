@@ -1018,6 +1018,7 @@ describe('executeRun()', () => {
     readFileSync.mockImplementation((file: string) => {
       if (file.endsWith('/.agentboard/context/acceptance.json')) {
         return JSON.stringify({
+          schemaVersion: 1,
           criteria: [{
             id: 'criterion-1',
             description: 'rejects invalid payloads',
@@ -1045,6 +1046,9 @@ describe('executeRun()', () => {
       passed: false,
       status: 'failed',
       type: 'command',
+      repo: 'default',
+      cwd: '.',
+      command: 'pnpm test invalid-payloads',
       details: 'criterion failed',
     });
   });
@@ -1064,6 +1068,7 @@ describe('executeRun()', () => {
     readFileSync.mockImplementation((file: string) => {
       if (file.endsWith('/.agentboard/context/acceptance.json')) {
         return JSON.stringify({
+          schemaVersion: 1,
           criteria: [
             {
               id: 'criterion-1',
@@ -1102,6 +1107,8 @@ describe('executeRun()', () => {
         passed: true,
         status: 'skipped',
         type: 'manual',
+        repo: 'default',
+        cwd: '.',
         details: 'review the copy',
       },
       {
@@ -1110,6 +1117,8 @@ describe('executeRun()', () => {
         passed: true,
         status: 'skipped',
         type: 'test',
+        repo: 'default',
+        cwd: '.',
         details: 'test selector — not auto-run by runner',
       },
     ]);

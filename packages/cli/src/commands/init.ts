@@ -173,9 +173,9 @@ states:
         output_artifact: tech-spec.md
     # Example acceptance.json:
     # {
-    #   "schemaVersion": 1,
+    #   "schemaVersion": 2,
     #   "criteria": [
-    #     { "id": "tests-pass", "description": "Unit tests pass.", "check": { "type": "command", "command": "pnpm test" } }
+    #     { "id": "tests-pass", "description": "Unit tests pass.", "repo": "api", "cwd": ".", "scope": "service", "check": { "type": "command", "command": "pnpm test" } }
     #   ]
     # }
     # Example technical-scope.json:

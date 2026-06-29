@@ -5,12 +5,14 @@ import type { Config } from '../client.js';
 
 const mocks = vi.hoisted(() => ({
   execFile: vi.fn(),
+  readFileSync: vi.fn(),
   loadConfig: vi.fn(),
   runVerification: vi.fn(),
   signVerificationResult: vi.fn((verification) => verification),
 }));
 
 vi.mock('node:child_process', () => ({ execFile: mocks.execFile }));
+vi.mock('node:fs', () => ({ readFileSync: mocks.readFileSync }));
 vi.mock('@agentboard/runner/config', () => ({ loadConfig: mocks.loadConfig }));
 vi.mock('@agentboard/runner/verify', () => ({
   runVerification: mocks.runVerification,
@@ -25,6 +27,10 @@ describe('verify command', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     mocks.execFile.mockReset();
+    mocks.readFileSync.mockReset();
+    mocks.readFileSync.mockImplementation(() => {
+      throw new Error('ENOENT');
+    });
     mocks.loadConfig.mockReset();
     mocks.runVerification.mockReset();
     mocks.signVerificationResult.mockReset();
@@ -51,6 +57,10 @@ describe('verify command', () => {
     await program.parseAsync(['node', 'agentboard', 'verify', 'T-1', '--workflow', 'implement', '--json']);
 
     expect(process.exitCode).toBe(VERIFICATION_FAILED_EXIT_CODE);
+    expect(mocks.runVerification).toHaveBeenCalledWith(expect.objectContaining({
+      selectedRepoKey: 'default',
+      repos: [{ key: 'default' }],
+    }));
     expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({
       branch: 'agentboard/T-1-1234abcd',
     });
@@ -89,6 +99,35 @@ describe('verify command', () => {
     expect(output.taskKey).toBe('T-1');
     expect(output.verification).toBeNull();
     expect(output.message).toContain('Add verifyCommand');
+  });
+
+  it('passes the selected repo from run metadata to attended verification', async () => {
+    mocks.loadConfig.mockReturnValue({
+      ...runnerConfig(),
+      repos: [
+        { key: 'api', path: '/repo/api', worktrees: '/tmp/wt/api', workflows: [], git: runnerConfig().git },
+        { key: 'web', path: '/repo/web', worktrees: '/tmp/wt/web', workflows: [], git: runnerConfig().git },
+      ],
+    });
+    mocks.readFileSync.mockReturnValue(JSON.stringify({ selected_repo: { key: 'web' } }));
+    mocks.runVerification.mockResolvedValue({
+      passed: true,
+      command: 'pnpm test',
+      exitCode: 0,
+      timedOut: false,
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, { ok: true }));
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const { registerVerify } = await import('./verify.js');
+
+    const program = commandProgram();
+    registerVerify(program, () => cliConfig());
+    await program.parseAsync(['node', 'agentboard', 'verify', 'T-1', '--workflow', 'implement']);
+
+    expect(mocks.runVerification).toHaveBeenCalledWith(expect.objectContaining({
+      selectedRepoKey: 'web',
+      repos: [{ key: 'api' }, { key: 'web' }],
+    }));
   });
 
   it('fails before reporting when current branch is not an AgentBoard run branch', async () => {

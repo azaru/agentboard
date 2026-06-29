@@ -144,6 +144,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 46. Las aclaraciones abiertas tienen SLA declarativo y se escalan via comment mirror.
     `clarify_sla` vive en el estado del workflow (`warn_after`, `escalate_after`, `notify`) y no muta estado: solo proyecta antiguedad/owner esperado y emite `clarification.sla_breached`. La identidad de una pregunta abierta es el run que la abrio (`openedRunId`), no solo `threadId`, porque el mismo workflow puede abrir ciclos posteriores. El barrido se ejecuta en el scheduler/outbox-worker existente antes de comment mirror; crea un comentario `system` idempotente y reusa `comment_mirror_jobs`. No hay broker, scheduler ni job type nuevo.
 
+47. `acceptance.json` v2 expresa repo/cwd/scope; verify ejecuta solo el repo seleccionado.
+    Core acepta `schemaVersion: 1` por compatibilidad y promueve `schemaVersion: 2` para nuevos artifacts con `repo`, `cwd` relativo y `scope` opcionales por criterio. `VerificationCheck` propaga `repo`, `cwd`, `command` y `scope`. El runner/CLI validan repo keys y bloquean `cwd` que escape del repo; un criterio de un repo configurado pero no seleccionado falla claro y bloquea el verify. No se preparan worktrees extra aqui: la ejecucion real multi-repo queda para 012.
+
 ## Deuda Activa
 
 - Extraer normalizers puros por evento si Jira/GitHub crecen mas; los clientes HTTP provider ya estan separados.

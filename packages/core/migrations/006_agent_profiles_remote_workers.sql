@@ -58,7 +58,7 @@ cross join (
       'Technical Clarifier',
       'clarify',
       'remote_worker',
-      'Clarify technical decisions. Review refined-spec.md, task, conversation, previous runs, and context docs before asking. If blocked, ask concise technical questions and wait. If clear, attach tech-spec.md, acceptance.json using schemaVersion 1 with verifiable id/description/check criteria, and technical-scope.json using schemaVersion 1 with affectedRepos, components, owners, reviewers, risks, noGoZones, verificationPlan entries referencing acceptance ids, and implementationNotes; then succeed.'
+      'Clarify technical decisions. Review refined-spec.md, task, conversation, previous runs, and context docs before asking. If blocked, ask concise technical questions and wait. If clear, attach tech-spec.md, acceptance.json using schemaVersion 2 with verifiable id/description/check criteria plus repo/cwd/scope when known, and technical-scope.json using schemaVersion 1 with affectedRepos, components, owners, reviewers, risks, noGoZones, verificationPlan entries referencing acceptance ids, and implementationNotes; then succeed.'
     )
 ) as profile(key, name, capability, executor_type, prompt_template)
 on conflict (project_id, key) do nothing;

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { Command } from 'commander';
@@ -33,6 +34,7 @@ export function registerVerify(program: Command, getConfig: () => Config): void 
         const { name, workflow } = selectWorkflow(runnerConfig, opts.workflow);
         const project = requireProject(config);
         const branch = await requireReportableAgentboardBranch(process.cwd(), key);
+        const selectedRepoKey = readSelectedRepoKey(process.cwd()) ?? selectedRepoKeyForWorkflow(runnerConfig, name, workflow);
         const verification = await runVerification({
           verifyCommand: workflow.verifyCommand,
           verifyTimeoutMs: (
@@ -51,6 +53,8 @@ export function registerVerify(program: Command, getConfig: () => Config): void 
             AGENTBOARD_WORKER: config.worker,
           },
           contextDir: join(process.cwd(), '.agentboard', 'context'),
+          selectedRepoKey,
+          repos: runnerConfig.repos?.map(repo => ({ key: repo.key })) ?? (selectedRepoKey ? [{ key: selectedRepoKey }] : undefined),
         });
 
         if (verification === undefined) {
@@ -73,6 +77,27 @@ export function registerVerify(program: Command, getConfig: () => Config): void 
         process.exitCode = getExitCode(err);
       }
     });
+}
+
+function readSelectedRepoKey(cwd: string): string | undefined {
+  try {
+    const raw = readFileSync(join(cwd, '.agentboard', 'run.json'), 'utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    const selectedRepo = (parsed as Record<string, unknown>)['selected_repo'];
+    if (!selectedRepo || typeof selectedRepo !== 'object' || Array.isArray(selectedRepo)) return undefined;
+    const key = (selectedRepo as Record<string, unknown>)['key'];
+    return typeof key === 'string' && key.trim() ? key.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function selectedRepoKeyForWorkflow(config: RunnerConfig, workflowName: string, workflow: WorkflowConfig): string | undefined {
+  return workflow.repo ??
+    config.repos?.find(repo => repo.workflows.includes(workflowName))?.key ??
+    config.defaultRepo ??
+    (config.repos ? undefined : 'default');
 }
 
 async function currentGitBranch(cwd: string): Promise<string | undefined> {

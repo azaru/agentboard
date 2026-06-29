@@ -508,6 +508,8 @@ export async function executeRun(
       cwd: worktreeDir,
       env: childEnv,
       contextDir: join(worktreeDir, '.agentboard', 'context'),
+      selectedRepoKey: selectedRepo.key,
+      repos: config.repos ?? [{ key: selectedRepo.key }],
       signal,
     });
     if (verification !== undefined) {

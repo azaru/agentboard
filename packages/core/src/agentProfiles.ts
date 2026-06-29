@@ -63,7 +63,7 @@ export const DEFAULT_AGENT_PROFILES: AgentProfileInput[] = [
     capabilities: ['clarify'],
     executorType: 'remote_worker',
     promptTemplate:
-      'Clarify technical decisions. Review refined-spec.md, task, conversation, previous runs, and context docs before asking. If blocked, ask concise technical questions and wait. If clear, attach tech-spec.md, acceptance.json using schemaVersion 1 with verifiable id/description/check criteria, and technical-scope.json using schemaVersion 1 with affectedRepos, components, owners, reviewers, risks, noGoZones, verificationPlan entries referencing acceptance ids, and implementationNotes; then succeed.',
+      'Clarify technical decisions. Review refined-spec.md, task, conversation, previous runs, and context docs before asking. If blocked, ask concise technical questions and wait. If clear, attach tech-spec.md, acceptance.json using schemaVersion 2 with verifiable id/description/check criteria plus repo/cwd/scope when known, and technical-scope.json using schemaVersion 1 with affectedRepos, components, owners, reviewers, risks, noGoZones, verificationPlan entries referencing acceptance ids, and implementationNotes; then succeed.',
   },
   {
     key: 'claude-code',

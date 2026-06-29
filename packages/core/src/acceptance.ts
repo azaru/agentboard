@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { ValidationError } from './errors.js';
 
-export const ACCEPTANCE_SCHEMA_VERSION = 1;
+export const ACCEPTANCE_SCHEMA_VERSION_V1 = 1;
+export const ACCEPTANCE_SCHEMA_VERSION = 2;
 
 const AcceptanceCheckSchema = z.discriminatedUnion('type', [
   z.object({
@@ -18,16 +19,32 @@ const AcceptanceCheckSchema = z.discriminatedUnion('type', [
   }).strict(),
 ]);
 
-const AcceptanceCriterionSchema = z.object({
+const AcceptanceCriterionV1Schema = z.object({
   id: z.string(),
   description: z.string(),
   check: AcceptanceCheckSchema,
 }).strict();
 
-const AcceptanceSpecSchema = z.object({
+const AcceptanceCriterionV2Schema = AcceptanceCriterionV1Schema.extend({
+  repo: z.string().trim().min(1).optional(),
+  cwd: z.string().trim().min(1).optional(),
+  scope: z.string().trim().min(1).optional(),
+}).strict();
+
+const AcceptanceSpecV1Schema = z.object({
+  schemaVersion: z.literal(ACCEPTANCE_SCHEMA_VERSION_V1),
+  criteria: z.array(AcceptanceCriterionV1Schema).nonempty(),
+}).strict();
+
+const AcceptanceSpecV2Schema = z.object({
   schemaVersion: z.literal(ACCEPTANCE_SCHEMA_VERSION),
-  criteria: z.array(AcceptanceCriterionSchema).nonempty(),
-}).strict().superRefine((spec, ctx) => {
+  criteria: z.array(AcceptanceCriterionV2Schema).nonempty(),
+}).strict();
+
+const AcceptanceSpecSchema = z.discriminatedUnion('schemaVersion', [
+  AcceptanceSpecV1Schema,
+  AcceptanceSpecV2Schema,
+]).superRefine((spec, ctx) => {
   const seen = new Map<string, number>();
   spec.criteria.forEach((criterion, index) => {
     const firstIndex = seen.get(criterion.id);
@@ -43,7 +60,7 @@ const AcceptanceSpecSchema = z.object({
   });
 });
 
-export type AcceptanceCriterion = z.infer<typeof AcceptanceCriterionSchema>;
+export type AcceptanceCriterion = z.infer<typeof AcceptanceCriterionV1Schema> | z.infer<typeof AcceptanceCriterionV2Schema>;
 export type AcceptanceSpec = z.infer<typeof AcceptanceSpecSchema>;
 
 function formatFieldPath(path: Array<string | number>): string {

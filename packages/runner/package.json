@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@agentboard/api-client": "workspace:*",
+    "@agentboard/core": "workspace:*",
     "yaml": "^2.6.0"
   }
 }

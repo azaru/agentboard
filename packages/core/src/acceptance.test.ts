@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ACCEPTANCE_SCHEMA_VERSION,
+  ACCEPTANCE_SCHEMA_VERSION_V1,
   parseAcceptance,
   type AcceptanceSpec,
 } from './acceptance.js';
@@ -40,6 +41,43 @@ describe('parseAcceptance', () => {
     })) satisfies AcceptanceSpec;
 
     expect(spec.criteria.map(criterion => criterion.check.type)).toEqual(['command', 'test', 'manual']);
+  });
+
+  it('keeps schemaVersion 1 valid for existing acceptance artifacts', () => {
+    const spec = parseAcceptance({
+      schemaVersion: ACCEPTANCE_SCHEMA_VERSION_V1,
+      criteria: [
+        {
+          id: 'run-build',
+          description: 'Build completes successfully.',
+          check: { type: 'command', command: 'pnpm build' },
+        },
+      ],
+    });
+
+    expect(spec.schemaVersion).toBe(ACCEPTANCE_SCHEMA_VERSION_V1);
+  });
+
+  it('parses schemaVersion 2 repo-scoped criteria', () => {
+    const spec = parseAcceptance({
+      schemaVersion: ACCEPTANCE_SCHEMA_VERSION,
+      criteria: [
+        {
+          id: 'api-tests',
+          description: 'API tests pass.',
+          repo: 'api',
+          cwd: 'packages/api',
+          scope: 'service',
+          check: { type: 'command', command: 'pnpm test' },
+        },
+      ],
+    });
+
+    expect(spec.criteria[0]).toMatchObject({
+      repo: 'api',
+      cwd: 'packages/api',
+      scope: 'service',
+    });
   });
 
   it('rejects the wrong schemaVersion with the schemaVersion path', () => {

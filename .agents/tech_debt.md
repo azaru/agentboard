@@ -9,14 +9,6 @@ concreto y al riesgo de producto.
 numero de entrada == numero de plan en `.agents/tech_debt_tasks/NNN-*.md`. La
 banda Pn y las dependencias estan en cada titulo y en `## Bandas de prioridad`.
 
-## 011 — Acceptance y verify repo-scoped  · P4 · depende de 007 y 009
-
-`acceptance.ts` esta en `schemaVersion: 1` sin `repo`/`cwd`; el verify del runner
-ejecuta cada criterio `command` en el cwd del repo seleccionado.
-- Riesgo: tareas front/back/infra pueden aprobar con checks incompletos o en el repo
-  equivocado. Prematuro hasta que exista clarify multi-repo real.
-- Plan: `tech_debt_tasks/011-repo-scoped-acceptance.md`.
-
 ## 012 — Contexto multi-repo read-only para clarify  · P4 · depende de 009
 
 Cada run selecciona un solo repo; una clarificacion tecnica no puede inspeccionar
@@ -34,7 +26,6 @@ P3  Estructura de spec (incremental, project-scoped)
     (sin deuda activa)
 
 P4  Profundidad multi-repo (diferir hasta demanda real)
-    011  acceptance repo-scoped       (<- 007, 009)
     012  contexto multi-repo          (<- 009)
     006b particion/bundle de contexto (beneficio incierto)
     005b replyToken HTML              (fragil)
@@ -149,6 +140,15 @@ antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
   `packages/core/src/application/projectDashboard.ts`,
   `packages/core/src/application/projectMetrics.ts`,
   `packages/server/src/outboxScheduler.ts` y `packages/server/public/app.js`.
+- ~~Acceptance y verify repo-scoped~~ - resuelto.
+  `acceptance.json` v2 permite `repo`, `cwd` y `scope` por criterio, manteniendo
+  compatibilidad con v1. Runner y CLI usan el parser canonico, validan repo/cwd,
+  ejecutan criterios del repo seleccionado en cwd relativo validado y reportan
+  `checks[].repo/cwd/command/scope`; criterios de repos configurados pero no
+  seleccionados fallan explicitamente y bloquean el verify hasta que 012 prepare
+  contexto/worktrees multi-repo. Ver decision #47, `packages/core/src/acceptance.ts`,
+  `packages/runner/src/verify.ts`, `packages/cli/src/commands/verify.ts` y
+  `packages/api-client/src/dto.ts`.
 - ~~El outbox tiene dead-letters invisibles~~ - resuelto. Los tres outboxes
   comparten `MAX_OUTBOX_ATTEMPTS` (`core/src/outboxIssues.ts`); los dead-letters se
   exponen via `GET /v1/projects/:id/outbox-issues` y se reintentan con

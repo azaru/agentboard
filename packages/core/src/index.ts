@@ -94,6 +94,7 @@ export { parseConfig, allowedTransitions } from './config.js';
 
 export {
   ACCEPTANCE_SCHEMA_VERSION,
+  ACCEPTANCE_SCHEMA_VERSION_V1,
   parseAcceptance,
   type AcceptanceCriterion,
   type AcceptanceSpec,
