@@ -5,6 +5,7 @@ import { parse as parseYaml } from 'yaml';
 export interface WorkflowConfig {
   command: string;
   repo?: string;
+  mutationPolicy?: MutationPolicy;
   timeoutSeconds?: number;
   graceSeconds?: number;
   maxOutputBytes?: number;
@@ -13,6 +14,8 @@ export interface WorkflowConfig {
   verifyCommand?: string;
   verifyTimeoutSeconds?: number;
 }
+
+export type MutationPolicy = 'code' | 'artifacts_only' | 'readonly';
 
 export interface AgentExecutorCommandConfig {
   command: string;
@@ -83,6 +86,15 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 function optionalTrimmedString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function defaultMutationPolicy(workflowName: string): MutationPolicy {
+  return workflowName === 'clarify' ? 'artifacts_only' : 'code';
+}
+
+function parseMutationPolicy(value: unknown, workflowName: string): MutationPolicy {
+  if (value === undefined) return defaultMutationPolicy(workflowName);
+  return value as MutationPolicy;
 }
 
 function parseWorkflowList(value: unknown): string[] {
@@ -233,6 +245,12 @@ export function validate(parsed: unknown): RunnerConfig {
         }
         if (wfCfg.repo !== undefined && typeof wfCfg.repo !== 'string') {
           errors.push(`workflow "${name}": repo must be a string`);
+        }
+        if (
+          wfCfg.mutationPolicy !== undefined &&
+          !['code', 'artifacts_only', 'readonly'].includes(String(wfCfg.mutationPolicy))
+        ) {
+          errors.push(`workflow "${name}": mutationPolicy must be one of code, artifacts_only, readonly`);
         }
         if (wfCfg.verifyCommand !== undefined && typeof wfCfg.verifyCommand !== 'string') {
           errors.push(`workflow "${name}": verifyCommand must be a string`);
@@ -443,6 +461,21 @@ export function validate(parsed: unknown): RunnerConfig {
     throw new Error('token is required (set in runner.yaml or AGENTBOARD_TOKEN env)');
   }
 
+  const workflows: Record<string, WorkflowConfig> = {};
+  for (const [name, cfg] of Object.entries(obj.workflows as Record<string, unknown>)) {
+    const wfCfg = cfg as Record<string, unknown>;
+    workflows[name] = {
+      command: wfCfg.command as string,
+      repo: typeof wfCfg.repo === 'string' ? wfCfg.repo : undefined,
+      mutationPolicy: parseMutationPolicy(wfCfg.mutationPolicy, name),
+      timeoutSeconds: typeof wfCfg.timeoutSeconds === 'number' ? wfCfg.timeoutSeconds : undefined,
+      graceSeconds: typeof wfCfg.graceSeconds === 'number' ? wfCfg.graceSeconds : undefined,
+      maxOutputBytes: typeof wfCfg.maxOutputBytes === 'number' ? wfCfg.maxOutputBytes : undefined,
+      verifyCommand: typeof wfCfg.verifyCommand === 'string' ? wfCfg.verifyCommand : undefined,
+      verifyTimeoutSeconds: typeof wfCfg.verifyTimeoutSeconds === 'number' ? wfCfg.verifyTimeoutSeconds : undefined,
+    };
+  }
+
   return {
     url: obj.url as string,
     token,
@@ -457,7 +490,7 @@ export function validate(parsed: unknown): RunnerConfig {
     timeoutSeconds: typeof obj.timeoutSeconds === 'number' ? obj.timeoutSeconds : 3600,
     graceSeconds: typeof obj.graceSeconds === 'number' ? obj.graceSeconds : 10,
     maxOutputBytes: typeof obj.maxOutputBytes === 'number' ? obj.maxOutputBytes : 5_000_000,
-    workflows: obj.workflows as Record<string, WorkflowConfig>,
+    workflows,
     agentExecutors,
     git: defaultGitConfig(gitConfig),
 };

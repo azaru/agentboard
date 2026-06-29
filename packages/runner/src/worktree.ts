@@ -95,6 +95,26 @@ export interface RunnerHead {
   remoteUrl?: string;
 }
 
+export interface WorktreeChange {
+  status: string;
+  path: string;
+}
+
+export async function listWorktreeChanges(worktreeDir: string): Promise<WorktreeChange[]> {
+  const status = await git(['status', '--porcelain', '--untracked-files=all'], worktreeDir);
+  if (!status) return [];
+  return status.split('\n')
+    .filter(line => line.trim().length > 0)
+    .map(line => {
+      const rawPath = line.slice(3).trim();
+      const renamedPath = rawPath.includes(' -> ') ? rawPath.split(' -> ').at(-1)! : rawPath;
+      return {
+        status: line.slice(0, 2),
+        path: renamedPath,
+      };
+    });
+}
+
 /**
  * Commit the agent's worktree changes (idempotently) and push the branch.
  * Returns the pushed head, or null when the agent produced no code (no commits

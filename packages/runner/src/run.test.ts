@@ -180,6 +180,7 @@ describe('executeRun()', () => {
   let addWorktree: ReturnType<typeof vi.fn>;
   let removeWorktree: ReturnType<typeof vi.fn>;
   let commitAndPushBranch: ReturnType<typeof vi.fn>;
+  let listWorktreeChanges: ReturnType<typeof vi.fn>;
   let runCommand: ReturnType<typeof vi.fn>;
   let existsSync: ReturnType<typeof vi.fn>;
   let readFileSync: ReturnType<typeof vi.fn>;
@@ -261,6 +262,7 @@ describe('executeRun()', () => {
       sha: 'abc1234',
       remoteUrl: 'https://github.com/acme/api.git',
     });
+    listWorktreeChanges = vi.fn().mockResolvedValue([]);
     runCommand = vi.fn();
     existsSync = vi.fn().mockReturnValue(false);
     readFileSync = vi.fn();
@@ -268,7 +270,7 @@ describe('executeRun()', () => {
     mkdirSync = vi.fn();
     writeFileSync = vi.fn();
 
-    vi.doMock('./worktree.js', () => ({ addWorktree, removeWorktree, commitAndPushBranch }));
+    vi.doMock('./worktree.js', () => ({ addWorktree, removeWorktree, commitAndPushBranch, listWorktreeChanges }));
     vi.doMock('./executor.js', () => ({ runCommand }));
     vi.doMock('node:fs', () => ({
       mkdirSync,
@@ -341,6 +343,93 @@ describe('executeRun()', () => {
     expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
       status: 'succeeded',
       head: { branch: 'agentboard/SOFT-1-550e8400', sha: 'abc1234', remoteUrl: 'https://github.com/acme/api.git' },
+    }));
+  });
+
+  it('defaults clarify workflow to artifacts_only and succeeds without commit or head', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    const clarifyRun = { ...run, workflow: 'clarify' };
+    const clarifyConfig = {
+      ...config,
+      workflows: {
+        clarify: { command: 'echo clarify' },
+      },
+    };
+    mockCommandResult(0);
+    listWorktreeChanges.mockResolvedValue([
+      { status: '??', path: '.agentboard/context.md' },
+      { status: '??', path: '.agentboard/artifacts/refined-spec.md' },
+      { status: '??', path: '.agentboard/usage.json' },
+    ]);
+
+    await executeRun(api as never, clarifyConfig, clarifyRun);
+
+    expect(commitAndPushBranch).not.toHaveBeenCalled();
+    const finishArg = api.finishRun.mock.calls[0]?.[1];
+    expect(finishArg.status).toBe('succeeded');
+    expect(finishArg.head).toBeUndefined();
+    expect(finishArg.output.mutation_policy).toBe('artifacts_only');
+  });
+
+  it('fails artifact-only workflow when code changes are present', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    const clarifyRun = { ...run, workflow: 'clarify' };
+    const clarifyConfig = {
+      ...config,
+      workflows: {
+        clarify: { command: 'echo clarify', mutationPolicy: 'artifacts_only' as const },
+      },
+    };
+    mockCommandResult(0);
+    listWorktreeChanges.mockResolvedValue([
+      { status: '??', path: '.agentboard/context.md' },
+      { status: ' M', path: 'src/app.ts' },
+    ]);
+
+    await executeRun(api as never, clarifyConfig, clarifyRun);
+
+    expect(commitAndPushBranch).not.toHaveBeenCalled();
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      status: 'failed',
+      error: expect.stringContaining("mutation policy 'artifacts_only' forbids"),
+      output: expect.objectContaining({
+        mutation_policy: 'artifacts_only',
+        mutation_policy_violations: ['src/app.ts'],
+      }),
+    }));
+    expect(api.releaseProjectTask).toHaveBeenCalledWith('project-1', 'SOFT-1', 'runner-1');
+  });
+
+  it('allows waiting-on-human in artifact-only workflow without commit or release', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    const clarifyRun = { ...run, workflow: 'clarify' };
+    const clarifyConfig = {
+      ...config,
+      workflows: {
+        clarify: { command: 'echo clarify', mutationPolicy: 'artifacts_only' as const },
+      },
+    };
+    mockCommandResult(1);
+    existsSync.mockImplementation((file: string) => file.endsWith('waiting-on-human'));
+    readFileSync.mockReturnValue('Which customer segment is in scope?');
+    listWorktreeChanges.mockResolvedValue([
+      { status: '??', path: '.agentboard/context.md' },
+      { status: '??', path: '.agentboard/waiting-on-human' },
+    ]);
+
+    await executeRun(api as never, clarifyConfig, clarifyRun);
+
+    expect(commitAndPushBranch).not.toHaveBeenCalled();
+    expect(api.releaseProjectTask).not.toHaveBeenCalled();
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      status: 'waiting_on_human',
+      comments: [{ body: 'Which customer segment is in scope?' }],
+      output: expect.objectContaining({
+        mutation_policy: 'artifacts_only',
+      }),
     }));
   });
 

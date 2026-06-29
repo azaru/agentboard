@@ -9,14 +9,6 @@ concreto y al riesgo de producto.
 numero de entrada == numero de plan en `.agents/tech_debt_tasks/NNN-*.md`. La
 banda Pn y las dependencias estan en cada titulo y en `## Bandas de prioridad`.
 
-## 002 — Clarify read-only / artifact-only  · P0 · riesgo presente
-
-`run.ts:339-453` commitea+pushea para CUALQUIER workflow con `exitCode===0` y verify
-verde, y reporta `head` -> encola `pr_open_job` (#28). No existe `mutationPolicy`.
-- Riesgo: un `clarify` que toque codigo abre un PR HOY. Bug actual, el mas barato de
-  arreglar y casi standalone.
-- Plan: `tech_debt_tasks/002-clarify-artifact-only.md`.
-
 ## 003 — Modelo de confianza del verify (C2/G2)  · P1
 
 El verify es un booleano auto-reportado por el runner del cliente, sin atestacion.
@@ -107,9 +99,6 @@ front/back/infra a la vez sin worktrees mutables de todos.
 ## Bandas de prioridad
 
 ```text
-P0  Seguridad/integridad, barato, casi standalone   -> implementar PRIMERO, juntos
-    002  clarify artifact-only                       (bug actual)
-
 P1  Integridad de governance = el wedge regulado
     003  modelo de confianza del verify (C2/G2)
     004  exit.requires real, atado a RBAC            (depende de 001)
@@ -133,9 +122,6 @@ P4  Profundidad multi-repo (diferir hasta demanda real)
 
 Aristas duras (no romper sin actualizar este grafo):
 `004 <- 001` · `012 <- 009` · `011 <- 007, 009` · `008 -> proyeccion de events`.
-002 desbloquea P1: no construir governance sobre verify no confiable.
-
-Primero a implementar: **002** (P0 con riesgo presente, barato, sin dependencias).
 
 No tocar todavia: 008 con tablas, 006b, 012 indexador completo, 005b replyToken, 011
 antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
@@ -149,6 +135,13 @@ antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
   body. Ver `packages/server/src/http/routes/projectTasks.ts`,
   `packages/server/src/http/routes/taskRouteOperations.ts` y
   `packages/core/src/tasks.ts`.
+- ~~Clarify read-only / artifact-only~~ - resuelto. `WorkflowConfig` soporta
+  `mutationPolicy` (`code`, `artifacts_only`, `readonly`), el workflow `clarify`
+  usa `artifacts_only` por defecto y el runner valida el diff con `git status`
+  antes del finish. En `artifacts_only`/`readonly` no llama `commitAndPushBranch`,
+  no pushea y no reporta `head`; cambios de codigo fuera de `.agentboard/*`
+  permitido fallan el run con error explicito. Ver `packages/runner/src/config.ts`,
+  `packages/runner/src/run.ts` y `packages/runner/src/worktree.ts`.
 - ~~El outbox tiene dead-letters invisibles~~ - resuelto. Los tres outboxes
   comparten `MAX_OUTBOX_ATTEMPTS` (`core/src/outboxIssues.ts`); los dead-letters se
   exponen via `GET /v1/projects/:id/outbox-issues` y se reintentan con
@@ -159,4 +152,3 @@ antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
   el `outbox-worker` es obligatorio (`AGENTBOARD_OUTBOX_POLL_MS=0` en el server,
   proceso dedicado `pnpm outbox-worker`); el server loguea su modo y advierte cuando
   el scheduler embebido esta apagado. Documentado en `README.md` y decision #30.
-</content>

@@ -71,6 +71,30 @@ describe('validate()', () => {
     expect(cfg.workflows['implement-ticket'].verifyTimeoutSeconds).toBe(300);
   });
 
+  it('defaults mutation policy to code except clarify, which is artifacts_only', () => {
+    const cfg = validate({
+      ...validInput,
+      workflows: {
+        'implement-ticket': { command: 'echo hello' },
+        clarify: { command: 'echo clarify' },
+      },
+    });
+
+    expect(cfg.workflows['implement-ticket'].mutationPolicy).toBe('code');
+    expect(cfg.workflows.clarify.mutationPolicy).toBe('artifacts_only');
+  });
+
+  it('accepts explicit workflow mutation policy', () => {
+    const cfg = validate({
+      ...validInput,
+      workflows: {
+        inspect: { command: 'echo inspect', mutationPolicy: 'readonly' },
+      },
+    });
+
+    expect(cfg.workflows.inspect.mutationPolicy).toBe('readonly');
+  });
+
   it('accepts local agent executor commands keyed by agent profile executorKey', () => {
     const cfg = validate({
       ...validInput,
@@ -389,6 +413,15 @@ describe('validate()', () => {
         workflows: { test: { command: 'echo hello', verifyCommand: 42 } },
       }),
     ).toThrow(/workflow "test": verifyCommand must be a string/);
+  });
+
+  it('throws when per-workflow mutationPolicy is invalid', () => {
+    expect(() =>
+      validate({
+        ...validInput,
+        workflows: { test: { command: 'echo hello', mutationPolicy: 'mutable' } },
+      }),
+    ).toThrow(/workflow "test": mutationPolicy must be one of code, artifacts_only, readonly/);
   });
 
   it('throws when per-workflow verifyTimeoutSeconds is greater than or equal to LEASE_TTL_SECONDS', () => {

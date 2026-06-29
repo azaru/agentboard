@@ -9,8 +9,12 @@ max_parallel: 1
 timeoutSeconds: 3600
 
 workflows:
+  clarify:
+    command: ./scripts/agentboard-default-agent
+    mutationPolicy: artifacts_only
   implement:
     command: ./scripts/agentboard-default-agent
+    mutationPolicy: code
     verifyCommand: pnpm test
     verifyTimeoutSeconds: 900
 

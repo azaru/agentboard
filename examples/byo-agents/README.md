@@ -36,6 +36,20 @@ The agent may write:
 
 The agent must not commit or push. The runner owns git, verify, commit, push, and PR opening.
 
+## Mutation Policy
+
+Each runner workflow has a `mutationPolicy`:
+
+- `code`: implementation mode. A successful run may be committed and pushed by
+  the runner after verify passes.
+- `artifacts_only`: clarification/spec mode. The runner accepts changes only
+  under `.agentboard/artifacts/`, `.agentboard/usage.json`, and
+  `.agentboard/waiting-on-human`; it never commits, pushes, or reports `head`.
+- `readonly`: inspection mode. The runner accepts only its own context files and
+  `.agentboard/waiting-on-human`.
+
+`clarify` defaults to `artifacts_only`; other workflows default to `code`.
+
 ## Exit Codes
 
 - `0`: agent finished its work. The runner then runs `verifyCommand` and acceptance command checks when configured.
@@ -86,8 +100,12 @@ Profiles are project data. Commands are local runner data:
 
 ```yaml
 workflows:
+  clarify:
+    command: ./scripts/agentboard-default-agent
+    mutationPolicy: artifacts_only
   implement:
     command: ./scripts/agentboard-default-agent
+    mutationPolicy: code
     verifyCommand: pnpm test
 
 agentExecutors:

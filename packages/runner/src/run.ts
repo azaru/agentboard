@@ -13,13 +13,14 @@ import type { ApiClient, PendingRun } from './api.js';
 import {
   resolveWorkflowExecution,
   selectRunnerRepo,
+  type MutationPolicy,
   type RunnerConfig,
   type RunnerRepoConfig,
   type WorkflowConfig,
 } from './config.js';
 import { runCommand } from './executor.js';
 import { runVerification } from './verify.js';
-import { addWorktree, commitAndPushBranch, removeWorktree } from './worktree.js';
+import { addWorktree, commitAndPushBranch, listWorktreeChanges, removeWorktree } from './worktree.js';
 
 function renderCommitMessage(
   template: string,
@@ -57,6 +58,41 @@ function collectUsage(worktreeDir: string): RunUsage | undefined {
     const msg = err instanceof Error ? err.message : String(err);
     return { source: `invalid usage.json: ${msg}` };
   }
+}
+
+function isRunnerManagedPath(path: string): boolean {
+  return path === '.agentboard/context.md' ||
+    path.startsWith('.agentboard/context/');
+}
+
+function isArtifactAllowedPath(path: string): boolean {
+  return isRunnerManagedPath(path) ||
+    path === '.agentboard/usage.json' ||
+    path === '.agentboard/waiting-on-human' ||
+    path.startsWith('.agentboard/artifacts/');
+}
+
+function isReadonlyAllowedPath(path: string): boolean {
+  return isRunnerManagedPath(path) ||
+    path === '.agentboard/waiting-on-human';
+}
+
+function resolveMutationPolicy(workflowName: string, mutationPolicy?: MutationPolicy): MutationPolicy {
+  return mutationPolicy ?? (workflowName === 'clarify' ? 'artifacts_only' : 'code');
+}
+
+async function findMutationPolicyViolations(
+  worktreeDir: string,
+  mutationPolicy: MutationPolicy,
+): Promise<string[]> {
+  if (mutationPolicy === 'code') return [];
+  const changes = await listWorktreeChanges(worktreeDir);
+  const allowed = mutationPolicy === 'artifacts_only'
+    ? isArtifactAllowedPath
+    : isReadonlyAllowedPath;
+  return changes
+    .map(change => change.path)
+    .filter(path => !allowed(path));
 }
 
 async function cleanupWorktree(repo: RunnerRepoConfig, worktreeDir: string): Promise<void> {
@@ -303,10 +339,60 @@ export async function executeRun(
 
   const artifacts = collectArtifacts(worktreeDir);
   const usage = collectUsage(worktreeDir);
+  const mutationPolicy = resolveMutationPolicy(run.workflow, executionCfg.mutationPolicy);
 
   // Check for waiting-on-human file
   const waitingFile = join(worktreeDir, '.agentboard', 'waiting-on-human');
   const isWaiting = existsSync(waitingFile);
+
+  let mutationViolations: string[];
+  try {
+    mutationViolations = await findMutationPolicyViolations(worktreeDir, mutationPolicy);
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    await api.finishRun(runId, {
+      worker: config.worker,
+      status: 'failed',
+      error: `mutation policy check failed: ${msg}`,
+      artifacts,
+      usage,
+      output: {
+        exit_code: exitCode,
+        stdout_tail: stdoutTail,
+        stderr_tail: stderrTail,
+        truncated: result.truncated,
+        timed_out: false,
+        cancelled: false,
+        mutation_policy: mutationPolicy,
+      },
+    });
+    await cleanupWorktree(selectedRepo, worktreeDir);
+    await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
+    return;
+  }
+
+  if (mutationViolations.length > 0) {
+    await api.finishRun(runId, {
+      worker: config.worker,
+      status: 'failed',
+      error: `mutation policy '${mutationPolicy}' forbids changes outside allowed paths: ${mutationViolations.join(', ')}`,
+      artifacts,
+      usage,
+      output: {
+        exit_code: exitCode,
+        stdout_tail: stdoutTail,
+        stderr_tail: stderrTail,
+        truncated: result.truncated,
+        timed_out: false,
+        cancelled: false,
+        mutation_policy: mutationPolicy,
+        mutation_policy_violations: mutationViolations,
+      },
+    });
+    await cleanupWorktree(selectedRepo, worktreeDir);
+    await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
+    return;
+  }
 
   if (isWaiting) {
     let question: string;
@@ -329,6 +415,7 @@ export async function executeRun(
         truncated: result.truncated,
         timed_out: false,
         cancelled: false,
+        mutation_policy: mutationPolicy,
       },
     });
     await cleanupWorktree(selectedRepo, worktreeDir);
@@ -380,45 +467,48 @@ export async function executeRun(
       }
     }
 
-    // Commit (rich message) + push the branch before reporting success, so the
-    // server can open a PR for the pushed head. A push failure fails the run.
     let head;
-    try {
-      const commitMessage = renderCommitMessage(selectedRepo.git.commitMessageTemplate, {
-        taskKey,
-        taskTitle,
-        runId,
-        workflow: run.workflow,
-      });
-      head = await commitAndPushBranch({
-        worktreeDir,
-        branch,
-        baseBranch,
-        remote: selectedRepo.git.remote,
-        message: commitMessage,
-        push: selectedRepo.git.pushOnSuccess,
-      });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      await api.finishRun(runId, {
-        worker: config.worker,
-        status: 'failed',
-        error: `commit/push failed: ${msg}`,
-        artifacts,
-        usage,
-        ...(verification ? { verification } : {}),
-        output: {
-          exit_code: exitCode,
-          stdout_tail: stdoutTail,
-          stderr_tail: stderrTail,
-          truncated: result.truncated,
-          timed_out: false,
-          cancelled: false,
-        },
-      });
-      await cleanupWorktree(selectedRepo, worktreeDir);
-      await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
-      return;
+    if (mutationPolicy === 'code') {
+      // Commit (rich message) + push the branch before reporting success, so the
+      // server can open a PR for the pushed head. A push failure fails the run.
+      try {
+        const commitMessage = renderCommitMessage(selectedRepo.git.commitMessageTemplate, {
+          taskKey,
+          taskTitle,
+          runId,
+          workflow: run.workflow,
+        });
+        head = await commitAndPushBranch({
+          worktreeDir,
+          branch,
+          baseBranch,
+          remote: selectedRepo.git.remote,
+          message: commitMessage,
+          push: selectedRepo.git.pushOnSuccess,
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await api.finishRun(runId, {
+          worker: config.worker,
+          status: 'failed',
+          error: `commit/push failed: ${msg}`,
+          artifacts,
+          usage,
+          ...(verification ? { verification } : {}),
+          output: {
+            exit_code: exitCode,
+            stdout_tail: stdoutTail,
+            stderr_tail: stderrTail,
+            truncated: result.truncated,
+            timed_out: false,
+            cancelled: false,
+            mutation_policy: mutationPolicy,
+          },
+        });
+        await cleanupWorktree(selectedRepo, worktreeDir);
+        await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
+        return;
+      }
     }
 
     await api.finishRun(runId, {
@@ -435,6 +525,7 @@ export async function executeRun(
         truncated: result.truncated,
         timed_out: false,
         cancelled: false,
+        mutation_policy: mutationPolicy,
         selected_repo: {
           key: selectedRepo.key,
           path: selectedRepo.path,

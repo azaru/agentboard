@@ -1,5 +1,19 @@
 # 002 - Clarify read-only y artifact-only  [P0 - riesgo presente]
 
+Estado: resuelta.
+
+Evidencia:
+- `WorkflowConfig.mutationPolicy` acepta `code`, `artifacts_only` y `readonly`.
+- `clarify` cae por defecto en `artifacts_only`, tanto al validar config como en
+  runtime si la config se construye en memoria.
+- El runner valida `git status --porcelain --untracked-files=all`; en
+  `artifacts_only` solo permite `.agentboard/artifacts/`, `.agentboard/usage.json`,
+  `.agentboard/waiting-on-human` y contexto gestionado por el runner.
+- En policies no-code el runner no llama `commitAndPushBranch`, no pushea y no
+  reporta `head`, por lo que no se encola `pr_open_job`.
+- Tests ejecutados: `npx tsc -p tsconfig.json --noEmit`,
+  `npx vitest run packages/runner/src/config.test.ts packages/runner/src/run.test.ts`.
+
 ## Problema
 
 Los perfiles `business-clarifier` y `technical-clarifier` declaran por prompt que
@@ -60,4 +74,3 @@ reforzar tambien con la mutation policy del estado a nivel dominio (no solo runn
 
 - Un clarifier no puede abrir PR ni reportar `head`.
 - La salida de clarify queda limitada por contrato tecnico, no por prompt.
-</content>
