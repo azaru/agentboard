@@ -7,6 +7,7 @@ import {
   jiraAdapter,
   normalizeJiraComment,
   normalizeJiraIssueFromSync,
+  normalizeJiraSyncComment,
   normalizeJiraIssueFromWebhook,
   normalizeJiraStatusChange,
   syncJiraIntegration,
@@ -403,6 +404,17 @@ describe('jira normalizers', () => {
       echo: true,
       externalCommentId: 'comment-1',
     });
+
+    expect(normalizeJiraSyncComment({
+      id: 99,
+      author: { displayName: 'Reviewer' },
+      body: 'Looks good',
+    })).toEqual({
+      author: 'Reviewer',
+      body: 'Looks good',
+      echo: false,
+      externalCommentId: '99',
+    });
   });
 });
 
@@ -448,6 +460,9 @@ describe('jira sync capability', () => {
         delete: vi.fn(),
         list: vi.fn(async () => []),
         recordEvent: vi.fn(),
+      },
+      comments: {
+        addExternal: vi.fn(),
       },
       documentation: {
         upsert: vi.fn(),
@@ -495,6 +510,262 @@ describe('jira sync capability', () => {
       expect(runtime.workItems.recordEvent).toHaveBeenCalledWith(expect.objectContaining({
         type: 'integration.sync_completed',
       }));
+      expect(result.commentsImported).toBe(0);
+      expect(result.commentsDeduplicated).toBe(0);
+      expect(result.commentsSkipped).toBe(0);
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('imports human Jira comments during manual sync and deduplicates by external comment id', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        issues: [
+          {
+            key: 'AB-1',
+            fields: {
+              summary: 'Clarify billing flow',
+              description: 'Need answer',
+              status: { name: 'Todo' },
+            },
+          },
+        ],
+        total: 1,
+        startAt: 0,
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        comments: [
+          {
+            id: 'comment-1',
+            author: { displayName: 'Human' },
+            body: 'Use monthly invoices',
+          },
+          {
+            id: 'comment-1',
+            author: { displayName: 'Human' },
+            body: 'Use monthly invoices',
+          },
+        ],
+        total: 2,
+        startAt: 0,
+        maxResults: 100,
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }));
+    const runtime = {
+      transaction: vi.fn(async (operation: (runtime: SyncRuntime) => Promise<unknown>) => operation(runtime as SyncRuntime)),
+      workItems: {
+        upsert: vi.fn(async () => ({
+          action: 'unchanged',
+          task: {
+            id: 'task-1',
+            projectId: 'project-1',
+            key: '1',
+            title: 'Clarify billing flow',
+            description: 'Need answer',
+            state: 'todo',
+            metadata: {},
+            externalProvider: 'jira',
+            externalId: 'AB-1',
+            externalDeletedAt: null,
+            claimedBy: null,
+            leaseExpiresAt: null,
+            createdAt: new Date('2026-06-29T10:00:00Z'),
+            updatedAt: new Date('2026-06-29T10:00:00Z'),
+          },
+        })),
+        move: vi.fn(),
+        alignState: vi.fn(),
+        restore: vi.fn(),
+        delete: vi.fn(),
+        list: vi.fn(async () => []),
+        recordEvent: vi.fn(),
+      },
+      comments: {
+        addExternal: vi.fn()
+          .mockResolvedValueOnce({ action: 'added', task: { key: '1' } })
+          .mockResolvedValueOnce({ action: 'deduplicated', task: { key: '1' } }),
+      },
+      documentation: {
+        upsert: vi.fn(),
+        markMissingDeleted: vi.fn(),
+        updateSyncState: vi.fn(),
+        recordEvent: vi.fn(),
+      },
+    } as unknown as SyncRuntime & {
+      comments: { addExternal: ReturnType<typeof vi.fn> };
+      workItems: { upsert: ReturnType<typeof vi.fn>; list: ReturnType<typeof vi.fn>; recordEvent: ReturnType<typeof vi.fn> };
+      transaction: ReturnType<typeof vi.fn>;
+    };
+
+    try {
+      const result = await syncJiraIntegration(runtime, {
+        id: 'jira-1',
+        provider: 'jira',
+        name: 'Jira',
+        projectId: 'project-1',
+        config: { projectKey: 'AB', statusMap: { Todo: 'todo' } },
+        credentialsRef: null,
+        hasCredentials: true,
+        enabled: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        project: {
+          id: 'project-1',
+          slug: 'project',
+          name: 'Project',
+          organizationId: 'org-1',
+          config: {
+            initialState: 'todo',
+            doneState: 'done',
+            states: { todo: {}, done: {} },
+          },
+        },
+      } as never, {
+        baseUrl: 'https://jira.example.test',
+        email: 'bot@example.test',
+        apiToken: 'token',
+      }, 'tester');
+
+      expect(runtime.comments.addExternal).toHaveBeenNthCalledWith(1, expect.objectContaining({
+        provider: 'jira',
+        externalId: 'AB-1',
+        author: 'Human',
+        body: 'Use monthly invoices',
+        externalCommentId: 'comment-1',
+      }));
+      expect(String(fetchMock.mock.calls[1]?.[0])).toContain('/rest/api/3/issue/AB-1/comment?');
+      expect(result.commentsImported).toBe(1);
+      expect(result.commentsDeduplicated).toBe(1);
+      expect(result.commentsSkipped).toBe(0);
+      expect(runtime.workItems.recordEvent).toHaveBeenCalledWith(expect.objectContaining({
+        payload: expect.objectContaining({
+          commentsImported: 1,
+          commentsDeduplicated: 1,
+          commentsSkipped: 0,
+        }),
+      }));
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('skips AgentBoard echo comments during manual sync', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        issues: [
+          {
+            key: 'AB-2',
+            fields: {
+              summary: 'Clarify deployment',
+              description: 'Need answer',
+              status: { name: 'Todo' },
+            },
+          },
+        ],
+        total: 1,
+        startAt: 0,
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        comments: [
+          {
+            id: 'comment-echo',
+            author: { displayName: 'AgentBoard' },
+            body: '[agentboard] agent: please confirm environment',
+          },
+        ],
+        total: 1,
+        startAt: 0,
+        maxResults: 100,
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }));
+    const runtime = {
+      transaction: vi.fn(async (operation: (runtime: SyncRuntime) => Promise<unknown>) => operation(runtime as SyncRuntime)),
+      workItems: {
+        upsert: vi.fn(async () => ({
+          action: 'created',
+          task: {
+            id: 'task-2',
+            projectId: 'project-1',
+            key: '2',
+            title: 'Clarify deployment',
+            description: 'Need answer',
+            state: 'todo',
+            metadata: {},
+            externalProvider: 'jira',
+            externalId: 'AB-2',
+            externalDeletedAt: null,
+            claimedBy: null,
+            leaseExpiresAt: null,
+            createdAt: new Date('2026-06-29T10:00:00Z'),
+            updatedAt: new Date('2026-06-29T10:00:00Z'),
+          },
+        })),
+        move: vi.fn(),
+        alignState: vi.fn(),
+        restore: vi.fn(),
+        delete: vi.fn(),
+        list: vi.fn(async () => []),
+        recordEvent: vi.fn(),
+      },
+      comments: {
+        addExternal: vi.fn(),
+      },
+      documentation: {
+        upsert: vi.fn(),
+        markMissingDeleted: vi.fn(),
+        updateSyncState: vi.fn(),
+        recordEvent: vi.fn(),
+      },
+    } as unknown as SyncRuntime & {
+      comments: { addExternal: ReturnType<typeof vi.fn> };
+      workItems: { upsert: ReturnType<typeof vi.fn>; list: ReturnType<typeof vi.fn>; recordEvent: ReturnType<typeof vi.fn> };
+      transaction: ReturnType<typeof vi.fn>;
+    };
+
+    try {
+      const result = await syncJiraIntegration(runtime, {
+        id: 'jira-1',
+        provider: 'jira',
+        name: 'Jira',
+        projectId: 'project-1',
+        config: { projectKey: 'AB', statusMap: { Todo: 'todo' } },
+        credentialsRef: null,
+        hasCredentials: true,
+        enabled: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        project: {
+          id: 'project-1',
+          slug: 'project',
+          name: 'Project',
+          organizationId: 'org-1',
+          config: {
+            initialState: 'todo',
+            doneState: 'done',
+            states: { todo: {}, done: {} },
+          },
+        },
+      } as never, {
+        baseUrl: 'https://jira.example.test',
+        email: 'bot@example.test',
+        apiToken: 'token',
+      }, 'tester');
+
+      expect(runtime.comments.addExternal).not.toHaveBeenCalled();
+      expect(result.commentsImported).toBe(0);
+      expect(result.commentsDeduplicated).toBe(0);
+      expect(result.commentsSkipped).toBe(1);
     } finally {
       fetchMock.mockRestore();
     }

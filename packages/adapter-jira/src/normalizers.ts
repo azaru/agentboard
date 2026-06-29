@@ -1,4 +1,4 @@
-import type { AdfNode, JiraIssue } from './client.js';
+import type { AdfNode, JiraIssue, JiraIssueComment } from './client.js';
 
 // ---- ADF (Atlassian Document Format) flattening ----
 
@@ -63,6 +63,16 @@ export interface NormalizedJiraComment {
   externalCommentId?: string;
 }
 
+export function normalizeJiraSyncComment(comment: JiraIssueComment): NormalizedJiraComment {
+  const commentBody = jiraText(comment.body);
+  return {
+    author: comment.author?.displayName ?? 'unknown',
+    body: commentBody,
+    echo: commentBody.startsWith('[agentboard]'),
+    externalCommentId: comment.id != null ? String(comment.id) : undefined,
+  };
+}
+
 export function deriveDeliveryId(body: JiraWebhookBody): string | null {
   const event = body.webhookEvent ?? 'unknown';
   const issueId = String(body.issue?.id ?? '');
@@ -108,11 +118,9 @@ export function normalizeJiraStatusChange(body: JiraWebhookBody): string | undef
 }
 
 export function normalizeJiraComment(body: JiraWebhookBody): NormalizedJiraComment {
-  const commentBody = jiraText(body.comment?.body);
-  return {
-    author: body.comment?.author?.displayName ?? 'unknown',
-    body: commentBody,
-    echo: commentBody.startsWith('[agentboard]'),
-    externalCommentId: body.comment?.id != null ? String(body.comment.id) : undefined,
-  };
+  return normalizeJiraSyncComment({
+    id: body.comment?.id,
+    author: body.comment?.author,
+    body: body.comment?.body,
+  });
 }

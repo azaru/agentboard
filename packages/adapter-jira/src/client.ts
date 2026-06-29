@@ -16,6 +16,12 @@ export interface JiraIssue {
   };
 }
 
+export interface JiraIssueComment {
+  id?: string | number;
+  author?: { displayName?: string };
+  body?: AdfNode | string | null;
+}
+
 interface JiraSearchPage {
   issues?: JiraIssue[];
   total?: number;
@@ -23,6 +29,13 @@ interface JiraSearchPage {
   maxResults?: number;
   isLast?: boolean;
   nextPageToken?: string;
+}
+
+interface JiraCommentPage {
+  comments?: JiraIssueComment[];
+  total?: number;
+  startAt?: number;
+  maxResults?: number;
 }
 
 interface JiraTransition {
@@ -153,6 +166,48 @@ export async function fetchJiraIssues(
   }
 
   return issues;
+}
+
+export async function fetchJiraIssueComments(
+  credentials: Record<string, unknown> | null,
+  issueKey: string
+): Promise<JiraIssueComment[]> {
+  const baseUrl = normalizeAtlassianBaseUrl(requiredJiraCredential(credentials, 'baseUrl'));
+  const email = requiredJiraCredential(credentials, 'email');
+  const token = requiredJiraCredential(credentials, 'apiToken');
+  const authHeader = jiraBasicAuthHeader(email, token);
+
+  const comments: JiraIssueComment[] = [];
+  let startAt = 0;
+  for (let page = 0; page < 100; page += 1) {
+    const params = new URLSearchParams({ startAt: String(startAt), maxResults: '100' });
+    const response = await fetch(
+      `${baseUrl}/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment?${params.toString()}`,
+      {
+        headers: {
+          Authorization: authHeader,
+          Accept: 'application/json',
+        },
+      }
+    );
+    if (!response.ok) {
+      throw new ValidationError(
+        `jira comment sync failed with HTTP ${response.status}`,
+        [`jira comment sync failed with HTTP ${response.status}`]
+      );
+    }
+
+    const pageBody = await response.json() as JiraCommentPage;
+    const pageComments = Array.isArray(pageBody.comments) ? pageBody.comments : [];
+    comments.push(...pageComments);
+
+    const returned = pageComments.length;
+    startAt = (pageBody.startAt ?? startAt) + returned;
+    const total = pageBody.total ?? comments.length;
+    if (returned === 0 || startAt >= total) break;
+  }
+
+  return comments;
 }
 
 export interface JiraProjectSummary {

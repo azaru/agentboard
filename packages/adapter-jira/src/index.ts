@@ -16,6 +16,7 @@ import {
 import {
   createJiraIssueComment,
   credentialString,
+  fetchJiraIssueComments,
   fetchJiraIssues,
   fetchJiraJson,
   transitionJiraIssueToStatus,
@@ -28,6 +29,7 @@ export {
   flattenAdf,
   normalizeJiraComment,
   normalizeJiraIssueFromSync,
+  normalizeJiraSyncComment,
   normalizeJiraIssueFromWebhook,
   normalizeJiraStatusChange,
 } from './normalizers.js';
@@ -35,6 +37,7 @@ import {
   deriveDeliveryId,
   normalizeJiraComment,
   normalizeJiraIssueFromSync,
+  normalizeJiraSyncComment,
   normalizeJiraIssueFromWebhook,
   normalizeJiraStatusChange,
   type JiraWebhookBody,
@@ -53,6 +56,9 @@ export interface JiraSyncResult {
   deleted: number;
   unchanged: number;
   skipped: number;
+  commentsImported: number;
+  commentsDeduplicated: number;
+  commentsSkipped: number;
   tasks: Array<{
     externalId: string;
     key?: string;
@@ -117,6 +123,43 @@ function jiraStatusForLogicalState(config: Record<string, unknown>, state: strin
     if (preferred) return preferred;
   }
   return null;
+}
+
+async function importIssueComments(input: {
+  runtime: SyncRuntime;
+  issueKey: string;
+  comments: Awaited<ReturnType<typeof fetchJiraIssueComments>>;
+  scope: {
+    projectId: string;
+    projectSlug: string;
+    initialState: string;
+  };
+  result: JiraSyncResult;
+}): Promise<void> {
+  for (const jiraComment of input.comments) {
+    const normalizedComment = normalizeJiraSyncComment(jiraComment);
+    if (!normalizedComment.externalCommentId || !normalizedComment.body.trim() || normalizedComment.echo) {
+      input.result.commentsSkipped += 1;
+      continue;
+    }
+
+    const comment = await input.runtime.comments.addExternal({
+      provider: 'jira',
+      externalId: input.issueKey,
+      scope: input.scope,
+      author: normalizedComment.author,
+      body: normalizedComment.body,
+      externalCommentId: normalizedComment.externalCommentId,
+    });
+
+    if (comment.action === 'added') {
+      input.result.commentsImported += 1;
+    } else if (comment.action === 'deduplicated') {
+      input.result.commentsDeduplicated += 1;
+    } else {
+      input.result.commentsSkipped += 1;
+    }
+  }
 }
 
 export async function discoverJiraConfig(
@@ -223,6 +266,9 @@ export async function syncJiraIntegration(
     deleted: 0,
     unchanged: 0,
     skipped: 0,
+    commentsImported: 0,
+    commentsDeduplicated: 0,
+    commentsSkipped: 0,
     tasks: [],
   };
 
@@ -265,46 +311,53 @@ export async function syncJiraIntegration(
       if (synced.action === 'created') {
         result.created += 1;
         result.tasks.push({ externalId: issueKey, key: task.key, action: 'created', state: task.state });
-        continue;
-      }
-
-      let restoredThisIssue = false;
-      if (task.externalDeletedAt) {
-        const restored = await txRuntime.workItems.restore({
-          provider: 'jira',
-          externalId: issueKey,
-          scope,
-          actor,
-        });
-        if (restored.task && restored.action === 'restored') {
-          task = restored.task;
-          result.restored += 1;
-          restoredThisIssue = true;
+      } else {
+        let restoredThisIssue = false;
+        if (task.externalDeletedAt) {
+          const restored = await txRuntime.workItems.restore({
+            provider: 'jira',
+            externalId: issueKey,
+            scope,
+            actor,
+          });
+          if (restored.task && restored.action === 'restored') {
+            task = restored.task;
+            result.restored += 1;
+            restoredThisIssue = true;
+          }
         }
-      }
 
-      if (task.state === state) {
-        if (restoredThisIssue) {
-          result.tasks.push({ externalId: issueKey, key: task.key, action: 'restored', state });
+        if (task.state === state) {
+          if (restoredThisIssue) {
+            result.tasks.push({ externalId: issueKey, key: task.key, action: 'restored', state });
+          } else {
+            result.unchanged += 1;
+            result.tasks.push({ externalId: issueKey, key: task.key, action: 'unchanged', state });
+          }
         } else {
-          result.unchanged += 1;
-          result.tasks.push({ externalId: issueKey, key: task.key, action: 'unchanged', state });
+          const aligned = await txRuntime.workItems.alignState({
+            provider: 'jira',
+            externalId: issueKey,
+            scope,
+            title: normalizedIssue.title,
+            description: normalizedIssue.description,
+            to: state,
+            actor,
+            forcedSource: 'jira-sync',
+          });
+          task = aligned.task;
+          result.moved += 1;
+          result.tasks.push({ externalId: issueKey, key: aligned.task.key, action: 'moved', state });
         }
-        continue;
       }
 
-      const aligned = await txRuntime.workItems.alignState({
-        provider: 'jira',
-        externalId: issueKey,
+      await importIssueComments({
+        runtime: txRuntime,
+        issueKey,
+        comments: await fetchJiraIssueComments(credentials, issueKey),
         scope,
-        title: normalizedIssue.title,
-        description: normalizedIssue.description,
-        to: state,
-        actor,
-        forcedSource: 'jira-sync',
+        result,
       });
-      result.moved += 1;
-      result.tasks.push({ externalId: issueKey, key: aligned.task.key, action: 'moved', state });
     }
 
     const activeJiraTasks = await txRuntime.workItems.list({
@@ -344,6 +397,9 @@ export async function syncJiraIntegration(
         deleted: result.deleted,
         unchanged: result.unchanged,
         skipped: result.skipped,
+        commentsImported: result.commentsImported,
+        commentsDeduplicated: result.commentsDeduplicated,
+        commentsSkipped: result.commentsSkipped,
       },
     });
   });

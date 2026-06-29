@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import {
+  addExternalComment,
   alignExternalWorkItemState,
   deleteExternalWorkItem,
   getExternalWorkItemVerificationGate,
@@ -37,6 +38,9 @@ export function createAdapterSyncRuntime(pool: Pool, db: Db = pool): SyncRuntime
       delete: input => deleteExternalWorkItem(db, input),
       list: input => listExternalWorkItems(db, input),
       recordEvent: input => recordExternalWorkEvent(db, input),
+    },
+    comments: {
+      addExternal: input => addExternalComment(db, input),
     },
     documentation: {
       upsert: input => upsertDocumentationDocument(db, input),

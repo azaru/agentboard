@@ -255,6 +255,16 @@ export interface DocumentationSyncRuntime {
 export interface SyncRuntime {
   transaction<T>(operation: (runtime: SyncRuntime) => Promise<T>): Promise<T>;
   workItems: ExternalWorkRuntime;
+  comments: {
+    addExternal(input: {
+      provider: string;
+      externalId: string;
+      scope: ExternalWorkScope;
+      author: string;
+      body: string;
+      externalCommentId?: string;
+    }): Promise<{ task: Task | null; action: 'added' | 'deduplicated' | 'task_not_found' }>;
+  };
   documentation: DocumentationSyncRuntime;
 }
 

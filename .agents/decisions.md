@@ -180,6 +180,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 58. El contexto inicial del runner es un brief con archivos consultables, no un volcado largo.
     `.agentboard/context.md` debe priorizar instrucciones, contrato de salida, indices y rutas a evidencia; no debe embeber cuerpos completos de documentacion, evidencia ni repo context. El runner escribe esos cuerpos bajo `.agentboard/context/` (`task.md`, `conversation.md`, `previous-runs.md`, `docs/`, `evidence/`, `repo/`, `manifest.json`) y los registra en `run_context_evidence_snapshots.delivered_context_files` junto al `rendered_context`. Asi se conserva auditoria exacta y depuracion de costes sin crear context rot desde el primer turno. Clarify valida de forma determinista sus artifacts: si pregunta, exige una pregunta unica con respuesta recomendada y `clarification-question-analysis.md`; si no pregunta, `refined-spec.md`/`tech-spec.md` deben contener planes utiles con secciones obligatorias.
 
+59. El sync manual de Jira importa comentarios y reanuda aclaraciones.
+    En localhost no se puede depender de webhooks publicos de Jira, asi que `syncProjectIntegration` debe tener paridad con `comment_created`: ademas de issues/estado, Jira sync lee comentarios paginados por issue, descarta ecos `[agentboard]`, deduplica por `externalCommentId` y los inserta via `comments.addExternal`. Esa insercion usa la misma policy que los webhooks (`maybeResumeClarificationFromComment`), por lo que una respuesta humana en Jira crea un run `pending` con `resume_from` cuando el ultimo run esta `waiting_on_human`. Sin este camino, el boton Sync puede parecer correcto pero no desbloquea clarify.
+
 ## Deuda Activa
 
 - (sin deuda activa)
