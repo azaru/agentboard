@@ -468,6 +468,26 @@ describe('AgentBoardApiClient task queue contract', () => {
     });
   });
 
+  it('throws typed API errors from finish run failures', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse(400, { error: { code: 'bad_request', message: 'verification must contain passed' } }),
+    );
+    const client = new AgentBoardApiClient('http://agentboard.test');
+
+    await expect(client.finishRun('run-1', {
+      worker: 'worker-1',
+      status: 'succeeded',
+      artifacts: [],
+      comments: [],
+    })).rejects.toMatchObject({
+      status: 400,
+      apiError: {
+        code: 'bad_request',
+        message: 'verification must contain passed',
+      },
+    });
+  });
+
   it('throws typed API errors from error envelopes', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       jsonResponse(404, { error: { code: 'not_found', message: 'Project not found' } }),

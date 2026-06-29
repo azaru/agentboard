@@ -183,6 +183,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 59. El sync manual de Jira importa comentarios y reanuda aclaraciones.
     En localhost no se puede depender de webhooks publicos de Jira, asi que `syncProjectIntegration` debe tener paridad con `comment_created`: ademas de issues/estado, Jira sync lee comentarios paginados por issue, descarta ecos `[agentboard]`, deduplica por `externalCommentId` y los inserta via `comments.addExternal`. Esa insercion usa la misma policy que los webhooks (`maybeResumeClarificationFromComment`), por lo que una respuesta humana en Jira crea un run `pending` con `resume_from` cuando el ultimo run esta `waiting_on_human`. Sin este camino, el boton Sync puede parecer correcto pero no desbloquea clarify.
 
+60. Clarify no publica artifacts por fallback implicito.
+    La publicacion de artifacts debe ser una accion explicita del workflow (`documentation.publish`) y nunca un efecto colateral del fallback historico de `finishRunWorkItem`. Los runs `clarify` adjuntan `refined-spec.md`, `tech-spec.md`, `acceptance.json` y `technical-scope.json` como ContextDocs internos y espejan comentarios a Jira; Confluence queda para documentacion posterior/curada. El fallback implicito tampoco corre para finishes no `succeeded`, para evitar que un fallback `failed` publique artifacts que el propio workflow rechazo.
+
 ## Deuda Activa
 
 - (sin deuda activa)

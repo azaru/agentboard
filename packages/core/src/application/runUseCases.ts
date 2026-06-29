@@ -606,7 +606,11 @@ export async function finishRunWorkItem(
       }
     }
     const publishJobs: Array<{ provider: string; integrationId: string }> = [...actionResult.publishJobs];
-    if (!actionResult.handledDocumentationPublish) {
+    if (
+      input.status === 'succeeded' &&
+      runBeforeFinish.workflow !== 'clarify' &&
+      !actionResult.handledDocumentationPublish
+    ) {
       for (const adapter of input.artifactAdapters) {
         const artifactCapability = adapter.capabilities.artifacts;
         if (!artifactCapability?.planPublication) continue;

@@ -316,6 +316,67 @@ describe('finishRunWorkItem clarification events', () => {
     expect(result.task.state).toBe('clarify-technical');
   });
 
+  it('does not implicitly publish artifacts for clarify runs', async () => {
+    mocks.addComment.mockResolvedValue(null);
+    mocks.finishRun.mockResolvedValue({
+      ...run(),
+      id: 'run-current',
+      status: 'succeeded',
+      finishedAt: new Date('2026-06-29T10:00:00Z'),
+    });
+
+    await finishRunWorkItem({} as never, {
+      runId: 'run-current',
+      taskKey: '1',
+      projectId: 'project-1',
+      worker: 'runner-1',
+      status: 'succeeded',
+      artifacts: [{ name: 'tech-spec.md', content: '# Tech Spec' }],
+      comments: [],
+      artifactAdapters: [{
+        provider: 'confluence',
+        capabilities: { artifacts: { planPublication: vi.fn() } },
+      }] as never,
+      commentAdapters: [],
+    });
+
+    expect(mocks.enqueueArtifactPublishJobs).not.toHaveBeenCalled();
+  });
+
+  it('does not implicitly publish artifacts for failed runs', async () => {
+    mocks.getRun.mockResolvedValueOnce({
+      ...run(),
+      id: 'run-current',
+      workflow: 'implement',
+      status: 'running',
+    });
+    mocks.finishRun.mockResolvedValue({
+      ...run(),
+      id: 'run-current',
+      workflow: 'implement',
+      status: 'failed',
+      finishedAt: new Date('2026-06-29T10:00:00Z'),
+    });
+
+    await finishRunWorkItem({} as never, {
+      runId: 'run-current',
+      taskKey: '1',
+      projectId: 'project-1',
+      worker: 'runner-1',
+      status: 'failed',
+      error: 'verification failed',
+      artifacts: [{ name: 'debug.md', content: '# Debug' }],
+      comments: [],
+      artifactAdapters: [{
+        provider: 'confluence',
+        capabilities: { artifacts: { planPublication: vi.fn() } },
+      }] as never,
+      commentAdapters: [],
+    });
+
+    expect(mocks.enqueueArtifactPublishJobs).not.toHaveBeenCalled();
+  });
+
   it('adds a mirrored summary comment when clarify succeeds without questions', async () => {
     mocks.addComment.mockResolvedValue({
       id: 'comment-summary',

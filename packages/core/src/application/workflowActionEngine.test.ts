@@ -119,6 +119,47 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
     }));
   });
 
+  it('accepts tech-spec.md data api or workflow heading aliases', async () => {
+    await expect(executeRunFinishedActions({} as never, {
+      projectId: 'project-1',
+      task: task(),
+      run: run(),
+      actor: 'runner-1',
+      status: 'succeeded',
+      artifacts: [
+        {
+          name: 'tech-spec.md',
+          content: techSpec()
+            .replace(
+              [
+                '## Data/API/Workflow Changes',
+                '- No public API changes.',
+                '- Clarify run validation becomes stricter for attached markdown artifacts.',
+              ].join('\n'),
+              [
+                '## Data API Or Workflow Changes',
+                '',
+                '### API',
+                '- No public API changes.',
+                '',
+                '### Workflow',
+                '- Clarify run validation becomes stricter for attached markdown artifacts.',
+              ].join('\n'),
+            ),
+        },
+        { name: 'acceptance.json', content: JSON.stringify(acceptance()) },
+        { name: 'technical-scope.json', content: JSON.stringify(technicalScope()) },
+      ],
+      comments: [],
+      actions: [{
+        type: 'artifact.validate',
+        required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
+        acceptance: ['acceptance.json'],
+      }],
+      artifactAdapters: [],
+    })).resolves.toMatchObject({ verifyGateFailed: false });
+  });
+
   it('rejects tech-spec.md when required plan sections are missing or generic', async () => {
     await expect(executeRunFinishedActions({} as never, {
       projectId: 'project-1',

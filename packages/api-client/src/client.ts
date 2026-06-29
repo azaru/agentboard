@@ -830,13 +830,17 @@ export class AgentBoardApiClient {
   }
 
   async finishRun(runId: string, payload: FinishRunPayload): Promise<void> {
-    const { status } = await this.request<unknown>(
+    const { status, body } = await this.request<unknown>(
       'POST',
       `/v1/runs/${runId}/finish`,
       payload,
     );
     if (status !== 200) {
-      throw new Error(`Failed to finish run ${runId}: HTTP ${status}`);
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to finish run ${runId}: HTTP ${status}`,
+      );
     }
   }
 

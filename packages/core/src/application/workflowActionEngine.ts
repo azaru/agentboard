@@ -44,6 +44,7 @@ function verificationTrust(verification: RunVerificationResult | undefined): 'se
 interface MarkdownSection {
   heading: string | null;
   body: string;
+  level: number;
 }
 
 interface SectionRequirement {
@@ -68,7 +69,19 @@ const BUSINESS_CLARIFY_REQUIREMENTS: SectionRequirement[] = [
 const TECHNICAL_CLARIFY_REQUIREMENTS: SectionRequirement[] = [
   { fieldPath: 'tech-spec.md#implementation-plan', patterns: [/implementation plan/i, /^plan$/i, /technical plan/i, /approach/i], minChars: 35 },
   { fieldPath: 'tech-spec.md#components-paths', patterns: [/components?\s*\/\s*paths/i, /components?/i, /paths/i], minChars: 25 },
-  { fieldPath: 'tech-spec.md#data-api-workflow-changes', patterns: [/data\s*\/\s*api\s*\/\s*workflow changes/i, /api changes/i, /workflow changes/i, /data changes/i], minChars: 25 },
+  {
+    fieldPath: 'tech-spec.md#data-api-workflow-changes',
+    patterns: [
+      /data\s*\/\s*api\s*\/\s*workflow changes/i,
+      /data\s*\/\s*api\s*(?:or|\/)\s*workflow changes/i,
+      /data\s+api\s+(?:or|and)\s+workflow changes/i,
+      /data\s*,\s*api\s*,?\s*(?:or|and|\/)\s*workflow changes/i,
+      /api changes/i,
+      /workflow changes/i,
+      /data changes/i,
+    ],
+    minChars: 25,
+  },
   { fieldPath: 'tech-spec.md#edge-cases', patterns: [/edge cases?/i], minChars: 20 },
   { fieldPath: 'tech-spec.md#verification-plan', patterns: [/verification plan/i, /verification/i, /test plan/i], minChars: 25 },
   { fieldPath: 'tech-spec.md#risks', patterns: [/risks?/i], minChars: 20 },
@@ -89,33 +102,43 @@ function cleanMarkdownInline(value: string): string {
 }
 
 function collectMarkdownSections(markdown: string): MarkdownSection[] {
-  const sections: MarkdownSection[] = [];
   const lines = markdown.replace(/\r/g, '').split('\n');
-  let heading: string | null = null;
-  let bodyLines: string[] = [];
+  const headings: Array<{ index: number; level: number; heading: string }> = [];
+  const rootBodyLines: string[] = [];
 
-  const pushSection = () => {
-    const body = bodyLines
-      .map(line => cleanMarkdownInline(line.replace(/^[-*]\s+/, '')))
-      .filter(Boolean)
-      .join(' ')
-      .trim();
-    if (body) sections.push({ heading, body });
-    bodyLines = [];
-  };
-
-  for (const rawLine of lines) {
+  for (const [index, rawLine] of lines.entries()) {
     const line = rawLine.trim();
     if (!line || line.startsWith('```')) continue;
-    const headingMatch = line.match(/^#{1,6}\s+(.+)$/);
+    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
-      pushSection();
-      heading = cleanMarkdownInline(headingMatch[1] ?? '');
+      headings.push({
+        index,
+        level: headingMatch[1]!.length,
+        heading: cleanMarkdownInline(headingMatch[2] ?? ''),
+      });
       continue;
     }
-    bodyLines.push(line);
+    if (headings.length === 0) rootBodyLines.push(line);
   }
-  pushSection();
+
+  const cleanBody = (bodyLines: string[]) => bodyLines
+    .map(line => cleanMarkdownInline(line.trim().replace(/^#{1,6}\s+/, '').replace(/^[-*]\s+/, '')))
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+
+  const sections: MarkdownSection[] = [];
+  const rootBody = cleanBody(rootBodyLines);
+  if (rootBody) sections.push({ heading: null, level: 0, body: rootBody });
+
+  for (const [headingIndex, heading] of headings.entries()) {
+    const nextPeerOrParent = headings
+      .slice(headingIndex + 1)
+      .find(candidate => candidate.level <= heading.level);
+    const endIndex = nextPeerOrParent?.index ?? lines.length;
+    const body = cleanBody(lines.slice(heading.index + 1, endIndex));
+    if (body) sections.push({ heading: heading.heading, level: heading.level, body });
+  }
   return sections;
 }
 
