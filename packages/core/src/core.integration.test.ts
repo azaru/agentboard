@@ -714,7 +714,18 @@ states:
   it('lists built-in project templates', () => {
     const templates = listProjectTemplates();
     expect(templates.map(t => t.key)).toContain('software-team');
-    expect(templates.find(t => t.key === 'software-team')!.defaultConfig.initialState).toBe('intake');
+    const template = templates.find(t => t.key === 'software-team');
+    expect(template!.defaultConfig.initialState).toBe('intake');
+    expect(template!.defaultConfig.states['clarify-business']?.onRunFinished?.actions).toEqual([
+      { type: 'artifact.validate', required: ['refined-spec.md'] },
+    ]);
+    expect(template!.defaultConfig.states['clarify-technical']?.onRunFinished?.actions).toEqual([
+      {
+        type: 'artifact.validate',
+        required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
+        acceptance: ['acceptance.json'],
+      },
+    ]);
   });
 
   it('beforeEach provisions the internal project workflow', async () => {

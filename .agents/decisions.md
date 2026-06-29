@@ -153,6 +153,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 49. Los adapters separan normalizacion pura de orquestacion con side effects.
     Jira y GitHub PRs mantienen clientes HTTP, auth, dedupe de deliveries, transacciones y llamadas a `workItems`/`comments` en `index.ts`; la interpretacion de payloads vive en `src/normalizers.ts` por provider. Los normalizers producen snapshots/planes puros (issue/comment/status/PR/agent-branch) testeables sin runtime. No se introduce runtime nuevo, DB access desde adapters ni plumbing outbox adicional.
 
+50. Clarify conversa en el work item; Confluence es documentacion posterior.
+    Los estados `clarify-business` y `clarify-technical` no publican artifacts en Confluence al terminar un run. Si falta informacion, el agente termina `waiting_on_human` y el runner manda comentarios que se espejan al proveedor del work item (Jira en el template software-team). Si la aclaracion queda lista, los artifacts se adjuntan como contexto versionado interno y pasan gates de `artifact.validate`; la publicacion en Confluence queda para documentacion posterior/curada, no para cada ciclo de clarify.
+
 ## Deuda Activa
 
 - (sin deuda activa)

@@ -28,8 +28,6 @@ states:
       actions:
         - type: artifact.validate
           required: [refined-spec.md]
-        - type: documentation.publish
-          artifacts: [refined-spec.md]
     exit:
       requires: human_approve
       to: clarify-technical
@@ -106,6 +104,7 @@ describe('parseConfig', () => {
       type: 'artifact.validate',
       required: ['refined-spec.md'],
     });
+    expect(cfg.states['clarify-business']?.onRunFinished?.actions).toHaveLength(1);
     expect(cfg.states['clarify-business']?.clarifySla).toEqual({
       warnAfter: '2d',
       escalateAfter: '5d',

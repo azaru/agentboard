@@ -49,7 +49,6 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
       onRunFinished: {
         actions: [
           { type: 'artifact.validate', required: ['refined-spec.md'] },
-          { type: 'documentation.publish', artifacts: ['refined-spec.md'] },
         ],
       },
       exit: {
@@ -94,7 +93,6 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
             required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
             acceptance: ['acceptance.json'],
           },
-          { type: 'documentation.publish', artifacts: ['tech-spec.md'] },
         ],
       },
       exit: {

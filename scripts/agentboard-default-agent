@@ -9,6 +9,26 @@ run_id="${AGENTBOARD_RUN:-unknown}"
 context_file="${AGENTBOARD_CONTEXT_FILE:-}"
 repo_key="${AGENTBOARD_REPO_KEY:-default}"
 
+is_clarify_profile() {
+  node <<'NODE'
+const rawProfile = process.env.AGENTBOARD_AGENT_PROFILE ?? '{}';
+let profile = {};
+try {
+  profile = rawProfile.trim() ? JSON.parse(rawProfile) : {};
+} catch {
+  profile = {};
+}
+const profileKey = typeof profile.key === 'string' ? profile.key : '';
+const capability = typeof profile.capability === 'string' ? profile.capability : '';
+const capabilities = Array.isArray(profile.capabilities) ? profile.capabilities : [];
+const isClarify = profileKey === 'business-clarifier' ||
+  profileKey === 'technical-clarifier' ||
+  capability === 'clarify' ||
+  capabilities.includes('clarify');
+process.exit(isClarify ? 0 : 1);
+NODE
+}
+
 render_context_preview() {
   if [[ -n "${context_file}" && -f "${context_file}" ]]; then
     sed -n '1,80p' "${context_file}"
@@ -219,6 +239,25 @@ if [[ -n "${context_file}" && -f "${context_file}" ]]; then
     printf '\n## Context Preview\n\n'
     sed -n '1,80p' "${context_file}"
   } >> .agentboard/artifacts/demo.md
+fi
+
+if is_clarify_profile && [[ "${AGENTBOARD_DEFAULT_AGENT_CLARIFY_SUCCEED:-}" != "1" ]]; then
+  cat > .agentboard/waiting-on-human <<EOF
+I need a real clarification agent or more ticket detail before I can produce the required clarification artifact.
+
+Task: ${task_key}
+Run: ${run_id}
+
+Please add the concrete goal, expected behaviour, acceptance criteria, and any constraints or non-goals for this work.
+EOF
+
+  cat > .agentboard/usage.json <<EOF
+{
+  "source": "agentboard-default-agent",
+  "clarificationQuestion": true
+}
+EOF
+  exit 1
 fi
 
 requested_artifacts="$(collect_requested_artifacts)"
