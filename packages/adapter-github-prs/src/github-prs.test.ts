@@ -3,6 +3,8 @@ import type { WebhookRuntime } from '@agentboard/core';
 import {
   computeSignature,
   githubPrsAdapter,
+  normalizeGitHubCommentEvent,
+  normalizeGitHubPullRequestEvent,
   parseAgentBranch,
   parseRepositoryFromRemote,
   planGitHubPullRequest,
@@ -218,6 +220,87 @@ describe('taskKeyFromAgentBranch', () => {
     expect(parseAgentBranch('agentboard/SOFT-12-550e8400')).toEqual({
       taskKey: 'SOFT-12',
       runIdPrefix: '550e8400',
+    });
+  });
+});
+
+describe('github prs normalizers', () => {
+  it('normalizes mapped pull request statuses and agent branches', () => {
+    expect(normalizeGitHubPullRequestEvent({
+      action: 'closed',
+      pull_request: {
+        number: 42,
+        title: 'Implement feature',
+        body: 'PR body',
+        html_url: 'https://github.com/acme/app/pull/42',
+        merged: true,
+        head: { ref: 'agentboard/SOFT-12-550e8400' },
+      },
+    }, 'acme/app', 'pull_request', { merged: 'done' })).toEqual({
+      kind: 'mapped',
+      webhookEvent: 'pull_request',
+      action: 'closed',
+      number: 42,
+      status: 'merged',
+      logicalState: 'done',
+      externalId: 'acme/app#42',
+      title: 'PR #42: Implement feature',
+      description: 'PR body\n\nhttps://github.com/acme/app/pull/42',
+      url: 'https://github.com/acme/app/pull/42',
+      agentBranch: { taskKey: 'SOFT-12', runIdPrefix: '550e8400' },
+      agentBranchRef: 'agentboard/SOFT-12-550e8400',
+    });
+  });
+
+  it('normalizes unsupported and unmapped pull request events', () => {
+    expect(normalizeGitHubPullRequestEvent({
+      action: 'synchronize',
+      pull_request: { number: 42 },
+    }, 'acme/app', 'pull_request', {})).toMatchObject({
+      kind: 'unsupported',
+      action: 'synchronize',
+    });
+
+    expect(normalizeGitHubPullRequestEvent({
+      action: 'opened',
+      pull_request: { number: 43, title: 'New PR' },
+    }, 'acme/app', 'pull_request', {})).toMatchObject({
+      kind: 'unmapped',
+      status: 'opened',
+      externalId: 'acme/app#43',
+      title: 'PR #43: New PR',
+    });
+  });
+
+  it('normalizes comments on pull requests', () => {
+    expect(normalizeGitHubCommentEvent({
+      action: 'created',
+      issue: { number: 42, pull_request: {} },
+      comment: { id: 99, body: 'Looks good', user: { login: 'reviewer' } },
+    }, 'acme/app', 'issue_comment')).toEqual({
+      kind: 'comment',
+      externalId: 'acme/app#42',
+      author: 'reviewer',
+      body: 'Looks good',
+      externalCommentId: '99',
+    });
+
+    expect(normalizeGitHubCommentEvent({
+      action: 'created',
+      issue: { number: 42, pull_request: {} },
+      comment: { body: '[agentboard] mirrored' },
+    }, 'acme/app', 'issue_comment')).toEqual({
+      kind: 'echo',
+      reason: 'echo_marker',
+    });
+
+    expect(normalizeGitHubCommentEvent({
+      action: 'created',
+      issue: { pull_request: {} },
+      comment: { body: 'Missing number' },
+    }, 'acme/app', 'issue_comment')).toEqual({
+      kind: 'ignored',
+      reason: 'no_pr_number',
     });
   });
 });

@@ -16,44 +16,19 @@ import {
   ValidationError,
 } from '@agentboard/core';
 import { createGitHubIssueComment, createGitHubPullRequest, getGitHubRepository } from './client.js';
-
-interface GitHubUser {
-  login?: string;
-}
-
-interface GitHubRepository {
-  full_name?: string;
-}
-
-interface GitHubPullRequest {
-  number?: number;
-  title?: string;
-  body?: string | null;
-  html_url?: string;
-  merged?: boolean;
-  user?: GitHubUser;
-  head?: { ref?: string };
-}
-
-interface GitHubIssue {
-  number?: number;
-  title?: string;
-  pull_request?: unknown;
-}
-
-interface GitHubComment {
-  id?: number | string;
-  body?: string;
-  user?: GitHubUser;
-}
-
-interface GitHubWebhookBody {
-  action?: string;
-  repository?: GitHubRepository;
-  pull_request?: GitHubPullRequest;
-  issue?: GitHubIssue;
-  comment?: GitHubComment;
-}
+export {
+  githubPrExternalId,
+  normalizeGitHubCommentEvent,
+  normalizeGitHubPullRequestEvent,
+  parseAgentBranch,
+  prStatus,
+  taskKeyFromAgentBranch,
+} from './normalizers.js';
+import {
+  normalizeGitHubCommentEvent,
+  normalizeGitHubPullRequestEvent,
+  type GitHubWebhookBody,
+} from './normalizers.js';
 
 interface ResolvedGitHubPrProject {
   integrationId: string;
@@ -235,24 +210,6 @@ export async function openGitHubPullRequest(
   });
 }
 
-// agentboard/<taskKey>-<runId8>: taskKey may contain '-' (e.g. SOFT-12); runId8 is
-// 8 hex chars. Greedy taskKey then the trailing 8-hex run id.
-const AGENTBOARD_BRANCH_RE = /^agentboard\/(?<taskKey>.+)-(?<run>[0-9a-f]{8})$/;
-
-export function taskKeyFromAgentBranch(ref: string | undefined): string | null {
-  return parseAgentBranch(ref)?.taskKey ?? null;
-}
-
-export function parseAgentBranch(ref: string | undefined): { taskKey: string; runIdPrefix: string } | null {
-  if (!ref) return null;
-  const match = AGENTBOARD_BRANCH_RE.exec(ref);
-  if (!match?.groups?.['taskKey'] || !match.groups['run']) return null;
-  return {
-    taskKey: match.groups['taskKey'],
-    runIdPrefix: match.groups['run'],
-  };
-}
-
 export function computeSignature(secret: string, payload: string): string {
   return `sha256=${crypto.createHmac('sha256', secret).update(payload).digest('hex')}`;
 }
@@ -267,18 +224,6 @@ function signatureMatches(secret: string, payload: string, provided: string): bo
 
 function payloadForSignature(body: unknown): string {
   return JSON.stringify(body ?? {});
-}
-
-function externalId(repository: string, number: number): string {
-  return `${repository}#${number}`;
-}
-
-function prStatus(eventName: string, action: string, pr?: GitHubPullRequest): string | null {
-  if (eventName === 'pull_request') {
-    if (action === 'closed') return pr?.merged ? 'merged' : 'closed';
-    if (action === 'opened' || action === 'reopened' || action === 'ready_for_review') return action;
-  }
-  return null;
 }
 
 async function resolveProject(runtime: WebhookRuntime, repository: string): Promise<ResolvedGitHubPrProject | null> {
@@ -436,10 +381,8 @@ export async function handleGitHubPrsWebhook(input: {
     };
 
     if (webhookEvent === 'pull_request') {
-      const pr = body.pull_request;
-      const number = pr?.number;
-      const status = prStatus(webhookEvent, body.action ?? '', pr);
-      if (!number || !status) {
+      const normalizedPr = normalizeGitHubPullRequestEvent(body, repository, webhookEvent, project.stateMap);
+      if (normalizedPr.kind === 'unsupported') {
         await txRuntime.workItems.recordEvent({
           scope: project,
           actor: 'github-prs-adapter',
@@ -448,15 +391,13 @@ export async function handleGitHubPrsWebhook(input: {
         return { ok: true, action: 'webhook.received' };
       }
 
-      const logicalState = project.stateMap[status];
-      const id = externalId(repository, number);
-      const title = pr?.title ? `PR #${number}: ${pr.title}` : `PR #${number}`;
-      const description = [pr?.body ?? '', pr?.html_url ?? ''].filter(Boolean).join('\n\n');
+      const logicalState = normalizedPr.logicalState;
+      const id = normalizedPr.externalId!;
 
       // An agent-opened PR carries an `agentboard/<taskKey>-<runId>` head branch.
       // The originating task may belong to another provider (e.g. Jira), so move it
       // by key to avoid creating a duplicate github_prs work item.
-      const agentBranch = parseAgentBranch(pr?.head?.ref);
+      const agentBranch = normalizedPr.agentBranch;
       if (logicalState && agentBranch) {
         const verifyGate = await txRuntime.workItems.verificationGate({
           scope,
@@ -472,10 +413,10 @@ export async function handleGitHubPrsWebhook(input: {
             payload: {
               deliveryId,
               webhookEvent,
-              status,
+              status: normalizedPr.status,
               externalId: id,
-              url: pr?.html_url,
-              agentBranch: pr?.head?.ref,
+              url: normalizedPr.url,
+              agentBranch: normalizedPr.agentBranchRef,
               runIdPrefix: agentBranch.runIdPrefix,
               reason: verifyGate.reason,
               lastEventType: verifyGate.lastEventType,
@@ -501,7 +442,14 @@ export async function handleGitHubPrsWebhook(input: {
             scope,
             taskId: movedByKey.task?.id,
             actor: 'github-prs-adapter',
-            payload: { deliveryId, webhookEvent, status, externalId: id, url: pr?.html_url, agentBranch: pr?.head?.ref },
+            payload: {
+              deliveryId,
+              webhookEvent,
+              status: normalizedPr.status,
+              externalId: id,
+              url: normalizedPr.url,
+              agentBranch: normalizedPr.agentBranchRef,
+            },
           });
           return {
             ok: true,
@@ -518,8 +466,8 @@ export async function handleGitHubPrsWebhook(input: {
           provider: 'github_prs',
           externalId: id,
           scope,
-          title,
-          description,
+          title: normalizedPr.title!,
+          description: normalizedPr.description!,
           actor: 'github-prs-adapter',
         });
         if (upserted.action === 'created') {
@@ -529,7 +477,7 @@ export async function handleGitHubPrsWebhook(input: {
           scope,
           taskId: upserted.task.id,
           actor: 'github-prs-adapter',
-          payload: { deliveryId, webhookEvent, status, reason: 'unmapped_status' },
+          payload: { deliveryId, webhookEvent, status: normalizedPr.status, reason: 'unmapped_status' },
         });
         return { ok: true, action: 'webhook.received' };
       }
@@ -538,8 +486,8 @@ export async function handleGitHubPrsWebhook(input: {
         provider: 'github_prs',
         externalId: id,
         scope,
-        title,
-        description,
+        title: normalizedPr.title!,
+        description: normalizedPr.description!,
         to: logicalState,
         createState: logicalState,
         actor: 'github-prs-adapter',
@@ -552,23 +500,20 @@ export async function handleGitHubPrsWebhook(input: {
       return { ok: true, action, key: synced.task.key, state: logicalState };
     }
 
-    const isIssueCommentOnPr = webhookEvent === 'issue_comment' && body.action === 'created' && body.issue?.pull_request;
-    const isReviewComment = webhookEvent === 'pull_request_review_comment' && body.action === 'created';
-    if (isIssueCommentOnPr || isReviewComment) {
-      const number = isIssueCommentOnPr ? body.issue?.number : body.pull_request?.number;
-      if (!number) return { ok: true, action: 'ignored', reason: 'no_pr_number' };
-      const commentText = body.comment?.body ?? '';
-      if (commentText.startsWith('[agentboard]')) {
+    const normalizedComment = normalizeGitHubCommentEvent(body, repository, webhookEvent);
+    if (normalizedComment.kind !== 'ignored' || normalizedComment.reason === 'no_pr_number') {
+      if (normalizedComment.reason === 'no_pr_number') return { ok: true, action: 'ignored', reason: 'no_pr_number' };
+      if (normalizedComment.kind === 'echo') {
         return { ok: true, action: 'skipped', reason: 'echo_marker' };
       }
 
       const comment = await txRuntime.comments.addExternal({
         provider: 'github_prs',
-        externalId: externalId(repository, number),
+        externalId: normalizedComment.externalId!,
         scope,
-        author: body.comment?.user?.login ?? 'unknown',
-        body: commentText,
-        externalCommentId: body.comment?.id != null ? String(body.comment.id) : undefined,
+        author: normalizedComment.author!,
+        body: normalizedComment.body!,
+        externalCommentId: normalizedComment.externalCommentId,
       });
       if (comment.action === 'task_not_found') {
         return { ok: true, action: 'ignored', reason: 'task_not_found' };

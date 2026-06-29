@@ -21,54 +21,25 @@ import {
   jiraBasicAuthHeader,
   listJiraProjects,
   normalizeAtlassianBaseUrl,
-  type AdfNode,
-  type JiraIssue,
 } from './client.js';
-
-// ---- ADF (Atlassian Document Format) flattening ----
-
-export function flattenAdf(node: AdfNode): string {
-  if (node.type === 'text') {
-    return node.text ?? '';
-  }
-  const childTexts = (node.content ?? []).map(flattenAdf);
-  if (node.type === 'paragraph') {
-    return childTexts.join('');
-  }
-  // doc or other block elements: join paragraphs with newlines
-  return childTexts.join('\n');
-}
+export {
+  deriveDeliveryId,
+  flattenAdf,
+  normalizeJiraComment,
+  normalizeJiraIssueFromSync,
+  normalizeJiraIssueFromWebhook,
+  normalizeJiraStatusChange,
+} from './normalizers.js';
+import {
+  deriveDeliveryId,
+  normalizeJiraComment,
+  normalizeJiraIssueFromSync,
+  normalizeJiraIssueFromWebhook,
+  normalizeJiraStatusChange,
+  type JiraWebhookBody,
+} from './normalizers.js';
 
 // ---- Delivery ID derivation ----
-
-interface JiraStatusChange {
-  field: string;
-  toString: string;
-}
-
-interface JiraWebhookBody {
-  webhookEvent?: string;
-  issue?: {
-    id?: string | number;
-    key?: string;
-    fields?: {
-      summary?: string;
-      description?: AdfNode | null;
-      status?: { name?: string };
-      project?: { key?: string };
-      updated?: string;
-    };
-  };
-  comment?: {
-    id?: string | number;
-    author?: { displayName?: string };
-    body?: AdfNode | string;
-  };
-  changelog?: {
-    id?: string | number;
-    items?: JiraStatusChange[];
-  };
-}
 
 export interface JiraSyncResult {
   ok: true;
@@ -88,25 +59,6 @@ export interface JiraSyncResult {
     state?: string;
     reason?: string;
   }>;
-}
-
-export function deriveDeliveryId(body: JiraWebhookBody): string | null {
-  const event = body.webhookEvent ?? 'unknown';
-  const issueId = String(body.issue?.id ?? '');
-  if (body.comment?.id != null) {
-    return `${event}:${issueId}:${body.comment.id}`;
-  }
-  if (body.changelog?.id != null) {
-    return `${event}:${issueId}:${body.changelog.id}`;
-  }
-  if (event === 'jira:issue_deleted' && issueId) {
-    return `${event}:${issueId}`;
-  }
-  if (body.issue?.fields?.updated != null) {
-    return `${event}:${issueId}:${body.issue.fields.updated}`;
-  }
-  // No stable identifier — caller must reject the delivery
-  return null;
 }
 
 export async function mirrorComment(
@@ -143,12 +95,6 @@ function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown>
     : {};
-}
-
-function jiraDescription(issue: JiraIssue): string {
-  const rawDescription = issue.fields?.description;
-  if (rawDescription == null) return '';
-  return typeof rawDescription === 'string' ? rawDescription : flattenAdf(rawDescription);
 }
 
 export async function discoverJiraConfig(
@@ -274,7 +220,8 @@ export async function syncJiraIntegration(
       }
       seenIssueKeys.add(issueKey);
 
-      const jiraStatus = issue.fields?.status?.name ?? '';
+      const normalizedIssue = normalizeJiraIssueFromSync(issue);
+      const jiraStatus = normalizedIssue.statusName;
       const state = statusMap[jiraStatus] ?? integration.project.config.initialState;
       if (!knownStates[state]) {
         result.skipped += 1;
@@ -282,14 +229,12 @@ export async function syncJiraIntegration(
         continue;
       }
 
-      const title = issue.fields?.summary ?? issueKey;
-      const description = jiraDescription(issue);
       const synced = await txRuntime.workItems.upsert({
         provider: 'jira',
         externalId: issueKey,
         scope,
-        title,
-        description,
+        title: normalizedIssue.title,
+        description: normalizedIssue.description,
         state,
         actor,
       });
@@ -330,8 +275,8 @@ export async function syncJiraIntegration(
         provider: 'jira',
         externalId: issueKey,
         scope,
-        title,
-        description,
+        title: normalizedIssue.title,
+        description: normalizedIssue.description,
         to: state,
         actor,
         forcedSource: 'jira-sync',
@@ -409,7 +354,8 @@ export async function handleJiraWebhook(input: {
     return { status: 400, body: { ok: false, error: 'no_stable_delivery_id' } };
   }
   const webhookEvent = body.webhookEvent ?? '';
-  const issueProjectKey = body.issue?.fields?.project?.key;
+  const normalizedIssue = normalizeJiraIssueFromWebhook(body);
+  const issueProjectKey = normalizedIssue.projectKey;
   if (!issueProjectKey) {
     return { body: { ok: true, action: 'ignored', reason: 'no_project_key' } };
   }
@@ -440,15 +386,7 @@ export async function handleJiraWebhook(input: {
       return { ok: true, duplicate: true } as Record<string, unknown>;
     }
 
-    const issueKey = body.issue?.key;
-    const issueTitle = body.issue?.fields?.summary ?? issueKey ?? 'Untitled';
-    const rawDescription = body.issue?.fields?.description;
-    const description =
-      rawDescription != null
-        ? typeof rawDescription === 'string'
-          ? rawDescription
-          : flattenAdf(rawDescription)
-        : '';
+    const issueKey = normalizedIssue.key;
 
     // 4. Handle by event type
     if (webhookEvent === 'jira:issue_deleted') {
@@ -470,14 +408,14 @@ export async function handleJiraWebhook(input: {
       if (!issueKey) {
         return { ok: true, action: 'ignored', reason: 'no_issue_key' };
       }
-      const jiraStatus = body.issue?.fields?.status?.name ?? '';
+      const jiraStatus = normalizedIssue.statusName;
       const state = jiraProject.statusMap[jiraStatus] ?? jiraProject.initialState;
       const synced = await txRuntime.workItems.upsert({
         provider: 'jira',
         externalId: issueKey,
         scope: jiraProject,
-        title: issueTitle,
-        description,
+        title: normalizedIssue.title,
+        description: normalizedIssue.description,
         state,
         actor: 'jira-adapter',
       });
@@ -491,11 +429,8 @@ export async function handleJiraWebhook(input: {
     }
 
     if (webhookEvent === 'jira:issue_updated') {
-      const statusChange = (body.changelog?.items ?? []).find(
-        (item) => item.field === 'status'
-      );
-
-      if (!statusChange) {
+      const newStatusName = normalizeJiraStatusChange(body);
+      if (!newStatusName) {
         await txRuntime.workItems.recordEvent({
           scope: jiraProject,
           actor: 'jira-adapter',
@@ -504,7 +439,6 @@ export async function handleJiraWebhook(input: {
         return { ok: true, action: 'webhook.received' };
       }
 
-      const newStatusName = statusChange.toString;
       const logicalState = jiraProject.statusMap[newStatusName];
 
       if (!logicalState) {
@@ -524,8 +458,8 @@ export async function handleJiraWebhook(input: {
         provider: 'jira',
         externalId: issueKey,
         scope: jiraProject,
-        title: issueTitle,
-        description,
+        title: normalizedIssue.title,
+        description: normalizedIssue.description,
         to: logicalState,
         createState: jiraProject.initialState,
         actor: 'jira-adapter',
@@ -537,16 +471,10 @@ export async function handleJiraWebhook(input: {
     }
 
     if (webhookEvent === 'comment_created') {
-      const rawCommentBody = body.comment?.body;
-      const commentText =
-        rawCommentBody != null
-          ? typeof rawCommentBody === 'string'
-            ? rawCommentBody
-            : flattenAdf(rawCommentBody)
-          : '';
+      const normalizedComment = normalizeJiraComment(body);
 
       // Skip echo comments
-      if (commentText.startsWith('[agentboard]')) {
+      if (normalizedComment.echo) {
         return { ok: true, action: 'skipped', reason: 'echo_marker' };
       }
 
@@ -558,9 +486,9 @@ export async function handleJiraWebhook(input: {
         provider: 'jira',
         externalId: issueKey,
         scope: jiraProject,
-        author: body.comment?.author?.displayName ?? 'unknown',
-        body: commentText,
-        externalCommentId: body.comment?.id != null ? String(body.comment.id) : undefined,
+        author: normalizedComment.author,
+        body: normalizedComment.body,
+        externalCommentId: normalizedComment.externalCommentId,
       });
 
       if (comment.action === 'task_not_found') {

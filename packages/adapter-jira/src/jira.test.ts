@@ -1,6 +1,16 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { SyncRuntime } from '@agentboard/core';
-import { flattenAdf, deriveDeliveryId, discoverJiraConfig, jiraAdapter, syncJiraIntegration } from './index.js';
+import {
+  deriveDeliveryId,
+  discoverJiraConfig,
+  flattenAdf,
+  jiraAdapter,
+  normalizeJiraComment,
+  normalizeJiraIssueFromSync,
+  normalizeJiraIssueFromWebhook,
+  normalizeJiraStatusChange,
+  syncJiraIntegration,
+} from './index.js';
 
 describe('jira webhook capability', () => {
   it('exposes a server-registered webhook handler contract', () => {
@@ -183,6 +193,76 @@ describe('deriveDeliveryId', () => {
     // Empty body has no comment.id, changelog.id, or fields.updated → unstable
     const id = deriveDeliveryId({});
     expect(id).toBeNull();
+  });
+});
+
+describe('jira normalizers', () => {
+  it('normalizes issue fields from webhook payloads', () => {
+    const body = {
+      issue: {
+        key: 'AB-1',
+        fields: {
+          project: { key: 'AB' },
+          summary: 'Build auth',
+          status: { name: 'In Progress' },
+          description: {
+            type: 'doc',
+            content: [
+              { type: 'paragraph', content: [{ type: 'text', text: 'Line one' }] },
+              { type: 'paragraph', content: [{ type: 'text', text: 'Line two' }] },
+            ],
+          },
+        },
+      },
+    };
+
+    expect(normalizeJiraIssueFromWebhook(body)).toEqual({
+      key: 'AB-1',
+      projectKey: 'AB',
+      title: 'Build auth',
+      description: 'Line one\nLine two',
+      statusName: 'In Progress',
+    });
+  });
+
+  it('normalizes sync issues with string descriptions', () => {
+    expect(normalizeJiraIssueFromSync({
+      key: 'AB-2',
+      fields: {
+        summary: 'Wire billing',
+        status: { name: 'Done' },
+        description: 'Plain text',
+      },
+    })).toEqual({
+      key: 'AB-2',
+      title: 'Wire billing',
+      description: 'Plain text',
+      statusName: 'Done',
+    });
+  });
+
+  it('extracts status changes and comment metadata', () => {
+    expect(normalizeJiraStatusChange({
+      changelog: {
+        items: [
+          { field: 'assignee', toString: 'Mina' },
+          { field: 'status', toString: 'Review' },
+        ],
+      },
+    })).toBe('Review');
+
+    expect(normalizeJiraComment({
+      comment: {
+        id: 'comment-1',
+        author: { displayName: 'Human' },
+        body: '[agentboard] mirrored',
+      },
+    })).toEqual({
+      author: 'Human',
+      body: '[agentboard] mirrored',
+      echo: true,
+      externalCommentId: 'comment-1',
+    });
   });
 });
 

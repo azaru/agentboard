@@ -150,9 +150,12 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 48. `repo_context` es evidencia read-only local del runner para clarify.
     El workflow puede activar `repo_context` en `workflow_config`; el runner inspecciona solo repos declarados en `runner.yaml` y renderiza arbol/root files acotados en `.agentboard/context.md`, junto con hashes por repo y un `repoContextHash` combinado en `.agentboard/run.json`, `runs.output.repo_context` y `runs.output.repo_context_hash`. No hay credenciales, paths persistentes ni clones en el server. Si `technical-scope.json` ya declara repos, filtra por esos repos; si no, `repo_context: true` usa los repos configurados con limites estrictos.
 
+49. Los adapters separan normalizacion pura de orquestacion con side effects.
+    Jira y GitHub PRs mantienen clientes HTTP, auth, dedupe de deliveries, transacciones y llamadas a `workItems`/`comments` en `index.ts`; la interpretacion de payloads vive en `src/normalizers.ts` por provider. Los normalizers producen snapshots/planes puros (issue/comment/status/PR/agent-branch) testeables sin runtime. No se introduce runtime nuevo, DB access desde adapters ni plumbing outbox adicional.
+
 ## Deuda Activa
 
-- Extraer normalizers puros por evento si Jira/GitHub crecen mas; los clientes HTTP provider ya estan separados.
+- (sin deuda activa)
 
 ## Gates Esperados
 

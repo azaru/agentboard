@@ -149,6 +149,13 @@ No tocar todavia: 008 con tablas, 006b, indexador completo/search multi-repo,
   credenciales ni paths persistentes al server. Ver decision #48,
   `packages/runner/src/repoContext.ts`, `packages/runner/src/run.ts`,
   `templates/software-team.yaml` y `packages/cli/src/commands/init.ts`.
+- ~~Normalizers puros por evento en Jira/GitHub~~ - resuelto.
+  Los adapters conservan auth, delivery dedupe, transacciones y side effects en
+  `index.ts`, pero extraen interpretacion de payloads a normalizers puros por
+  provider. Jira normaliza ADF/texto, issue snapshots, status changes y comments;
+  GitHub PRs normaliza estados de PR, agent branches y comments. Ver decision #49,
+  `packages/adapter-jira/src/normalizers.ts` y
+  `packages/adapter-github-prs/src/normalizers.ts`.
 - ~~El outbox tiene dead-letters invisibles~~ - resuelto. Los tres outboxes
   comparten `MAX_OUTBOX_ATTEMPTS` (`core/src/outboxIssues.ts`); los dead-letters se
   exponen via `GET /v1/projects/:id/outbox-issues` y se reintentan con
