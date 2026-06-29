@@ -17,8 +17,11 @@ Evidencia:
   `context.resume_cache_invalidated` y se hace gather/select normal.
 - Tests ejecutados: `npx tsc -p tsconfig.json --noEmit`,
   `npx vitest run packages/core/src/runContextStableHash.test.ts packages/core/src/application/runUseCases.test.ts packages/runner/src/run.test.ts packages/core/src/core.integration.test.ts`,
-  `pnpm build`, `pnpm test:unit`. La integration de core se ejecuto pero salto por
-  falta de `DATABASE_URL`; quedaron regresiones para reuse e invalidacion real.
+  `pnpm build`, `pnpm test:unit`. Revalidado contra Docker Postgres con
+  `DATABASE_URL=postgres://agentboard:agentboard@localhost:5433/agentboard`:
+  `packages/core/src/core.integration.test.ts` pasa y cubre reuse e invalidacion
+  real; `clarification_thread_id` se trata como metadata volatil igual que
+  `resume_from` para no invalidar el hash estable.
 
 ## Problema
 

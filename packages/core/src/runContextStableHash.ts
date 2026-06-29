@@ -22,6 +22,7 @@ export function stableWorkflowConfig(value: unknown): unknown {
   const result: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
     if (key === 'resume_from') continue;
+    if (key === 'clarification_thread_id') continue;
     result[key] = stableWorkflowConfig(child);
   }
   return result;

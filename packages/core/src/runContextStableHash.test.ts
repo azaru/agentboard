@@ -26,18 +26,18 @@ describe('stableContextHash', () => {
     expect(changedContent).not.toBe(original);
   });
 
-  it('ignores resume_from while preserving the rest of workflow config', () => {
+  it('ignores resume metadata while preserving the rest of workflow config', () => {
     const original = stableContextHash(input({
-      workflowConfig: { audience: 'business', resume_from: 'run-a' },
+      workflowConfig: { audience: 'business', resume_from: 'run-a', clarification_thread_id: 'thread-a' },
     }));
     const resumedAgain = stableContextHash(input({
-      workflowConfig: { audience: 'business', resume_from: 'run-b' },
+      workflowConfig: { audience: 'business', resume_from: 'run-b', clarification_thread_id: 'thread-b' },
     }));
     const changedAudience = stableContextHash(input({
-      workflowConfig: { audience: 'technical', resume_from: 'run-b' },
+      workflowConfig: { audience: 'technical', resume_from: 'run-b', clarification_thread_id: 'thread-b' },
     }));
 
-    expect(stableWorkflowConfig({ a: 1, resume_from: 'run-a' })).toEqual({ a: 1 });
+    expect(stableWorkflowConfig({ a: 1, resume_from: 'run-a', clarification_thread_id: 'thread-a' })).toEqual({ a: 1 });
     expect(resumedAgain).toBe(original);
     expect(changedAudience).not.toBe(original);
   });
