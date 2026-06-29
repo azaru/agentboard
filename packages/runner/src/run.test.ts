@@ -1308,13 +1308,26 @@ describe('executeRun()', () => {
     const contextWrite = writeFileSync.mock.calls.find(([file]) =>
       String(file).endsWith('/.agentboard/context.md')
     );
-    expect(contextWrite?.[1]).toContain('## Context evidence');
-    expect(contextWrite?.[1]).toContain('### SOFT-2: Prior task');
-    expect(contextWrite?.[1]).toContain('Source: similar_tasks');
-    expect(contextWrite?.[1]).toContain('Prior implementation notes');
+    expect(contextWrite?.[1]).toContain('## Evidence index');
+    expect(contextWrite?.[1]).toContain('SOFT-2: Prior task [task] source=similar_tasks');
+    expect(contextWrite?.[1]).not.toContain('Prior implementation notes');
+    const evidenceWrite = writeFileSync.mock.calls.find(([file]) =>
+      String(file).endsWith('/.agentboard/context/evidence/SOFT-2-Prior-task.md')
+    );
+    expect(evidenceWrite?.[1]).toContain('Prior implementation notes');
     expect(api.recordRunDeliveredContext).toHaveBeenCalledWith(run.id, {
       worker: 'runner-1',
       renderedContext: contextWrite?.[1],
+      files: expect.arrayContaining([
+        expect.objectContaining({
+          path: '.agentboard/context/evidence/SOFT-2-Prior-task.md',
+          content: expect.stringContaining('Prior implementation notes'),
+        }),
+        expect.objectContaining({
+          path: '.agentboard/context/manifest.json',
+          content: expect.stringContaining('"kind": "evidence"'),
+        }),
+      ]),
     });
   });
 
@@ -1358,9 +1371,14 @@ describe('executeRun()', () => {
     expect(contextMd).toContain('write `.agentboard/artifacts/clarification-question-analysis.md`');
     expect(contextMd).toContain('checked documentation/code/context, known facts, inferred answers, inferred intent, rejected interpretations, missing blocking decisions');
     expect(contextMd).toContain('Do not describe "creating the artifact" or "validating the workflow" as the business outcome');
+    expect(contextMd).not.toContain('Product context');
     expect(contextMd.indexOf('## Direct instructions')).toBeGreaterThan(-1);
     expect(contextMd.indexOf('## Clarification protocol')).toBeGreaterThan(contextMd.indexOf('## Direct instructions'));
-    expect(contextMd.indexOf('## Context docs')).toBeGreaterThan(contextMd.indexOf('## Clarification protocol'));
+    expect(contextMd.indexOf('## Output contract')).toBeGreaterThan(contextMd.indexOf('## Clarification protocol'));
+    const docWrite = writeFileSync.mock.calls.find(([file]) =>
+      String(file).endsWith('/.agentboard/context/docs/product.md')
+    );
+    expect(docWrite?.[1]).toBe('Product context');
   });
 
   it('fails before invoking the agent when delivered context audit cannot be recorded', async () => {
@@ -1434,12 +1452,25 @@ describe('executeRun()', () => {
       String(file).endsWith('/.agentboard/context.md')
     );
     const contextMd = String(contextWrite?.[1]);
-    expect(contextMd).toContain('## Repo context');
-    expect(contextMd).toContain('### api');
-    expect(contextMd).toContain('src/server.ts');
-    expect(contextMd).toContain('{"name":"api"}');
-    expect(contextMd).toContain('### web');
-    expect(contextMd).toContain('# Web');
+    expect(contextMd).toContain('## Repo context index');
+    expect(contextMd).toContain('api: hash=');
+    expect(contextMd).toContain('file=.agentboard/context/repo/api.md');
+    expect(contextMd).toContain('web: hash=');
+    expect(contextMd).toContain('file=.agentboard/context/repo/web.md');
+    expect(contextMd).not.toContain('src/server.ts');
+    expect(contextMd).not.toContain('{"name":"api"}');
+    expect(contextMd).not.toContain('# Web');
+    const apiRepoWrite = writeFileSync.mock.calls.find(([file]) =>
+      String(file).endsWith('/.agentboard/context/repo/api.md')
+    );
+    expect(apiRepoWrite?.[1]).toContain('### api');
+    expect(apiRepoWrite?.[1]).toContain('src/server.ts');
+    expect(apiRepoWrite?.[1]).toContain('{"name":"api"}');
+    const webRepoWrite = writeFileSync.mock.calls.find(([file]) =>
+      String(file).endsWith('/.agentboard/context/repo/web.md')
+    );
+    expect(webRepoWrite?.[1]).toContain('### web');
+    expect(webRepoWrite?.[1]).toContain('# Web');
 
     const runMetadataWrite = writeFileSync.mock.calls.find(([file]) =>
       String(file).endsWith('/.agentboard/run.json')
@@ -1512,34 +1543,44 @@ describe('executeRun()', () => {
     const contextMd = String(contextWrite?.[1]);
     const directInstructionsIndex = contextMd.indexOf('## Direct instructions');
     const directPromptIndex = contextMd.indexOf('Use the AgentBoard context file as the source of truth');
-    const docsIndex = contextMd.indexOf('## Context docs');
+    const consultableFilesIndex = contextMd.indexOf('## Consultable files');
+    const docPointerIndex = contextMd.indexOf('.agentboard/context/docs/product.md');
     const docContentIndex = contextMd.indexOf('Stable product context');
-    const evidenceIndex = contextMd.indexOf('## Context evidence');
+    const evidenceIndex = contextMd.indexOf('## Evidence index');
+    const evidencePointerIndex = contextMd.indexOf('.agentboard/context/evidence/ADR-1.md', evidenceIndex);
     const evidenceContentIndex = contextMd.indexOf('Stable decision evidence');
-    const conversationIndex = contextMd.indexOf('## Conversation');
-    const previousRunsIndex = contextMd.indexOf('## Previous runs');
-    const metadataIndex = contextMd.indexOf('## Run metadata');
-    const runIdIndex = contextMd.indexOf(`Run ID: ${run.id}`);
-    const workflowConfigIndex = contextMd.indexOf('Workflow config: {"resume_from":"previous-run"}');
-    const agentProfileIndex = contextMd.indexOf('Agent profile: {"key":"codex-cli","executorKey":"codex-cli","promptTemplate":"Use the AgentBoard context file as the source of truth, make the requested code change in the worktree, write artifacts under .agentboard/artifacts, and leave verification to the runner."}');
+    const conversationIndex = contextMd.indexOf('## Conversation summary');
+    const previousRunsIndex = contextMd.indexOf('## Previous runs summary');
+    const metadataIndex = contextMd.indexOf('## Run metadata pointers');
+    const runIdIndex = contextMd.indexOf(`- Run ID: ${run.id}`);
+    const workflowConfigIndex = contextMd.indexOf('Workflow config and agent profile snapshot live in .agentboard/run.json');
 
     expect(directInstructionsIndex).toBeGreaterThan(-1);
     expect(directPromptIndex).toBeGreaterThan(directInstructionsIndex);
-    expect(docsIndex).toBeGreaterThan(-1);
-    expect(docsIndex).toBeGreaterThan(directPromptIndex);
-    expect(docContentIndex).toBeGreaterThan(docsIndex);
-    expect(evidenceIndex).toBeGreaterThan(docContentIndex);
-    expect(evidenceContentIndex).toBeGreaterThan(evidenceIndex);
-    expect(conversationIndex).toBeGreaterThan(evidenceContentIndex);
+    expect(consultableFilesIndex).toBeGreaterThan(-1);
+    expect(consultableFilesIndex).toBeGreaterThan(directPromptIndex);
+    expect(docPointerIndex).toBeGreaterThan(consultableFilesIndex);
+    expect(docContentIndex).toBe(-1);
+    expect(evidenceIndex).toBeGreaterThan(docPointerIndex);
+    expect(evidencePointerIndex).toBeGreaterThan(evidenceIndex);
+    expect(evidenceContentIndex).toBe(-1);
+    expect(conversationIndex).toBeGreaterThan(evidenceIndex);
     expect(previousRunsIndex).toBeGreaterThan(conversationIndex);
     expect(metadataIndex).toBeGreaterThan(previousRunsIndex);
     expect(runIdIndex).toBeGreaterThan(metadataIndex);
     expect(workflowConfigIndex).toBeGreaterThan(metadataIndex);
-    expect(agentProfileIndex).toBeGreaterThan(metadataIndex);
     expect(contextMd).not.toContain('## Clarification protocol');
-    expect(contextMd.indexOf('Run ID:')).toBeGreaterThan(evidenceIndex);
-    expect(contextMd.indexOf('Workflow config:')).toBeGreaterThan(evidenceIndex);
-    expect(contextMd.indexOf('Agent profile:')).toBeGreaterThan(evidenceIndex);
+    expect(contextMd.indexOf('- Run ID:')).toBeGreaterThan(evidenceIndex);
+    expect(contextMd.indexOf('Workflow config and agent profile snapshot')).toBeGreaterThan(evidenceIndex);
+
+    const docWrite = writeFileSync.mock.calls.find(([file]) =>
+      String(file).endsWith('/.agentboard/context/docs/product.md')
+    );
+    expect(docWrite?.[1]).toBe('Stable product context');
+    const evidenceWrite = writeFileSync.mock.calls.find(([file]) =>
+      String(file).endsWith('/.agentboard/context/evidence/ADR-1.md')
+    );
+    expect(evidenceWrite?.[1]).toContain('Stable decision evidence');
 
     const runMetadataWrite = writeFileSync.mock.calls.find(([file]) =>
       String(file).endsWith('/.agentboard/run.json')

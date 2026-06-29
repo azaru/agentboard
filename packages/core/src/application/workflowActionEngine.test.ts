@@ -21,11 +21,75 @@ vi.mock('./publicationOutbox.js', () => ({
 
 import { executeRunFinishedActions } from './workflowActionEngine.js';
 
-describe('executeRunFinishedActions artifact.validate technical scope', () => {
+describe('executeRunFinishedActions artifact.validate clarify contracts', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.recordWorkflowActionRun.mockResolvedValue({});
     mocks.appendEvent.mockResolvedValue({});
+  });
+
+  it('accepts refined-spec.md when required business sections are concrete', async () => {
+    await expect(executeRunFinishedActions({} as never, {
+      projectId: 'project-1',
+      task: { ...task(), state: 'clarify-business' },
+      run: { ...run(), agentProfileSnapshot: { key: 'business-clarifier' } },
+      actor: 'runner-1',
+      status: 'succeeded',
+      artifacts: [
+        { name: 'refined-spec.md', content: refinedSpec() },
+      ],
+      comments: [],
+      actions: [{
+        type: 'artifact.validate',
+        required: ['refined-spec.md'],
+      }],
+      artifactAdapters: [],
+    })).resolves.toMatchObject({ verifyGateFailed: false });
+
+    expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      actionType: 'artifact.validate',
+      status: 'succeeded',
+      output: { checked: ['refined-spec.md'] },
+    }));
+  });
+
+  it('rejects refined-spec.md when a required section is missing or generic', async () => {
+    await expect(executeRunFinishedActions({} as never, {
+      projectId: 'project-1',
+      task: { ...task(), state: 'clarify-business' },
+      run: { ...run(), agentProfileSnapshot: { key: 'business-clarifier' } },
+      actor: 'runner-1',
+      status: 'succeeded',
+      artifacts: [
+        {
+          name: 'refined-spec.md',
+          content: [
+            '# Refined Spec',
+            '',
+            '## Business Objective',
+            'TBD.',
+            '',
+            '## Users/Stakeholders',
+            'PM and engineering.',
+          ].join('\n'),
+        },
+      ],
+      comments: [],
+      actions: [{
+        type: 'artifact.validate',
+        required: ['refined-spec.md'],
+      }],
+      artifactAdapters: [],
+    })).rejects.toBeInstanceOf(ValidationError);
+
+    expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      actionType: 'artifact.validate',
+      status: 'failed',
+      output: expect.objectContaining({
+        artifact: 'refined-spec.md',
+        fieldPath: 'refined-spec.md#business-objective',
+      }),
+    }));
   });
 
   it('accepts technical-scope.json when it matches acceptance ids', async () => {
@@ -36,7 +100,7 @@ describe('executeRunFinishedActions artifact.validate technical scope', () => {
       actor: 'runner-1',
       status: 'succeeded',
       artifacts: [
-        { name: 'tech-spec.md', content: '# Tech spec' },
+        { name: 'tech-spec.md', content: techSpec() },
         { name: 'acceptance.json', content: JSON.stringify(acceptance()) },
         { name: 'technical-scope.json', content: JSON.stringify(technicalScope()) },
       ],
@@ -55,6 +119,48 @@ describe('executeRunFinishedActions artifact.validate technical scope', () => {
     }));
   });
 
+  it('rejects tech-spec.md when required plan sections are missing or generic', async () => {
+    await expect(executeRunFinishedActions({} as never, {
+      projectId: 'project-1',
+      task: task(),
+      run: run(),
+      actor: 'runner-1',
+      status: 'succeeded',
+      artifacts: [
+        {
+          name: 'tech-spec.md',
+          content: [
+            '# Tech Spec',
+            '',
+            '## Implementation Plan',
+            'TBD.',
+            '',
+            '## Components/Paths',
+            '- packages/api/**',
+          ].join('\n'),
+        },
+        { name: 'acceptance.json', content: JSON.stringify(acceptance()) },
+        { name: 'technical-scope.json', content: JSON.stringify(technicalScope()) },
+      ],
+      comments: [],
+      actions: [{
+        type: 'artifact.validate',
+        required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
+        acceptance: ['acceptance.json'],
+      }],
+      artifactAdapters: [],
+    })).rejects.toBeInstanceOf(ValidationError);
+
+    expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      actionType: 'artifact.validate',
+      status: 'failed',
+      output: expect.objectContaining({
+        artifact: 'tech-spec.md',
+        fieldPath: 'tech-spec.md#implementation-plan',
+      }),
+    }));
+  });
+
   it('blocks run finish when technical-scope.json references a missing acceptance id', async () => {
     await expect(executeRunFinishedActions({} as never, {
       projectId: 'project-1',
@@ -63,7 +169,7 @@ describe('executeRunFinishedActions artifact.validate technical scope', () => {
       actor: 'runner-1',
       status: 'succeeded',
       artifacts: [
-        { name: 'tech-spec.md', content: '# Tech spec' },
+        { name: 'tech-spec.md', content: techSpec() },
         { name: 'acceptance.json', content: JSON.stringify(acceptance()) },
         {
           name: 'technical-scope.json',
@@ -98,6 +204,34 @@ describe('executeRunFinishedActions artifact.validate technical scope', () => {
       }),
     }));
   });
+
+  it('rejects clarify waiting_on_human without the question audit artifact', async () => {
+    await expect(executeRunFinishedActions({} as never, {
+      projectId: 'project-1',
+      task: { ...task(), state: 'clarify-business' },
+      run: { ...run(), agentProfileSnapshot: { key: 'business-clarifier' } },
+      actor: 'runner-1',
+      status: 'waiting_on_human',
+      artifacts: [],
+      comments: [{
+        body: 'Which billing region should we use? Recommended answer: default to EU until legal confirms otherwise.',
+      }],
+      actions: [{
+        type: 'artifact.validate',
+        required: ['refined-spec.md'],
+      }],
+      artifactAdapters: [],
+    })).rejects.toBeInstanceOf(ValidationError);
+
+    expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      actionType: 'artifact.validate',
+      status: 'failed',
+      output: expect.objectContaining({
+        artifact: 'clarification-question-analysis.md',
+        fieldPath: 'clarification-question-analysis.md',
+      }),
+    }));
+  });
 });
 
 function acceptance() {
@@ -111,6 +245,86 @@ function acceptance() {
       },
     ],
   };
+}
+
+function refinedSpec(): string {
+  return [
+    '# Refined Spec',
+    '',
+    '## Business Objective',
+    'Let product and engineering agree on a worker bootstrap path without extra manual handoff.',
+    '',
+    '## Users/Stakeholders',
+    '- Product managers who triage incoming Jira tickets.',
+    '- Engineers who need an implementation-ready technical clarify handoff.',
+    '',
+    '## In Scope',
+    '- Clarify the bootstrap flow for local workers.',
+    '- Keep the Jira comment loop useful for product.',
+    '',
+    '## Non-Goals',
+    '- Replacing Jira.',
+    '- Designing the final technical implementation.',
+    '',
+    '## Acceptance Criteria',
+    '- Product can approve the business direction from the clarify output alone.',
+    '- Technical clarify can continue without another business clarification loop.',
+    '',
+    '## Business Plan',
+    '- Keep Jira as the intake and comment surface.',
+    '- Auto-create the follow-up worker setup path once the ticket is triaged.',
+    '',
+    '## Inferred Answers/Evidence',
+    '- Existing workflow docs show Jira remains the source of truth.',
+    '- Previous runs indicate manual handoffs create delay.',
+    '',
+    '## Assumptions',
+    '- The local worker remains the supported bootstrap path.',
+    '',
+    '## Rejected Interpretations',
+    '- Do not treat this as a request to redesign AgentBoard onboarding.',
+    '',
+    '## Residual Risks/Questions',
+    '- Legal review for billing region may still be needed after business clarify.',
+  ].join('\n');
+}
+
+function techSpec(): string {
+  return [
+    '# Tech Spec',
+    '',
+    '## Implementation Plan',
+    '- Update the clarify success formatter to summarize the actual plan.',
+    '- Add deterministic clarify artifact validation for business and technical outputs.',
+    '',
+    '## Components/Paths',
+    '- packages/core/src/application/runUseCases.ts for clarify success comments.',
+    '- packages/core/src/application/workflowActionEngine.ts for deterministic clarify validation.',
+    '',
+    '## Data/API/Workflow Changes',
+    '- No public API changes.',
+    '- Clarify run validation becomes stricter for attached markdown artifacts.',
+    '',
+    '## Edge Cases',
+    '- Reject minimal placeholder sections such as TBD or N/A.',
+    '- Reject waiting_on_human runs that ask a question without the audit artifact.',
+    '',
+    '## Verification Plan',
+    '- Run the focused vitest suites for runUseCases and workflowActionEngine.',
+    '',
+    '## Risks',
+    '- Existing weak clarify artifacts will now fail validation until updated.',
+    '',
+    '## Inferred Answers/Evidence',
+    '- Current tests show comment summaries only extract generic outcome/evidence blocks.',
+    '- The workflow already distinguishes business and technical clarify states.',
+    '',
+    '## Assumptions',
+    '- The clarify workflow remains the only producer of these artifacts.',
+    '',
+    '## Rejected Interpretations',
+    '- Do not add LLM-based validation for clarify artifacts.',
+  ].join('\n');
 }
 
 function technicalScope() {
@@ -157,7 +371,7 @@ function run(): Run {
     worker: 'runner-1',
     workflowConfig: {},
     agentProfileId: null,
-    agentProfileSnapshot: {},
+    agentProfileSnapshot: { key: 'technical-clarifier' },
     output: {},
     error: null,
     startedAt: null,

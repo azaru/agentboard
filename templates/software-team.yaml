@@ -93,15 +93,17 @@ states:
     transitions: [clarify-business]
 
   # ── 2. Clarify — Business ──────────────────────────────────────────────────
-  # The agent reads the raw external ticket, project docs, and similar historical tasks,
-  # then surfaces only the questions that genuinely cannot be inferred.
+  # The agent reads the raw external ticket, project docs, similar historical tasks,
+  # and relevant code/repo evidence, then surfaces only the questions that genuinely
+  # cannot be inferred.
   # Questions are posted as Jira comments (business never needs to open AgentBoard).
   # Human answers trigger a fresh run via the comment → waiting_on_human policy.
   # The output artifact (refined-spec.md) becomes context for the next stage.
   #
-  # Clarification is N short runs, not one long one: the agent asks, parks
-  # with status waiting_on_human (lease released), and resumes when the human
-  # replies. Each reply → new run with all accumulated context.
+  # Clarification is N short runs, not one long one: the agent reads first,
+  # infers what it can, asks exactly one blocking question at a time with a
+  # recommended answer, parks with status waiting_on_human (lease released),
+  # and resumes when the human replies. Each reply → new run with all accumulated context.
   clarify-business:
     on_enter:
       actions:
@@ -112,8 +114,9 @@ states:
           # coverage is mandatory before this state may transition.
           areas: [context, workflow-actions, adapters]
       # run_workflow: the workflow name the runner must define in runner.yaml.
-      # "clarify" is the built-in template workflow that reads context, asks
-      # the minimum necessary questions, and writes the output_artifact when done.
+      # "clarify" is the built-in template workflow that reads context, challenges
+      # ambiguous wording, asks the minimum necessary blocking question, and writes
+      # the output_artifact when done.
       run_workflow: clarify
       workflow_config:
         # audience: drives the agent prompt — business vs technical framing.
@@ -122,16 +125,39 @@ states:
         audience: business
         required_role: product
         # context_sources: what the agent MUST read before asking anything.
-        # Reading context first prevents asking questions already answered in docs.
+        # Reading context first prevents asking questions already answered in docs or decisions.
         #   task.description  — the raw ticket text as submitted
         #   project.docs      — the project's documentation corpus
         #   similar_tasks     — last 5 done tasks with their context docs (from the event log)
         context_sources: [task.description, project.docs, similar_tasks, project.decisions]
         decision_areas: [context, workflow-actions, adapters]
+        question_audit_artifact: clarification-question-analysis.md
+        # question_contract: explain why a question is allowed at all.
+        # The agent must read docs/code first, infer what it can, ask exactly one
+        # blocking question, include a recommended answer, and document why it
+        # was not inferable and why it blocks progress.
+        question_contract:
+          - Review docs, prior conversation, previous runs, and relevant code before asking.
+          - Infer what can be inferred and challenge ambiguous terms.
+          - Ask exactly one blocking question at a time.
+          - Include a recommended answer in the question comment.
+          - Explain in the audit artifact why the answer was not inferable and why it blocks progress.
         # output_artifact: filename the agent writes in the worktree under
         # .agentboard/context/. The runner attaches it as a versioned ContextDoc
         # on the task (POST /v1/projects/:id/tasks/:key/context). Later stages read it on claim.
         output_artifact: refined-spec.md
+        # output_contract: refined-spec.md must stay useful and deterministic.
+        output_contract:
+          - business objective
+          - users/stakeholders
+          - in scope
+          - non-goals
+          - acceptance criteria
+          - business plan
+          - inferred answers/evidence
+          - assumptions
+          - rejected interpretations
+          - residual risks/questions
     on_run_finished:
       actions:
         - type: artifact.validate
@@ -149,7 +175,8 @@ states:
 
   # ── 3. Clarify — Technical ─────────────────────────────────────────────────
   # Engineering reads refined-spec.md and produces a technical breakdown:
-  # affected components, approach options, edge cases, acceptance criteria.
+  # implementation plan, affected components/paths, data/API/workflow changes,
+  # edge cases, risks, and verification.
   # If no blocking technical question remains, the item auto-advances to the
   # development queue. The output (tech-spec.md) is what the implementing agent
   # receives on claim.
@@ -164,18 +191,35 @@ states:
       workflow_config:
         audience: technical
         required_role: engineering
-        # At this stage the agent also has refined-spec.md from the previous step —
-        # context_sources lists it explicitly so the runner fetches and injects it.
+        # At this stage the agent also has refined-spec.md from the previous step.
+        # The agent must still inspect existing code before asking anything.
         context_sources: [task.description, context.refined-spec, project.docs, similar_tasks, project.decisions]
         decision_areas: [context, workflow-actions, adapters]
         # repo_context: runner-local read-only repo index rendered into context.md.
         repo_context: true
+        question_audit_artifact: clarification-question-analysis.md
+        question_contract:
+          - Inspect the relevant code and docs before asking.
+          - Infer what can be inferred from the existing system.
+          - Ask exactly one blocking question at a time.
+          - Include a recommended answer in the question comment.
+          - Explain in the audit artifact why the answer was not inferable and why it blocks progress.
         # tech-spec.md: implementation plan, component list, edge cases, acceptance criteria.
         # technical-scope.json: machine contract for affected repos, paths, owners, risks and verification plan.
         # output_artifacts: files the agent must attach before this state can close.
         output_artifacts: [tech-spec.md, acceptance.json, technical-scope.json]
         technical_scope_artifact: technical-scope.json
         output_artifact: tech-spec.md
+        output_contract:
+          - implementation plan
+          - components/paths
+          - data/API/workflow changes
+          - edge cases
+          - verification plan
+          - risks
+          - inferred answers/evidence
+          - assumptions
+          - rejected interpretations
     # Example acceptance.json:
     # {
     #   "schemaVersion": 2,

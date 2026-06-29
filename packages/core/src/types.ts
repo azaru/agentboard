@@ -447,7 +447,16 @@ export interface RunContextEvidenceSnapshot {
   renderedContextBytes: number | null;
   renderedContextTokensEstimate: number | null;
   renderedContextRecordedAt: Date | null;
+  deliveredContextFiles: DeliveredContextFile[];
   createdAt: Date;
+}
+
+export interface DeliveredContextFile {
+  path: string;
+  content: string;
+  hash: string;
+  bytes: number;
+  tokensEstimate: number;
 }
 
 export type WorkflowActionStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped';

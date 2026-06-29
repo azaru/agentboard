@@ -510,6 +510,14 @@ export interface RunEvidenceSummary {
   createdAt: string;
 }
 
+export interface DeliveredContextFile {
+  path: string;
+  content: string;
+  hash?: string;
+  bytes?: number;
+  tokensEstimate?: number;
+}
+
 export interface RunEvidenceSnapshot {
   id: string;
   projectId: string;
@@ -524,12 +532,14 @@ export interface RunEvidenceSnapshot {
   renderedContextBytes: number | null;
   renderedContextTokensEstimate: number | null;
   renderedContextRecordedAt: string | null;
+  deliveredContextFiles: DeliveredContextFile[];
   createdAt: string;
 }
 
 export interface DeliveredContextPayload {
   worker: string;
   renderedContext: string;
+  files?: Array<Pick<DeliveredContextFile, 'path' | 'content'>>;
 }
 
 export interface WorkItem {

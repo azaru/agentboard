@@ -5,6 +5,7 @@ import { registerChecklist } from './checklist.js';
 import { registerClaim } from './claim.js';
 import { registerContext } from './context.js';
 import { registerNext } from './next.js';
+import { registerRunEvidence } from './runEvidence.js';
 
 describe('attended CLI JSON contract', () => {
   afterEach(() => {
@@ -83,6 +84,46 @@ describe('attended CLI JSON contract', () => {
     });
   });
 
+  it('prints versioned JSON for run evidence detail', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse(200, runEvidenceBody()));
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const program = commandProgram();
+    registerRunEvidence(program, () => cliConfig());
+
+    await program.parseAsync(['node', 'agentboard', 'run-evidence', 'run-1']);
+
+    expect(JSON.parse(String(stdout.mock.calls[0]?.[0]))).toEqual({
+      schemaVersion: 1,
+      command: 'run-evidence',
+      runId: 'run-1',
+      evidence: runEvidenceBody(),
+    });
+  });
+
+  it('prints versioned JSON for one delivered context file', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse(200, runEvidenceBody()));
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const program = commandProgram();
+    registerRunEvidence(program, () => cliConfig());
+
+    await program.parseAsync([
+      'node',
+      'agentboard',
+      'run-evidence',
+      'run-1',
+      '--file',
+      '.agentboard/context.md',
+    ]);
+
+    expect(JSON.parse(String(stdout.mock.calls[0]?.[0]))).toEqual({
+      schemaVersion: 1,
+      command: 'run-evidence',
+      runId: 'run-1',
+      filePath: '.agentboard/context.md',
+      file: runEvidenceBody().deliveredContextFiles[0],
+    });
+  });
+
   it('prints JSON for checklist item check', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse(200, { ok: true }));
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -139,6 +180,34 @@ function projectTaskBody(key: string) {
     title: `Task ${key}`,
     description: '',
     state: 'ready',
+  };
+}
+
+function runEvidenceBody() {
+  return {
+    id: 'snapshot-1',
+    projectId: 'project-1',
+    runId: 'run-1',
+    taskId: 'task-1',
+    sourceKeys: ['project.docs'],
+    evidence: [],
+    documentation: [],
+    metadata: { contextSelection: { budgetTokens: 1024 } },
+    renderedContext: '# Context\nExact payload',
+    renderedContextHash: 'abc123',
+    renderedContextBytes: 23,
+    renderedContextTokensEstimate: 6,
+    renderedContextRecordedAt: '2026-06-29T10:00:00.000Z',
+    deliveredContextFiles: [
+      {
+        path: '.agentboard/context.md',
+        content: '# Context\nExact payload',
+        hash: 'def456',
+        bytes: 23,
+        tokensEstimate: 6,
+      },
+    ],
+    createdAt: '2026-06-29T09:59:00.000Z',
   };
 }
 

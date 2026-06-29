@@ -41,6 +41,197 @@ function verificationTrust(verification: RunVerificationResult | undefined): 'se
   return verification?.trust ?? (verification?.attestation?.verified ? 'attested' : 'self_reported');
 }
 
+interface MarkdownSection {
+  heading: string | null;
+  body: string;
+}
+
+interface SectionRequirement {
+  fieldPath: string;
+  patterns: RegExp[];
+  minChars?: number;
+}
+
+const BUSINESS_CLARIFY_REQUIREMENTS: SectionRequirement[] = [
+  { fieldPath: 'refined-spec.md#business-objective', patterns: [/business objective/i, /objective/i], minChars: 25 },
+  { fieldPath: 'refined-spec.md#users-stakeholders', patterns: [/users?\s*\/\s*stakeholders?/i, /users?/i, /stakeholders?/i], minChars: 25 },
+  { fieldPath: 'refined-spec.md#in-scope', patterns: [/in scope/i, /^scope$/i], minChars: 25 },
+  { fieldPath: 'refined-spec.md#non-goals', patterns: [/non-goals?/i, /out of scope/i], minChars: 20 },
+  { fieldPath: 'refined-spec.md#acceptance-criteria', patterns: [/acceptance criteria/i, /success criteria/i, /acceptance/i], minChars: 30 },
+  { fieldPath: 'refined-spec.md#business-plan', patterns: [/business plan/i, /^plan$/i, /delivery plan/i], minChars: 35 },
+  { fieldPath: 'refined-spec.md#inferred-answers-evidence', patterns: [/inferred answers?\s*\/\s*evidence/i, /inferred answers?/i, /evidence/i], minChars: 30 },
+  { fieldPath: 'refined-spec.md#assumptions', patterns: [/assumptions?/i], minChars: 20 },
+  { fieldPath: 'refined-spec.md#rejected-interpretations', patterns: [/rejected interpretations?/i, /alternatives considered/i], minChars: 20 },
+  { fieldPath: 'refined-spec.md#residual-risks-questions', patterns: [/residual risks?\s*\/\s*questions?/i, /residual risks?/i, /open questions?/i], minChars: 20 },
+];
+
+const TECHNICAL_CLARIFY_REQUIREMENTS: SectionRequirement[] = [
+  { fieldPath: 'tech-spec.md#implementation-plan', patterns: [/implementation plan/i, /^plan$/i, /technical plan/i, /approach/i], minChars: 35 },
+  { fieldPath: 'tech-spec.md#components-paths', patterns: [/components?\s*\/\s*paths/i, /components?/i, /paths/i], minChars: 25 },
+  { fieldPath: 'tech-spec.md#data-api-workflow-changes', patterns: [/data\s*\/\s*api\s*\/\s*workflow changes/i, /api changes/i, /workflow changes/i, /data changes/i], minChars: 25 },
+  { fieldPath: 'tech-spec.md#edge-cases', patterns: [/edge cases?/i], minChars: 20 },
+  { fieldPath: 'tech-spec.md#verification-plan', patterns: [/verification plan/i, /verification/i, /test plan/i], minChars: 25 },
+  { fieldPath: 'tech-spec.md#risks', patterns: [/risks?/i], minChars: 20 },
+  { fieldPath: 'tech-spec.md#inferred-answers-evidence', patterns: [/inferred answers?\s*\/\s*evidence/i, /inferred answers?/i, /evidence/i], minChars: 25 },
+  { fieldPath: 'tech-spec.md#assumptions', patterns: [/assumptions?/i], minChars: 20 },
+  { fieldPath: 'tech-spec.md#rejected-interpretations', patterns: [/rejected interpretations?/i, /alternatives considered/i], minChars: 20 },
+];
+
+const QUESTION_ANALYSIS_REQUIREMENTS: SectionRequirement[] = [
+  { fieldPath: 'clarification-question-analysis.md#reviewed-sources', patterns: [/reviewed sources/i, /reviewed evidence/i, /sources reviewed/i], minChars: 25 },
+  { fieldPath: 'clarification-question-analysis.md#known-facts', patterns: [/known facts/i, /facts/i], minChars: 25 },
+  { fieldPath: 'clarification-question-analysis.md#inferred-answers', patterns: [/inferred answers?/i, /answers inferred/i], minChars: 20 },
+  { fieldPath: 'clarification-question-analysis.md#rejected-interpretations', patterns: [/rejected interpretations?/i, /alternatives considered/i], minChars: 20 },
+  { fieldPath: 'clarification-question-analysis.md#blocking-question', patterns: [/blocking question/i, /question asked/i], minChars: 25 },
+  { fieldPath: 'clarification-question-analysis.md#why-not-inferable', patterns: [/why not inferable/i, /not inferable/i, /why this could not be inferred/i], minChars: 20 },
+  { fieldPath: 'clarification-question-analysis.md#why-blocking', patterns: [/why blocking/i, /blocking impact/i, /why this blocks/i], minChars: 20 },
+  { fieldPath: 'clarification-question-analysis.md#recommended-answer', patterns: [/recommended answer/i, /recommendation/i], minChars: 20 },
+];
+
+function cleanMarkdownInline(value: string): string {
+  return value
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/_([^_]+)_/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function collectMarkdownSections(markdown: string): MarkdownSection[] {
+  const sections: MarkdownSection[] = [];
+  const lines = markdown.replace(/\r/g, '').split('\n');
+  let heading: string | null = null;
+  let bodyLines: string[] = [];
+
+  const pushSection = () => {
+    const body = bodyLines
+      .map(line => cleanMarkdownInline(line.replace(/^[-*]\s+/, '')))
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    if (body) sections.push({ heading, body });
+    bodyLines = [];
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('```')) continue;
+    const headingMatch = line.match(/^#{1,6}\s+(.+)$/);
+    if (headingMatch) {
+      pushSection();
+      heading = cleanMarkdownInline(headingMatch[1] ?? '');
+      continue;
+    }
+    bodyLines.push(line);
+  }
+  pushSection();
+  return sections;
+}
+
+function isGenericMinimalText(value: string): boolean {
+  const normalized = cleanMarkdownInline(value).toLowerCase();
+  return normalized.length < 20
+    || /^(none|n\/a|na|tbd|todo|unknown|same as above|see above|pending|not sure|no additional details?|none identified)\.?$/.test(normalized)
+    || normalized.split(/\s+/).length < 4;
+}
+
+function requireMarkdownSections(
+  artifactName: string,
+  markdown: string,
+  requirements: SectionRequirement[],
+): void {
+  const sections = collectMarkdownSections(markdown);
+  for (const requirement of requirements) {
+    const section = sections.find(candidate =>
+      candidate.heading !== null && requirement.patterns.some(pattern => pattern.test(candidate.heading!))
+    );
+    if (!section) {
+      throw new ValidationError(
+        `${artifactName} is missing required section '${requirement.fieldPath.split('#')[1]}'`,
+        [requirement.fieldPath],
+      );
+    }
+    const minChars = requirement.minChars ?? 20;
+    if (section.body.length < minChars || isGenericMinimalText(section.body)) {
+      throw new ValidationError(
+        `${artifactName} section '${requirement.fieldPath.split('#')[1]}' must contain concrete content`,
+        [requirement.fieldPath],
+      );
+    }
+  }
+}
+
+function countQuestionMarks(value: string): number {
+  return (value.match(/\?/g) ?? []).length;
+}
+
+function validateClarifyQuestionComment(comments: Array<{ body: string }>): void {
+  const question = comments.map(comment => comment.body.trim()).find(Boolean);
+  if (!question) {
+    throw new ValidationError(
+      'Clarify waiting_on_human requires a blocking question comment',
+      ['comments[0].body'],
+    );
+  }
+  if (question.length < 25 || isGenericMinimalText(question)) {
+    throw new ValidationError(
+      'Clarify question comment must explain a concrete blocking question',
+      ['comments[0].body'],
+    );
+  }
+  if (countQuestionMarks(question) !== 1) {
+    throw new ValidationError(
+      'Clarify question comment must ask exactly one blocking question',
+      ['comments[0].body'],
+    );
+  }
+  if (!/(recommended answer|recommendation|respuesta recomendada|recomendaci[oó]n):/i.test(question)) {
+    throw new ValidationError(
+      'Clarify question comment must include a recommended answer',
+      ['comments[0].body'],
+    );
+  }
+}
+
+async function recordArtifactValidationFailure(
+  db: Db,
+  input: {
+    projectId: string;
+    task: Task;
+    run: Run;
+    actor: string;
+  },
+  action: Extract<WorkflowAction, { type: 'artifact.validate' }>,
+  output: Record<string, unknown>,
+  errorMessage: string,
+  fieldPath?: string,
+): Promise<never> {
+  await recordWorkflowActionRun(db, {
+    projectId: input.projectId,
+    taskId: input.task.id,
+    runId: input.run.id,
+    state: input.task.state,
+    actionType: action.type,
+    status: 'failed',
+    input: action as unknown as Record<string, unknown>,
+    output,
+    error: errorMessage,
+  });
+  await appendEvent(db, {
+    type: 'workflow.action_failed',
+    projectId: input.task.projectId,
+    taskId: input.task.id,
+    runId: input.run.id,
+    actor: input.actor,
+    payload: fieldPath
+      ? { actionType: action.type, artifact: output['artifact'] ?? null, fieldPath }
+      : { actionType: action.type, ...output },
+  });
+  throw new ValidationError(errorMessage, fieldPath ? [fieldPath] : []);
+}
+
 export async function workflowActionContextForTask(db: Db, task: Task): Promise<WorkflowActionContext> {
   const res = await db.query<{
     project_id: string;
@@ -130,6 +321,43 @@ export async function executeRunFinishedActions(
   const publishJobs: Array<{ provider: string; integrationId: string }> = [];
   let handledDocumentationPublish = false;
   let verifyGateFailed = false;
+  const syntheticArtifactValidateAction: Extract<WorkflowAction, { type: 'artifact.validate' }> = {
+    type: 'artifact.validate',
+    required: [],
+  };
+
+  if (input.run.workflow === 'clarify' && input.status === 'waiting_on_human') {
+    try {
+      validateClarifyQuestionComment(input.comments);
+      const questionAudit = input.artifacts.find(artifact => artifact.name === 'clarification-question-analysis.md');
+      if (!questionAudit || questionAudit.content.trim().length === 0) {
+        throw new ValidationError(
+          'Clarify waiting_on_human requires clarification-question-analysis.md',
+          ['clarification-question-analysis.md'],
+        );
+      }
+      requireMarkdownSections(
+        'clarification-question-analysis.md',
+        questionAudit.content,
+        QUESTION_ANALYSIS_REQUIREMENTS,
+      );
+    } catch (error: unknown) {
+      if (!(error instanceof ValidationError)) throw error;
+      const fieldPath = error.errors[0] ?? 'clarification-question-analysis.md';
+      await recordArtifactValidationFailure(
+        db,
+        input,
+        syntheticArtifactValidateAction,
+        {
+          artifact: fieldPath === 'comments[0].body' ? 'comment' : 'clarification-question-analysis.md',
+          message: error.message,
+          fieldPath,
+        },
+        error.message,
+        fieldPath,
+      );
+    }
+  }
 
   for (const action of input.actions) {
     if (action.type === 'artifact.verify') {
@@ -253,51 +481,49 @@ export async function executeRunFinishedActions(
         return !artifact || artifact.content.trim().length === 0;
       });
       if (missing.length > 0) {
-        await recordWorkflowActionRun(db, {
-          projectId: input.projectId,
-          taskId: input.task.id,
-          runId: input.run.id,
-          state: input.task.state,
-          actionType: action.type,
-          status: 'failed',
-          input: action as unknown as Record<string, unknown>,
-          output: { missing },
-          error: `Missing required artifacts: ${missing.join(', ')}`,
-        });
-        await appendEvent(db, {
-          type: 'workflow.action_failed',
-          projectId: input.task.projectId,
-          taskId: input.task.id,
-          runId: input.run.id,
-          actor: input.actor,
-          payload: { actionType: action.type, missing },
-        });
-        throw new ValidationError(`Missing required artifacts: ${missing.join(', ')}`, missing);
+        await recordArtifactValidationFailure(
+          db,
+          input,
+          action,
+          { missing },
+          `Missing required artifacts: ${missing.join(', ')}`,
+        );
+      }
+      try {
+        const refinedSpec = artifactsByName.get('refined-spec.md');
+        if (refinedSpec && action.required.includes('refined-spec.md')) {
+          requireMarkdownSections('refined-spec.md', refinedSpec.content, BUSINESS_CLARIFY_REQUIREMENTS);
+        }
+        const techSpec = artifactsByName.get('tech-spec.md');
+        if (techSpec && action.required.includes('tech-spec.md')) {
+          requireMarkdownSections('tech-spec.md', techSpec.content, TECHNICAL_CLARIFY_REQUIREMENTS);
+        }
+      } catch (error: unknown) {
+        if (!(error instanceof ValidationError)) throw error;
+        const fieldPath = error.errors[0] ?? 'artifact.validate';
+        const artifactName = fieldPath.split('#')[0] ?? 'artifact.validate';
+        await recordArtifactValidationFailure(
+          db,
+          input,
+          action,
+          { artifact: artifactName, message: error.message, fieldPath },
+          error.message,
+          fieldPath,
+        );
       }
       const acceptanceIds = new Set<string>();
       for (const name of action.acceptance ?? []) {
         const artifact = artifactsByName.get(name);
         if (!artifact || artifact.content.trim().length === 0) {
-          await recordWorkflowActionRun(db, {
-            projectId: input.projectId,
-            taskId: input.task.id,
-            runId: input.run.id,
-            state: input.task.state,
-            actionType: action.type,
-            status: 'failed',
-            input: action as unknown as Record<string, unknown>,
-            output: { artifact: name, message: 'Missing acceptance artifact', fieldPath: name },
-            error: `Missing acceptance artifact: ${name}`,
-          });
-          await appendEvent(db, {
-            type: 'workflow.action_failed',
-            projectId: input.task.projectId,
-            taskId: input.task.id,
-            runId: input.run.id,
-            actor: input.actor,
-            payload: { actionType: action.type, artifact: name, fieldPath: name },
-          });
-          throw new ValidationError(`Missing acceptance artifact: ${name}`, [name]);
+          await recordArtifactValidationFailure(
+            db,
+            input,
+            action,
+            { artifact: name, message: 'Missing acceptance artifact', fieldPath: name },
+            `Missing acceptance artifact: ${name}`,
+            name,
+          );
+          continue;
         }
         try {
           const acceptance = parseAcceptance(artifact.content);
@@ -306,26 +532,14 @@ export async function executeRunFinishedActions(
           if (!(error instanceof ValidationError)) throw error;
           const fieldPath = error.errors[0] ?? name;
           const message = `${name}: ${fieldPath}: ${error.message}`;
-          await recordWorkflowActionRun(db, {
-            projectId: input.projectId,
-            taskId: input.task.id,
-            runId: input.run.id,
-            state: input.task.state,
-            actionType: action.type,
-            status: 'failed',
-            input: action as unknown as Record<string, unknown>,
-            output: { artifact: name, message: error.message, fieldPath },
-            error: message,
-          });
-          await appendEvent(db, {
-            type: 'workflow.action_failed',
-            projectId: input.task.projectId,
-            taskId: input.task.id,
-            runId: input.run.id,
-            actor: input.actor,
-            payload: { actionType: action.type, artifact: name, fieldPath },
-          });
-          throw new ValidationError(message, [fieldPath]);
+          await recordArtifactValidationFailure(
+            db,
+            input,
+            action,
+            { artifact: name, message: error.message, fieldPath },
+            message,
+            fieldPath,
+          );
         }
       }
       const technicalScope = artifactsByName.get('technical-scope.json');
@@ -339,26 +553,14 @@ export async function executeRunFinishedActions(
           if (!(error instanceof ValidationError)) throw error;
           const fieldPath = error.errors[0] ?? 'technical-scope.json';
           const message = `technical-scope.json: ${fieldPath}: ${error.message}`;
-          await recordWorkflowActionRun(db, {
-            projectId: input.projectId,
-            taskId: input.task.id,
-            runId: input.run.id,
-            state: input.task.state,
-            actionType: action.type,
-            status: 'failed',
-            input: action as unknown as Record<string, unknown>,
-            output: { artifact: 'technical-scope.json', message: error.message, fieldPath },
-            error: message,
-          });
-          await appendEvent(db, {
-            type: 'workflow.action_failed',
-            projectId: input.task.projectId,
-            taskId: input.task.id,
-            runId: input.run.id,
-            actor: input.actor,
-            payload: { actionType: action.type, artifact: 'technical-scope.json', fieldPath },
-          });
-          throw new ValidationError(message, [fieldPath]);
+          await recordArtifactValidationFailure(
+            db,
+            input,
+            action,
+            { artifact: 'technical-scope.json', message: error.message, fieldPath },
+            message,
+            fieldPath,
+          );
         }
       }
       await recordWorkflowActionRun(db, {

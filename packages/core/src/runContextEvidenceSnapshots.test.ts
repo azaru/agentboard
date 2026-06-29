@@ -18,6 +18,7 @@ function snapshotRow(overrides: Record<string, unknown> = {}) {
     rendered_context_bytes: null,
     rendered_context_tokens_estimate: null,
     rendered_context_recorded_at: null,
+    delivered_context_files: [],
     created_at: new Date('2026-06-29T10:00:00.000Z'),
     ...overrides,
   };
@@ -41,6 +42,13 @@ describe('recordRunDeliveredContext', () => {
             rendered_context_bytes: 33,
             rendered_context_tokens_estimate: 9,
             rendered_context_recorded_at: new Date('2026-06-29T10:01:00.000Z'),
+            delivered_context_files: [{
+              path: '.agentboard/context/task.md',
+              content: '# Task',
+              hash: 'd93d02dde96bf24a4ec637d02f90a36fd8be2b7e3030ae2d93b2529173b53a69',
+              bytes: 6,
+              tokensEstimate: 2,
+            }],
           })],
         }),
     };
@@ -49,6 +57,7 @@ describe('recordRunDeliveredContext', () => {
       runId: 'run-1',
       worker: 'worker-1',
       renderedContext,
+      files: [{ path: '.agentboard/context/task.md', content: '# Task' }],
     });
 
     expect(db.query).toHaveBeenNthCalledWith(1, 'SELECT status, worker, agent_profile_snapshot FROM runs WHERE id = $1', [
@@ -60,11 +69,25 @@ describe('recordRunDeliveredContext', () => {
       'b720462799efdf455980b2d57a650aec526881b4f789ff69cb8c8bc1d29daabb',
       33,
       9,
+      JSON.stringify([{
+        path: '.agentboard/context/task.md',
+        content: '# Task',
+        hash: 'd93d02dde96bf24a4ec637d02f90a36fd8be2b7e3030ae2d93b2529173b53a69',
+        bytes: 6,
+        tokensEstimate: 2,
+      }]),
     ]);
     expect(snapshot.renderedContext).toBe(renderedContext);
     expect(snapshot.renderedContextHash).toBe('b720462799efdf455980b2d57a650aec526881b4f789ff69cb8c8bc1d29daabb');
     expect(snapshot.renderedContextBytes).toBe(33);
     expect(snapshot.renderedContextTokensEstimate).toBe(9);
+    expect(snapshot.deliveredContextFiles).toEqual([{
+      path: '.agentboard/context/task.md',
+      content: '# Task',
+      hash: 'd93d02dde96bf24a4ec637d02f90a36fd8be2b7e3030ae2d93b2529173b53a69',
+      bytes: 6,
+      tokensEstimate: 2,
+    }]);
   });
 
   it('is idempotent when the same delivered context was already recorded', async () => {
@@ -75,6 +98,13 @@ describe('recordRunDeliveredContext', () => {
       rendered_context_bytes: 6,
       rendered_context_tokens_estimate: 2,
       rendered_context_recorded_at: new Date('2026-06-29T10:01:00.000Z'),
+      delivered_context_files: [{
+        path: '.agentboard/context/task.md',
+        content: '# Task',
+        hash: 'd93d02dde96bf24a4ec637d02f90a36fd8be2b7e3030ae2d93b2529173b53a69',
+        bytes: 6,
+        tokensEstimate: 2,
+      }],
     });
     const db = {
       query: vi.fn()
@@ -88,10 +118,12 @@ describe('recordRunDeliveredContext', () => {
       runId: 'run-1',
       worker: 'worker-1',
       renderedContext,
+      files: [{ path: '.agentboard/context/task.md', content: '# Task' }],
     });
 
     expect(db.query).toHaveBeenCalledTimes(2);
     expect(snapshot.renderedContext).toBe(renderedContext);
+    expect(snapshot.deliveredContextFiles).toHaveLength(1);
   });
 
   it('rejects overwriting a previously recorded delivered context', async () => {

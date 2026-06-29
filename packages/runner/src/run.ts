@@ -5,7 +5,7 @@ import {
   readFileSync,
   readdirSync,
 } from 'node:fs';
-import { join, basename } from 'node:path';
+import { join, basename, dirname } from 'node:path';
 
 import type { FinishRunPayload, RunUsage, RunVerificationResult } from '@agentboard/api-client';
 
@@ -37,6 +37,229 @@ import {
   type ScopeGuardResult,
   type TechnicalScope,
 } from './technicalScope.js';
+
+interface DeliveredContextFile {
+  path: string;
+  content: string;
+}
+
+interface DeliveredContextManifestEntry {
+  kind: 'task' | 'conversation' | 'previous-runs' | 'doc' | 'evidence' | 'repo';
+  title: string;
+  path: string;
+  summary?: string;
+  aliases?: string[];
+}
+
+interface DeliveredContextManifest {
+  version: 1;
+  files: DeliveredContextManifestEntry[];
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function optionalTrimmedString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function trimmedStringList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .map(item => item.trim());
+  }
+  const single = optionalTrimmedString(value);
+  return single ? [single] : [];
+}
+
+function summarizeText(value: string | undefined, maxChars = 320): string {
+  const normalized = (value ?? '')
+    .replace(/\r/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return 'No content.';
+  if (normalized.length <= maxChars) return normalized;
+  return `${normalized.slice(0, Math.max(0, maxChars - 3)).trimEnd()}...`;
+}
+
+function formatJson(value: unknown): string {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+function normalizedBasename(value: string): string {
+  return basename(value.replace(/\\/g, '/'));
+}
+
+function sanitizeNamePart(value: string, fallback: string): string {
+  const sanitized = value
+    .trim()
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[._-]+|[._-]+$/g, '');
+  return sanitized || fallback;
+}
+
+function splitFileName(value: string): { stem: string; ext: string } {
+  const match = value.match(/^(.*?)(\.[A-Za-z0-9._-]+)?$/);
+  const stem = sanitizeNamePart(match?.[1] ?? value, 'file');
+  const ext = match?.[2] && /^\.[A-Za-z0-9._-]+$/.test(match[2]) ? match[2] : '';
+  return { stem, ext };
+}
+
+function uniqueSafeFileName(
+  inputName: string,
+  fallbackBaseName: string,
+  usedNames: Set<string>,
+  forcedExtension?: string,
+): string {
+  const sourceName = normalizedBasename(inputName) || fallbackBaseName;
+  const fallbackParts = splitFileName(fallbackBaseName);
+  const sourceParts = splitFileName(sourceName);
+  const stem = sourceParts.stem || fallbackParts.stem;
+  const ext = forcedExtension ?? sourceParts.ext ?? fallbackParts.ext;
+  let candidate = `${stem}${ext}`;
+  let suffix = 2;
+  while (usedNames.has(candidate)) {
+    candidate = `${stem}-${suffix}${ext}`;
+    suffix += 1;
+  }
+  usedNames.add(candidate);
+  return candidate;
+}
+
+function writeDeliveredContextFile(
+  contextDir: string,
+  relativePath: string,
+  content: string,
+  deliveredFiles: DeliveredContextFile[],
+): string {
+  const normalizedPath = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const pathParts = normalizedPath.split('/').filter(Boolean);
+  if (pathParts.length === 0 || pathParts.includes('..')) {
+    throw new Error(`invalid context file path '${relativePath}'`);
+  }
+  const absolutePath = join(contextDir, ...pathParts);
+  mkdirSync(dirname(absolutePath), { recursive: true });
+  writeFileSync(absolutePath, content, 'utf8');
+  const deliveredPath = `.agentboard/context/${pathParts.join('/')}`;
+  deliveredFiles.push({ path: deliveredPath, content });
+  return deliveredPath;
+}
+
+function renderCommentEntry(comment: {
+  createdAt: string;
+  author: string;
+  externalId?: string | null;
+  body: string;
+}): string {
+  const external = comment.externalId ? ` external:${comment.externalId}` : '';
+  return `## ${comment.createdAt} ${comment.author}${external}\n\n${comment.body || '(empty comment)'}`;
+}
+
+function renderPreviousRunEntry(taskRun: {
+  createdAt: string;
+  workflow: string;
+  status: string;
+  worker?: string | null;
+  error?: string | null;
+}): string {
+  const lines = [
+    `- Created at: ${taskRun.createdAt}`,
+    `- Workflow: ${taskRun.workflow}`,
+    `- Status: ${taskRun.status}`,
+    `- Worker: ${taskRun.worker ?? 'unknown'}`,
+  ];
+  if (taskRun.error) lines.push(`- Error: ${taskRun.error}`);
+  return lines.join('\n');
+}
+
+function renderEvidenceFile(item: {
+  sourceKey: string;
+  provider: string;
+  kind: string;
+  title: string;
+  content: string;
+  url?: string | null;
+  score?: number | null;
+  metadata?: unknown;
+}): string {
+  const metadata = item.metadata !== undefined ? JSON.stringify(item.metadata) : undefined;
+  return [
+    `# ${item.title}`,
+    '',
+    `- Source: ${item.sourceKey}`,
+    `- Provider: ${item.provider}`,
+    `- Kind: ${item.kind}`,
+    item.url ? `- URL: ${item.url}` : undefined,
+    item.score !== undefined && item.score !== null ? `- Score: ${item.score}` : undefined,
+    metadata ? `- Metadata: ${metadata}` : undefined,
+    '',
+    '## Content',
+    '',
+    item.content || 'No evidence content.',
+    '',
+  ].filter((line): line is string => line !== undefined).join('\n');
+}
+
+function renderTaskFile(task: { key: string; title: string; description: string }, technicalScope: TechnicalScope | undefined): string {
+  return [
+    `# ${task.title}`,
+    '',
+    `- Task key: ${task.key}`,
+    '',
+    '## Description',
+    '',
+    task.description || 'No task description provided.',
+    '',
+    '## Technical scope summary',
+    '',
+    technicalScope ? JSON.stringify(technicalScopeSummary(technicalScope), null, 2) : 'No technical scope provided.',
+    '',
+  ].join('\n');
+}
+
+function renderConversationFile(comments: Array<{
+  createdAt: string;
+  author: string;
+  externalId?: string | null;
+  body: string;
+}>): string {
+  return comments.length === 0
+    ? '# Conversation\n\nNo comments yet.\n'
+    : `# Conversation\n\n${comments.map(renderCommentEntry).join('\n\n')}\n`;
+}
+
+function renderPreviousRunsFile(previousRuns: Array<{
+  createdAt: string;
+  workflow: string;
+  status: string;
+  worker?: string | null;
+  error?: string | null;
+}>): string {
+  return previousRuns.length === 0
+    ? '# Previous runs\n\nNo previous runs.\n'
+    : `# Previous runs\n\n${previousRuns.map(renderPreviousRunEntry).join('\n\n')}\n`;
+}
+
+function outputContractLines(workflowConfig: unknown): string[] {
+  const cfg = asRecord(workflowConfig);
+  const lines: string[] = [];
+  const primaryOutput = optionalTrimmedString(cfg.output_artifact ?? cfg.outputArtifact);
+  const outputs = trimmedStringList(cfg.output_artifacts ?? cfg.outputArtifacts);
+  const technicalScopeArtifact = optionalTrimmedString(cfg.technical_scope_artifact ?? cfg.technicalScopeArtifact);
+  const audience = optionalTrimmedString(cfg.audience);
+  const requiredRole = optionalTrimmedString(cfg.required_role ?? cfg.requiredRole);
+  if (audience) lines.push(`- Audience: ${audience}`);
+  if (requiredRole) lines.push(`- Required role: ${requiredRole}`);
+  if (primaryOutput) lines.push(`- Primary output: ${primaryOutput}`);
+  if (outputs.length > 0) lines.push(`- Required outputs: ${outputs.join(', ')}`);
+  if (technicalScopeArtifact) lines.push(`- Technical scope artifact: ${technicalScopeArtifact}`);
+  return lines.length > 0 ? lines : ['- No explicit output contract declared in workflow_config.'];
+}
 
 function renderCommitMessage(
   template: string,
@@ -284,16 +507,120 @@ export async function executeRun(
   try {
     const task = workItem.task;
     const ctx = { docs: workItem.contextDocs };
-    const comments = workItem.comments;
-    // Write each doc as its own file — use basename to prevent path traversal
+    const comments = workItem.conversation.length > 0 ? workItem.conversation : workItem.comments;
+    const evidence = workItem.contextEvidence ?? [];
+    const deliveredContextFiles: DeliveredContextFile[] = [];
+    const manifestEntries: DeliveredContextManifestEntry[] = [];
+    const docFileNames = new Set<string>();
+    const evidenceFileNames = new Set<string>();
+    const taskFilePath = writeDeliveredContextFile(
+      contextDir,
+      'task.md',
+      renderTaskFile(task, technicalScope),
+      deliveredContextFiles,
+    );
+    manifestEntries.push({
+      kind: 'task',
+      title: `${task.key}: ${task.title}`,
+      path: taskFilePath,
+      summary: summarizeText(task.description),
+    });
+    const conversationFilePath = writeDeliveredContextFile(
+      contextDir,
+      'conversation.md',
+      renderConversationFile(comments),
+      deliveredContextFiles,
+    );
+    manifestEntries.push({
+      kind: 'conversation',
+      title: 'Conversation',
+      path: conversationFilePath,
+      summary: comments.length === 0
+        ? 'No comments yet.'
+        : `${comments.length} comment${comments.length === 1 ? '' : 's'} recorded.`,
+    });
+    const previousRunsFilePath = writeDeliveredContextFile(
+      contextDir,
+      'previous-runs.md',
+      renderPreviousRunsFile(workItem.previousRuns),
+      deliveredContextFiles,
+    );
+    manifestEntries.push({
+      kind: 'previous-runs',
+      title: 'Previous runs',
+      path: previousRunsFilePath,
+      summary: workItem.previousRuns.length === 0
+        ? 'No previous runs.'
+        : `${workItem.previousRuns.length} prior run${workItem.previousRuns.length === 1 ? '' : 's'}.`,
+    });
+
     for (const doc of ctx.docs) {
-      writeFileSync(join(contextDir, basename(doc.name)), doc.content, 'utf8');
+      const safeName = uniqueSafeFileName(doc.name, 'doc.md', docFileNames);
+      const canonicalPath = writeDeliveredContextFile(
+        contextDir,
+        join('docs', safeName),
+        doc.content,
+        deliveredContextFiles,
+      );
+      const aliases: string[] = [];
+      if (safeName === 'acceptance.json' || safeName === 'technical-scope.json') {
+        aliases.push(writeDeliveredContextFile(contextDir, safeName, doc.content, deliveredContextFiles));
+      }
+      manifestEntries.push({
+        kind: 'doc',
+        title: normalizedBasename(doc.name) || safeName,
+        path: canonicalPath,
+        summary: `${doc.content.length} chars`,
+        ...(aliases.length > 0 ? { aliases } : {}),
+      });
     }
+
+    for (const item of evidence) {
+      const safeName = uniqueSafeFileName(item.title, 'evidence.md', evidenceFileNames, '.md');
+      const evidencePath = writeDeliveredContextFile(
+        contextDir,
+        join('evidence', safeName),
+        renderEvidenceFile(item),
+        deliveredContextFiles,
+      );
+      manifestEntries.push({
+        kind: 'evidence',
+        title: item.title,
+        path: evidencePath,
+        summary: `${item.kind} from ${item.sourceKey}${item.score !== undefined ? ` (score ${item.score})` : ''}`,
+      });
+    }
+
     const technicalScopeForMetadata = technicalScope ? technicalScopeSummary(technicalScope) : undefined;
     const repoContextConfig = resolveRepoContextConfig(workflowConfigForEnv);
     const repoContextEntries = collectRepoContext(config, repoContextConfig, technicalScope, selectedRepo.key);
     repoContextForOutput = repoContextMetadata(repoContextEntries);
     repoContextHashForOutput = repoContextHash(repoContextEntries);
+    for (const entry of repoContextEntries) {
+      const repoContextPath = writeDeliveredContextFile(
+        contextDir,
+        join('repo', `${sanitizeNamePart(entry.repoKey, 'repo')}.md`),
+        `${renderRepoContext([entry])}\n`,
+        deliveredContextFiles,
+      );
+      manifestEntries.push({
+        kind: 'repo',
+        title: entry.repoKey,
+        path: repoContextPath,
+        summary: `hash=${entry.hash} treeEntries=${entry.tree.length} indexedFiles=${entry.files.length}`,
+      });
+    }
+
+    const manifestContent = formatJson({
+      version: 1,
+      files: manifestEntries,
+    } satisfies DeliveredContextManifest);
+    const manifestPath = writeDeliveredContextFile(
+      contextDir,
+      'manifest.json',
+      manifestContent,
+      deliveredContextFiles,
+    );
     const runMetadata = {
       runId,
       workflow: run.workflow,
@@ -307,19 +634,19 @@ export async function executeRun(
       workflowConfig: workflowConfigForEnv,
       agentProfile: agentProfileForEnv,
     };
-    writeFileSync(
-      join(worktreeDir, '.agentboard', 'run.json'),
-      `${JSON.stringify(runMetadata, null, 2)}\n`,
-      'utf8',
-    );
 
     // Keep stable context first so resumes preserve the longest useful prompt prefix.
     const promptTemplate = profilePromptTemplate(agentProfileForEnv);
     const clarifyCapableRun = isClarifyCapableRun(run.workflow, agentProfileForEnv);
+    const technicalScopePath = manifestEntries.find(entry => entry.kind === 'doc' && entry.title === 'technical-scope.json')?.path;
     const contextMdLines: string[] = [
       `# ${task.title}`,
       '',
-      task.description,
+      '## Task summary',
+      '',
+      `- Task key: ${task.key}`,
+      `- Full task file: ${taskFilePath}`,
+      `- Description: ${summarizeText(task.description, 500)}`,
       '',
       '## Direct instructions',
       '',
@@ -329,71 +656,92 @@ export async function executeRun(
         ? `## Clarification protocol\n\n${renderClarificationProtocol()}`
         : undefined,
       '',
-      '## Context docs',
+      '## Output contract',
       '',
-      ...ctx.docs.map((d) => `## ${d.name}\n\n${d.content}`),
+      ...outputContractLines(workflowConfigForEnv),
       '',
-      '## Context evidence',
+      '## Consultable files',
       '',
-      (workItem.contextEvidence ?? []).length === 0
+      `- Manifest: ${manifestPath}`,
+      ...manifestEntries.map((entry) => {
+        const aliasSummary = entry.aliases && entry.aliases.length > 0
+          ? ` aliases=${entry.aliases.join(', ')}`
+          : '';
+        return `- ${entry.kind}: ${entry.title} -> ${entry.path}${entry.summary ? ` (${entry.summary})` : ''}${aliasSummary}`;
+      }),
+      '',
+      '## Evidence index',
+      '',
+      evidence.length === 0
         ? 'No gathered context evidence.'
-        : (workItem.contextEvidence ?? []).map((item) => {
-          const details = [
-            `Source: ${item.sourceKey}`,
-            `Provider: ${item.provider}`,
-            `Kind: ${item.kind}`,
-            item.url ? `URL: ${item.url}` : undefined,
-            item.score !== undefined ? `Score: ${item.score}` : undefined,
-            item.metadata ? `Metadata: ${JSON.stringify(item.metadata)}` : undefined,
-          ].filter(Boolean).join('\n');
-          return `### ${item.title}\n\n${details}\n\n${item.content}`;
-        }).join('\n\n'),
+        : evidence.map((item, index) => {
+          const path = manifestEntries.filter(entry => entry.kind === 'evidence')[index]?.path ?? 'missing';
+          return `- ${item.title} [${item.kind}] source=${item.sourceKey} provider=${item.provider}${item.score !== undefined ? ` score=${item.score}` : ''} file=${path}`;
+        }).join('\n'),
       '',
       '## Technical scope',
       '',
       technicalScope
-        ? JSON.stringify(technicalScopeSummary(technicalScope), null, 2)
+        ? `${JSON.stringify(technicalScopeSummary(technicalScope), null, 2)}\n- Full file: ${technicalScopePath ?? 'No technical scope file recorded.'}`
         : 'No technical scope provided.',
       '',
-      '## Repo context',
+      '## Repo context index',
       '',
-      renderRepoContext(repoContextEntries),
+      repoContextEntries.length === 0
+        ? 'No repo context configured.'
+        : [
+          `- Combined hash: ${repoContextHashForOutput}`,
+          ...repoContextEntries.map((entry) => {
+            const repoPath = manifestEntries.find(file => file.kind === 'repo' && file.title === entry.repoKey)?.path ?? 'missing';
+            return `- ${entry.repoKey}: hash=${entry.hash} treeEntries=${entry.tree.length} indexedFiles=${entry.files.length} file=${repoPath}`;
+          }),
+        ].join('\n'),
       '',
-      '## Conversation',
+      '## Conversation summary',
       '',
       comments.length === 0
         ? 'No comments yet.'
-        : comments.map((comment) => {
-          const external = comment.externalId ? ` external:${comment.externalId}` : '';
-          return `- ${comment.createdAt} ${comment.author}${external}: ${comment.body}`;
-        }).join('\n'),
+        : [
+          `- Entries: ${comments.length}`,
+          `- Full thread: ${conversationFilePath}`,
+          ...comments.slice(-3).map((comment) => (
+            `- ${comment.createdAt} ${comment.author}: ${summarizeText(comment.body, 180)}`
+          )),
+        ].join('\n'),
       '',
-      '## Previous runs',
+      '## Previous runs summary',
       '',
       workItem.previousRuns.length === 0
         ? 'No previous runs.'
-        : workItem.previousRuns.map((taskRun) => (
-          `- ${taskRun.createdAt} ${taskRun.workflow} ${taskRun.status} worker:${taskRun.worker ?? ''}` +
-          (taskRun.error ? ` error:${taskRun.error}` : '')
-        )).join('\n'),
+        : [
+          `- Entries: ${workItem.previousRuns.length}`,
+          `- Full history: ${previousRunsFilePath}`,
+          ...workItem.previousRuns.slice(-3).map((taskRun) => (
+            `- ${taskRun.createdAt} ${taskRun.workflow} ${taskRun.status} worker=${taskRun.worker ?? 'unknown'}${taskRun.error ? ` error=${summarizeText(taskRun.error, 120)}` : ''}`
+          )),
+        ].join('\n'),
       '',
-      '## Run metadata',
+      '## Run metadata pointers',
       '',
-      `Run ID: ${runId}`,
-      `Workflow: ${run.workflow}`,
-      `Repository: ${selectedRepo.key} (${selectedRepoReason})`,
-      `Technical scope: ${technicalScope ? JSON.stringify(technicalScopeSummary(technicalScope)) : 'none'}`,
-      `Repo context: ${repoContextForOutput ? JSON.stringify(repoContextForOutput) : 'none'}`,
-      `Repo context hash: ${repoContextHashForOutput ?? 'none'}`,
-      `Workflow config: ${JSON.stringify(workflowConfigForEnv)}`,
-      `Agent profile: ${JSON.stringify(agentProfileForEnv)}`,
+      `- Run ID: ${runId}`,
+      `- Workflow: ${run.workflow}`,
+      `- Repository: ${selectedRepo.key} (${selectedRepoReason})`,
+      `- Repo context hash: ${repoContextHashForOutput ?? 'none'}`,
+      `- Run metadata JSON: .agentboard/run.json`,
+      `- Workflow config and agent profile snapshot live in .agentboard/run.json`,
     ].filter((line): line is string => line !== undefined);
     const contextMdContent = contextMdLines.join('\n\n');
     contextMdPath = join(worktreeDir, '.agentboard', 'context.md');
     writeFileSync(contextMdPath, contextMdContent, 'utf8');
+    writeFileSync(
+      join(worktreeDir, '.agentboard', 'run.json'),
+      formatJson(runMetadata),
+      'utf8',
+    );
     await api.recordRunDeliveredContext(runId, {
       worker: config.worker,
       renderedContext: contextMdContent,
+      files: deliveredContextFiles,
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);

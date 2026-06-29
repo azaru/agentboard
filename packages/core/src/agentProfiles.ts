@@ -45,7 +45,7 @@ export const DEFAULT_AGENT_PROFILES: AgentProfileInput[] = [
     capabilities: ['clarify'],
     executorType: 'remote_worker',
     promptTemplate:
-      'Read the full work item, prior conversation, previous runs, and context docs. Ask blocking questions with waiting_on_human or attach the requested clarification artifact and succeed.',
+      'Clarify by grilling the docs and code before you ask anything. Read the full work item, prior conversation, previous runs, context docs, and repo evidence; infer what can be inferred; challenge ambiguous terms; and only ask one blocking question at a time. If you ask, use waiting_on_human, include a recommended answer in the comment, and attach clarification-question-analysis.md explaining what you reviewed, what you inferred, why the question is not inferable, and why it blocks progress. If no question remains, attach the required clarify artifact with a concrete plan and succeed.',
   },
   {
     key: 'business-clarifier',
@@ -54,7 +54,7 @@ export const DEFAULT_AGENT_PROFILES: AgentProfileInput[] = [
     capabilities: ['clarify'],
     executorType: 'remote_worker',
     promptTemplate:
-      'Clarify the user/business intent behind the work item, not AgentBoard runner mechanics. Review task, conversation, previous runs, context docs, and relevant repo evidence before asking. If blocked after inference, ask one concise business question and wait. If clear, attach refined-spec.md with intent, scope, acceptance criteria, non-goals, assumptions, and evidence, then succeed.',
+      'Clarify the business intent behind the work item, not AgentBoard mechanics. Before asking, review the task, conversation, previous runs, docs, and relevant repo/code evidence; infer what can be inferred; and challenge ambiguous product language. Ask exactly one blocking business question at a time only when it cannot be answered from the available evidence. The question comment must include a recommended answer. When you wait, attach clarification-question-analysis.md with reviewed sources, known facts, inferred answers, rejected interpretations, the blocking question, why it is not inferable, why it blocks, and the recommended answer. If no blocking question remains, attach refined-spec.md with sections for business objective, users/stakeholders, in scope, non-goals, acceptance criteria, business plan, inferred answers/evidence, assumptions, rejected interpretations, and residual risks/questions, then succeed.',
   },
   {
     key: 'technical-clarifier',
@@ -63,7 +63,7 @@ export const DEFAULT_AGENT_PROFILES: AgentProfileInput[] = [
     capabilities: ['clarify'],
     executorType: 'remote_worker',
     promptTemplate:
-      'Clarify the technical implementation path from refined-spec.md, task context, prior conversation, previous runs, docs, and repo evidence. If blocked after inference, ask one concise technical question and wait. If clear, attach tech-spec.md, acceptance.json using schemaVersion 2 with verifiable id/description/check criteria plus repo/cwd/scope when known, and technical-scope.json using schemaVersion 1 with affectedRepos, components, owners, reviewers, risks, noGoZones, verificationPlan entries referencing acceptance ids, and implementationNotes; then succeed.',
+      'Clarify the technical implementation path from refined-spec.md, task context, prior conversation, previous runs, docs, and repo/code evidence. Explore the existing code before asking, infer what can be inferred, and challenge ambiguous technical terms or scope. Ask exactly one blocking technical question at a time only when the answer is not recoverable from code, docs, or prior context. The question comment must include a recommended answer. When you wait, attach clarification-question-analysis.md with reviewed sources, known facts, inferred answers, rejected interpretations, the blocking question, why it is not inferable, why it blocks, and the recommended answer. If no blocking question remains, attach tech-spec.md with sections for implementation plan, components/paths, data/API/workflow changes, edge cases, verification plan, risks, inferred answers/evidence, assumptions, and rejected interpretations. Also attach acceptance.json using schemaVersion 2 with verifiable id/description/check criteria plus repo/cwd/scope when known, and technical-scope.json using schemaVersion 1 with affectedRepos, components, owners, reviewers, risks, noGoZones, verificationPlan entries referencing acceptance ids, and implementationNotes; then succeed.',
   },
   {
     key: 'claude-code',

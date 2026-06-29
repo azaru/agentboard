@@ -177,6 +177,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 57. Las transiciones externas `skipped` no son exito operativo.
     Un `work_item_transition_job` solo se marca `succeeded` cuando el adapter devuelve `transitioned` o `unchanged`. Si devuelve `skipped` (por ejemplo mapping ambiguo/inexistente), el job queda `failed` con retry para que aparezca como outbox issue y no simule que Jira/GitHub se movio. Jira compara nombres de status/transiciones de forma case-insensitive y normalizando espacios, porque Jira puede devolver `ready to develop` aunque AgentBoard tenga `Ready to develop` en el mapping.
 
+58. El contexto inicial del runner es un brief con archivos consultables, no un volcado largo.
+    `.agentboard/context.md` debe priorizar instrucciones, contrato de salida, indices y rutas a evidencia; no debe embeber cuerpos completos de documentacion, evidencia ni repo context. El runner escribe esos cuerpos bajo `.agentboard/context/` (`task.md`, `conversation.md`, `previous-runs.md`, `docs/`, `evidence/`, `repo/`, `manifest.json`) y los registra en `run_context_evidence_snapshots.delivered_context_files` junto al `rendered_context`. Asi se conserva auditoria exacta y depuracion de costes sin crear context rot desde el primer turno. Clarify valida de forma determinista sus artifacts: si pregunta, exige una pregunta unica con respuesta recomendada y `clarification-question-analysis.md`; si no pregunta, `refined-spec.md`/`tech-spec.md` deben contener planes utiles con secciones obligatorias.
+
 ## Deuda Activa
 
 - (sin deuda activa)

@@ -130,10 +130,34 @@ export function registerRunRoutes(
 
   app.post('/v1/runs/:id/delivered-context', { preHandler: auth('runs:delivered-context') }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const b = req.body as { worker?: unknown; renderedContext?: unknown };
+    const b = req.body as {
+      worker?: unknown;
+      renderedContext?: unknown;
+      files?: unknown;
+    };
     if (typeof b?.worker !== 'string') return err(reply, 400, 'bad_request', 'worker is required');
     if (typeof b?.renderedContext !== 'string') {
       return err(reply, 400, 'bad_request', 'renderedContext is required');
+    }
+    if (b.files !== undefined && !Array.isArray(b.files)) {
+      return err(reply, 400, 'bad_request', 'files must be an array');
+    }
+    const files = b.files?.map((file) => {
+      if (
+        file === null ||
+        typeof file !== 'object' ||
+        typeof (file as { path?: unknown }).path !== 'string' ||
+        typeof (file as { content?: unknown }).content !== 'string'
+      ) {
+        return null;
+      }
+      return {
+        path: (file as { path: string }).path,
+        content: (file as { content: string }).content,
+      };
+    });
+    if (files?.some(file => file === null)) {
+      return err(reply, 400, 'bad_request', 'files entries require path and content');
     }
     const access = await requireRunAccess(getAuth(req), id, reply);
     if (!access) return;
@@ -142,6 +166,7 @@ export function registerRunRoutes(
         runId: id,
         worker: b.worker,
         renderedContext: b.renderedContext,
+        files: files as Array<{ path: string; content: string }> | undefined,
       });
     } catch (e) {
       return mapError(e, reply);

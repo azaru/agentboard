@@ -28,6 +28,7 @@ export type {
   DocumentationSyncIssueSeverity,
   DocumentationSyncIssueSourceType,
   RunContextEvidenceSnapshot,
+  DeliveredContextFile,
   DesignDecision,
   DesignDecisionStatus,
   DesignDecisionType,

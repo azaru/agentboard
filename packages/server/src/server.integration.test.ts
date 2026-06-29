@@ -1371,6 +1371,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     });
     expect(evidenceDetailRes.statusCode).toBe(200);
     expect(JSON.parse(evidenceDetailRes.body).renderedContext).toBe('# Context\nExact payload');
+    expect(JSON.parse(evidenceDetailRes.body).deliveredContextFiles).toEqual([]);
   });
 
   it('returns camelCase task, run, and event response fields', async () => {

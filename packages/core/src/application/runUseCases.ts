@@ -150,15 +150,13 @@ function truncateSentence(value: string, maxChars: number): string {
 
 function formatClarifySuccessComment(input: {
   intro: string;
-  outcome: string;
-  evidence: string;
+  sections: Array<{ label: string; value: string }>;
   nextStep: string;
 }): string {
   return [
     input.intro,
     '',
-    `Outcome: ${truncateSentence(input.outcome, 220)}`,
-    `Evidence: ${truncateSentence(input.evidence, 220)}`,
+    ...input.sections.map(section => `${section.label}: ${truncateSentence(section.value, 240)}`),
     `Next step: ${input.nextStep}`,
     'Full artifacts are attached to the task.',
   ].join('\n');
@@ -167,20 +165,30 @@ function formatClarifySuccessComment(input: {
 export function buildBusinessClarifySuccessComment(markdown: string): string {
   const sections = collectMarkdownSections(markdown);
   const usedBodies = new Set<string>();
-  const outcome = firstSectionMatching(
+  const plan = firstSectionMatching(
     sections,
-    [/business intent/i, /summary/i, /objective/i, /outcome/i, /problem/i],
+    [/business plan/i, /^plan$/i, /delivery plan/i, /rollout plan/i],
     usedBodies,
-  ) ?? firstUnusedSection(sections, usedBodies) ?? 'Business intent and constraints are clarified.';
-  const evidence = firstSectionMatching(
+  ) ?? firstSectionMatching(
     sections,
-    [/requirements?/i, /constraints?/i, /scope/i, /acceptance/i, /assumptions?/i, /users?/i],
+    [/acceptance criteria/i, /acceptance/i, /success criteria/i],
     usedBodies,
-  ) ?? firstUnusedSection(sections, usedBodies) ?? outcome;
+  ) ?? firstUnusedSection(sections, usedBodies) ?? 'Business plan and delivery path are clarified.';
+  const acceptance = firstSectionMatching(
+    sections,
+    [/acceptance criteria/i, /acceptance/i, /success criteria/i],
+    usedBodies,
+  ) ?? firstSectionMatching(
+    sections,
+    [/in scope/i, /scope/i, /users?/i, /stakeholders?/i],
+    usedBodies,
+  ) ?? firstUnusedSection(sections, usedBodies) ?? plan;
   return formatClarifySuccessComment({
     intro: 'Clarify completed with no blocking business questions.',
-    outcome,
-    evidence,
+    sections: [
+      { label: 'Business plan', value: plan },
+      { label: 'Acceptance', value: acceptance },
+    ],
     nextStep: 'Engineering can review the attached refined spec and continue with technical clarification.',
   });
 }
@@ -188,20 +196,36 @@ export function buildBusinessClarifySuccessComment(markdown: string): string {
 export function buildTechnicalClarifySuccessComment(markdown: string): string {
   const sections = collectMarkdownSections(markdown);
   const usedBodies = new Set<string>();
-  const outcome = firstSectionMatching(
+  const plan = firstSectionMatching(
     sections,
-    [/approach/i, /implementation/i, /plan/i, /architecture/i, /summary/i, /design/i],
+    [/implementation plan/i, /^plan$/i, /approach/i, /design/i, /architecture/i],
     usedBodies,
-  ) ?? firstUnusedSection(sections, usedBodies) ?? 'Technical approach and delivery plan are clarified.';
-  const evidence = firstSectionMatching(
+  ) ?? firstUnusedSection(sections, usedBodies) ?? 'Technical plan and implementation path are clarified.';
+  const components = firstSectionMatching(
     sections,
-    [/components?/i, /risks?/i, /verification/i, /acceptance/i, /edge cases?/i, /dependencies?/i],
+    [/components?\/paths/i, /components?/i, /paths/i, /affected files/i],
     usedBodies,
-  ) ?? firstUnusedSection(sections, usedBodies) ?? outcome;
+  ) ?? firstSectionMatching(
+    sections,
+    [/data/i, /api/i, /workflow changes?/i, /interfaces?/i],
+    usedBodies,
+  ) ?? firstUnusedSection(sections, usedBodies) ?? plan;
+  const verification = firstSectionMatching(
+    sections,
+    [/verification plan/i, /verification/i, /test plan/i],
+    usedBodies,
+  ) ?? firstSectionMatching(
+    sections,
+    [/edge cases?/i, /risks?/i, /dependencies?/i],
+    usedBodies,
+  ) ?? firstUnusedSection(sections, usedBodies) ?? plan;
   return formatClarifySuccessComment({
     intro: 'Clarify completed with no blocking technical questions.',
-    outcome,
-    evidence,
+    sections: [
+      { label: 'Technical plan', value: plan },
+      { label: 'Components', value: components },
+      { label: 'Verification', value: verification },
+    ],
     nextStep: 'The task is ready for engineering review and implementation planning using the attached technical artifacts.',
   });
 }
@@ -276,7 +300,12 @@ export async function startRunWork(
 
 export async function recordRunDeliveredContextWork(
   db: Db,
-  input: { runId: string; worker: string; renderedContext: string },
+  input: {
+    runId: string;
+    worker: string;
+    renderedContext: string;
+    files?: Array<{ path: string; content: string }>;
+  },
 ): Promise<RunContextEvidenceSnapshot> {
   return recordRunDeliveredContext(db, input);
 }

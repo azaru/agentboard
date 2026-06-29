@@ -291,6 +291,15 @@ describe('AgentBoardApiClient task queue contract', () => {
         renderedContextBytes: 23,
         renderedContextTokensEstimate: 6,
         renderedContextRecordedAt: '2026-06-29T10:00:00.000Z',
+        deliveredContextFiles: [
+          {
+            path: '.agentboard/context.md',
+            content: '# Context\nExact payload',
+            hash: 'def456',
+            bytes: 23,
+            tokensEstimate: 6,
+          },
+        ],
         createdAt: '2026-06-29T09:59:00.000Z',
       }),
     );
@@ -299,9 +308,19 @@ describe('AgentBoardApiClient task queue contract', () => {
     const snapshot = await client.recordRunDeliveredContext('run-1', {
       worker: 'worker-1',
       renderedContext: '# Context\nExact payload',
+      files: [{ path: '.agentboard/context.md', content: '# Context\nExact payload' }],
     });
 
     expect(snapshot.renderedContextHash).toBe('abc123');
+    expect(snapshot.deliveredContextFiles).toEqual([
+      {
+        path: '.agentboard/context.md',
+        content: '# Context\nExact payload',
+        hash: 'def456',
+        bytes: 23,
+        tokensEstimate: 6,
+      },
+    ]);
     expect(fetchMock).toHaveBeenCalledWith(
       'http://agentboard.test/v1/runs/run-1/delivered-context',
       expect.objectContaining({
@@ -309,6 +328,7 @@ describe('AgentBoardApiClient task queue contract', () => {
         body: JSON.stringify({
           worker: 'worker-1',
           renderedContext: '# Context\nExact payload',
+          files: [{ path: '.agentboard/context.md', content: '# Context\nExact payload' }],
         }),
       }),
     );

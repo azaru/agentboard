@@ -341,7 +341,20 @@ describe('finishRunWorkItem clarification events', () => {
       status: 'succeeded',
       artifacts: [{
         name: 'refined-spec.md',
-        content: '# Refined Spec\n\n## Business Intent\n\nOnboard a local worker.',
+        content: [
+          '# Refined Spec',
+          '',
+          '## Business Objective',
+          'Onboard a local worker without a manual setup handoff.',
+          '',
+          '## Business Plan',
+          '- Reuse the existing Jira intake flow.',
+          '- Auto-create the worker setup task after triage.',
+          '',
+          '## Acceptance Criteria',
+          '- Product can move directly from intake to technical clarify.',
+          '- No manual handoff note is required.',
+        ].join('\n'),
       }],
       comments: [],
       artifactAdapters: [],
@@ -352,7 +365,8 @@ describe('finishRunWorkItem clarification events', () => {
       author: 'runner-1',
       body: expect.stringContaining('Clarify completed with no blocking business questions.'),
     });
-    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Outcome: Onboard a local worker.');
+    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Business plan: Reuse the existing Jira intake flow. Auto-create the worker setup task after triage.');
+    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Acceptance: Product can move directly from intake to technical clarify. No manual handoff note is required.');
     expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Next step: Engineering can review the attached refined spec and continue with technical clarification.');
     expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Full artifacts are attached to the task.');
     expect(mocks.enqueueCommentMirrorJobsForComment).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
@@ -398,20 +412,24 @@ describe('clarify success comment helpers', () => {
     const comment = buildBusinessClarifySuccessComment([
       '# Refined Spec',
       '',
-      '## Business Intent',
+      '## Business Objective',
       'Onboard a local worker without a manual setup handoff.',
       '',
-      '## Constraints',
+      '## Business Plan',
       '- Keep Jira as the source of truth.',
-      '- Avoid back-and-forth after intake.',
+      '- Auto-create the worker setup checklist after intake.',
+      '',
+      '## Acceptance Criteria',
+      '- PM can confirm the plan from Jira comments alone.',
+      '- Technical clarify has enough detail to continue without another product loop.',
       '',
       '## Open Questions',
       'None.',
     ].join('\n'));
 
     expect(comment).toContain('Clarify completed with no blocking business questions.');
-    expect(comment).toContain('Outcome: Onboard a local worker without a manual setup handoff.');
-    expect(comment).toContain('Evidence: Keep Jira as the source of truth. Avoid back-and-forth after intake.');
+    expect(comment).toContain('Business plan: Keep Jira as the source of truth. Auto-create the worker setup checklist after intake.');
+    expect(comment).toContain('Acceptance: PM can confirm the plan from Jira comments alone. Technical clarify has enough detail to continue without another product loop.');
     expect(comment).toContain('Next step: Engineering can review the attached refined spec and continue with technical clarification.');
     expect(comment).toContain('Full artifacts are attached to the task.');
     expect(comment).not.toContain('Open Questions');
@@ -424,6 +442,10 @@ describe('clarify success comment helpers', () => {
       '## Implementation Plan',
       'Update the clarify success formatter in runUseCases and cover it with unit tests.',
       '',
+      '## Components/Paths',
+      '- packages/core/src/application/runUseCases.ts',
+      '- packages/core/src/application/runUseCases.test.ts',
+      '',
       '## Verification',
       '- Run the targeted vitest suite for runUseCases.',
       '- Confirm comment mirror jobs still enqueue.',
@@ -433,8 +455,9 @@ describe('clarify success comment helpers', () => {
     ].join('\n'));
 
     expect(comment).toContain('Clarify completed with no blocking technical questions.');
-    expect(comment).toContain('Outcome: Update the clarify success formatter in runUseCases and cover it with unit tests.');
-    expect(comment).toContain('Evidence: Run the targeted vitest suite for runUseCases. Confirm comment mirror jobs still enqueue.');
+    expect(comment).toContain('Technical plan: Update the clarify success formatter in runUseCases and cover it with unit tests.');
+    expect(comment).toContain('Components: packages/core/src/application/runUseCases.ts packages/core/src/application/runUseCases.test.ts');
+    expect(comment).toContain('Verification: Run the targeted vitest suite for runUseCases. Confirm comment mirror jobs still enqueue.');
     expect(comment).toContain('Next step: The task is ready for engineering review and implementation planning using the attached technical artifacts.');
     expect(comment).toContain('Full artifacts are attached to the task.');
     expect(comment).not.toContain('##');

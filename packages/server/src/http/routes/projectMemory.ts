@@ -32,6 +32,26 @@ function evidenceSummary(snapshot: RunContextEvidenceSnapshot) {
   };
 }
 
+function evidenceDetail(snapshot: RunContextEvidenceSnapshot) {
+  return {
+    id: snapshot.id,
+    projectId: snapshot.projectId,
+    runId: snapshot.runId,
+    taskId: snapshot.taskId,
+    sourceKeys: snapshot.sourceKeys,
+    evidence: snapshot.evidence,
+    documentation: snapshot.documentation,
+    metadata: snapshot.metadata,
+    renderedContext: snapshot.renderedContext,
+    renderedContextHash: snapshot.renderedContextHash,
+    renderedContextBytes: snapshot.renderedContextBytes,
+    renderedContextTokensEstimate: snapshot.renderedContextTokensEstimate,
+    renderedContextRecordedAt: snapshot.renderedContextRecordedAt,
+    deliveredContextFiles: snapshot.deliveredContextFiles,
+    createdAt: snapshot.createdAt,
+  };
+}
+
 export function registerProjectMemoryRoutes(
   app: FastifyInstance,
   input: {
@@ -83,10 +103,11 @@ export function registerProjectMemoryRoutes(
     if (!project) return err(reply, 404, 'not_found', `Project '${id}' not found`);
     if (!requireProjectAccess(getAuth(req), project.id, reply)) return;
     try {
-      return await getProjectRunEvidence(pool, {
+      const snapshot = await getProjectRunEvidence(pool, {
         projectId: project.id,
         runId,
       });
+      return evidenceDetail(snapshot);
     } catch (e) {
       return mapError(e, reply);
     }

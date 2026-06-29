@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import type {
   ContextEvidence,
+  DeliveredContextFile,
   Db,
   RunContextEvidenceSnapshot,
 } from './types.js';
@@ -23,6 +24,7 @@ type RunContextEvidenceSnapshotRow = {
   rendered_context_bytes: number | null;
   rendered_context_tokens_estimate: number | null;
   rendered_context_recorded_at: Date | null;
+  delivered_context_files: unknown;
   created_at: Date;
 };
 
@@ -40,6 +42,18 @@ function documentationArray(value: unknown): RunDocumentationEvidence {
   return Array.isArray(value) ? value as RunDocumentationEvidence : [];
 }
 
+function deliveredContextFileArray(value: unknown): DeliveredContextFile[] {
+  return Array.isArray(value) ? value.filter((item): item is DeliveredContextFile =>
+    item !== null &&
+    typeof item === 'object' &&
+    typeof (item as DeliveredContextFile).path === 'string' &&
+    typeof (item as DeliveredContextFile).content === 'string' &&
+    typeof (item as DeliveredContextFile).hash === 'string' &&
+    typeof (item as DeliveredContextFile).bytes === 'number' &&
+    typeof (item as DeliveredContextFile).tokensEstimate === 'number'
+  ) : [];
+}
+
 function rowToSnapshot(row: RunContextEvidenceSnapshotRow): RunContextEvidenceSnapshot {
   return {
     id: row.id,
@@ -55,6 +69,7 @@ function rowToSnapshot(row: RunContextEvidenceSnapshotRow): RunContextEvidenceSn
     renderedContextBytes: row.rendered_context_bytes,
     renderedContextTokensEstimate: row.rendered_context_tokens_estimate,
     renderedContextRecordedAt: row.rendered_context_recorded_at,
+    deliveredContextFiles: deliveredContextFileArray(row.delivered_context_files),
     createdAt: row.created_at,
   };
 }
@@ -66,6 +81,25 @@ function sha256(value: string): string {
 function estimateTokens(value: string, charsPerToken: number): number {
   if (value.length === 0) return 0;
   return Math.ceil(value.length / Math.max(charsPerToken, 1));
+}
+
+function normalizeDeliveredContextFiles(
+  files: Array<{ path: string; content: string }> | undefined,
+  charsPerToken: number
+): DeliveredContextFile[] {
+  const normalized = new Map<string, DeliveredContextFile>();
+  for (const file of files ?? []) {
+    const path = file.path.trim();
+    if (!path) continue;
+    normalized.set(path, {
+      path,
+      content: file.content,
+      hash: sha256(file.content),
+      bytes: Buffer.byteLength(file.content, 'utf8'),
+      tokensEstimate: estimateTokens(file.content, charsPerToken),
+    });
+  }
+  return [...normalized.values()].sort((left, right) => left.path.localeCompare(right.path));
 }
 
 export async function createRunContextEvidenceSnapshot(
@@ -136,6 +170,7 @@ async function doRecordRunDeliveredContext(
     runId: string;
     worker: string;
     renderedContext: string;
+    files?: Array<{ path: string; content: string }>;
   }
 ): Promise<RunContextEvidenceSnapshot> {
   const runRes = await tx.query<{
@@ -160,13 +195,16 @@ async function doRecordRunDeliveredContext(
   const renderedContextBytes = Buffer.byteLength(input.renderedContext, 'utf8');
   const { charsPerToken } = contextBudgetFromAgentProfile(run.agent_profile_snapshot);
   const renderedContextTokensEstimate = estimateTokens(input.renderedContext, charsPerToken);
+  const deliveredContextFiles = normalizeDeliveredContextFiles(input.files, charsPerToken);
   const existing = await tx.query<RunContextEvidenceSnapshotRow>(
     'SELECT * FROM run_context_evidence_snapshots WHERE run_id = $1',
     [input.runId]
   );
   if (!existing.rows[0]) throw new NotFoundError(`Run evidence snapshot '${input.runId}' was not prepared`);
   if (existing.rows[0].rendered_context_hash) {
-    if (existing.rows[0].rendered_context_hash === renderedContextHash) {
+    const existingFiles = JSON.stringify(deliveredContextFileArray(existing.rows[0].delivered_context_files));
+    const nextFiles = JSON.stringify(deliveredContextFiles);
+    if (existing.rows[0].rendered_context_hash === renderedContextHash && existingFiles === nextFiles) {
       return rowToSnapshot(existing.rows[0]);
     }
     throw new ConflictError(`Delivered context for run '${input.runId}' was already recorded`);
@@ -178,7 +216,8 @@ async function doRecordRunDeliveredContext(
          rendered_context_hash = $3,
          rendered_context_bytes = $4,
          rendered_context_tokens_estimate = $5,
-         rendered_context_recorded_at = now()
+         rendered_context_recorded_at = now(),
+         delivered_context_files = $6
      WHERE run_id = $1
      RETURNING *`,
     [
@@ -187,6 +226,7 @@ async function doRecordRunDeliveredContext(
       renderedContextHash,
       renderedContextBytes,
       renderedContextTokensEstimate,
+      JSON.stringify(deliveredContextFiles),
     ]
   );
   return rowToSnapshot(res.rows[0]!);
@@ -198,6 +238,7 @@ export async function recordRunDeliveredContext(
     runId: string;
     worker: string;
     renderedContext: string;
+    files?: Array<{ path: string; content: string }>;
   }
 ): Promise<RunContextEvidenceSnapshot> {
   if ('totalCount' in db) {
