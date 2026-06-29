@@ -298,6 +298,7 @@ describe('executeRun()', () => {
         conversation: [],
         previousRuns: [],
       }),
+      recordRunDeliveredContext: vi.fn().mockResolvedValue({}),
       finishRun: vi.fn().mockResolvedValue(undefined),
       releaseProjectTask: vi.fn().mockResolvedValue(undefined),
       addComment: vi.fn().mockResolvedValue(undefined),
@@ -1311,6 +1312,30 @@ describe('executeRun()', () => {
     expect(contextWrite?.[1]).toContain('### SOFT-2: Prior task');
     expect(contextWrite?.[1]).toContain('Source: similar_tasks');
     expect(contextWrite?.[1]).toContain('Prior implementation notes');
+    expect(api.recordRunDeliveredContext).toHaveBeenCalledWith(run.id, {
+      worker: 'runner-1',
+      renderedContext: contextWrite?.[1],
+    });
+  });
+
+  it('fails before invoking the agent when delivered context audit cannot be recorded', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    api.recordRunDeliveredContext.mockRejectedValueOnce(new Error('audit unavailable'));
+
+    await executeRun(api as never, config, run);
+
+    expect(runCommand).not.toHaveBeenCalled();
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, {
+      worker: 'runner-1',
+      status: 'failed',
+      error: 'context preparation failed: audit unavailable',
+    });
+    expect(removeWorktree).toHaveBeenCalledWith({
+      repoPath: '/repo',
+      worktreeDir: '/tmp/wt/SOFT-1-550e8400',
+    });
+    expect(api.releaseProjectTask).toHaveBeenCalledWith('project-1', 'SOFT-1', 'runner-1');
   });
 
   it('renders runner-local multi-repo context into context.md and run metadata', async () => {

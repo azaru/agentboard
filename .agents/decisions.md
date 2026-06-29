@@ -156,6 +156,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 50. Clarify conversa en el work item; Confluence es documentacion posterior.
     Los estados `clarify-business` y `clarify-technical` no publican artifacts en Confluence al terminar un run. Si falta informacion, el agente termina `waiting_on_human` y el runner manda comentarios que se espejan al proveedor del work item (Jira en el template software-team). Si la aclaracion queda lista, los artifacts se adjuntan como contexto versionado interno y pasan gates de `artifact.validate`; la publicacion en Confluence queda para documentacion posterior/curada, no para cada ciclo de clarify.
 
+51. El contexto exacto entregado al agente es evidencia de auditoria del run.
+    `run_context_evidence_snapshots` sigue siendo la seleccion de evidencia estable, pero ahora tambien persiste el `.agentboard/context.md` exacto que el runner entrega al executor: `rendered_context`, hash SHA-256, bytes, estimacion de tokens y timestamp de registro. El runner lo reporta por `POST /v1/runs/:id/delivered-context` justo despues de escribir el fichero y antes de invocar el agente; si no puede registrarlo, falla el run en vez de crear una ejecucion sin traza. Este dato es run-scoped y vive en el control plane para debugging, coste y auditoria; no se espeja a Jira ni a Confluence. El prompt wrapper local del BYO executor (por ejemplo comandos que anteponen `base-prompt.md`) sigue siendo responsabilidad del runner/host, pero el contrato auditado de AgentBoard es el contexto que controla y entrega.
+
 ## Deuda Activa
 
 - (sin deuda activa)

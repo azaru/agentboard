@@ -1301,6 +1301,77 @@ describe.skipIf(!DB_URL)('server integration', () => {
     expect(correctWorkerRes.statusCode).toBe(200);
   });
 
+  it('POST /v1/runs/:id/delivered-context records the exact rendered context for the owning worker', async () => {
+    const createRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/tasks`,
+      headers: { authorization: `Bearer ${adapterToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ title: 'Delivered context task' }),
+    });
+    const taskKey: string = JSON.parse(createRes.body).key;
+
+    const runRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/tasks/${taskKey}/runs`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ workflow: 'implement' }),
+    });
+    const run = JSON.parse(runRes.body);
+
+    const workItemRes = await app.inject({
+      method: 'GET',
+      url: `/v1/runs/${run.id}/work-item`,
+      headers: { authorization: `Bearer ${workerToken}` },
+    });
+    expect(workItemRes.statusCode).toBe(200);
+
+    const pendingRes = await app.inject({
+      method: 'POST',
+      url: `/v1/runs/${run.id}/delivered-context`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ worker: 'owner-worker', renderedContext: '# Context\npending' }),
+    });
+    expect(pendingRes.statusCode).toBe(409);
+
+    const startRes = await app.inject({
+      method: 'POST',
+      url: `/v1/runs/${run.id}/start`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ worker: 'owner-worker' }),
+    });
+    expect(startRes.statusCode).toBe(200);
+
+    const wrongWorkerRes = await app.inject({
+      method: 'POST',
+      url: `/v1/runs/${run.id}/delivered-context`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ worker: 'other-worker', renderedContext: '# Context\nwrong worker' }),
+    });
+    expect(wrongWorkerRes.statusCode).toBe(409);
+
+    const deliveredRes = await app.inject({
+      method: 'POST',
+      url: `/v1/runs/${run.id}/delivered-context`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ worker: 'owner-worker', renderedContext: '# Context\nExact payload' }),
+    });
+    expect(deliveredRes.statusCode).toBe(200);
+    const snapshot = JSON.parse(deliveredRes.body);
+    expect(snapshot.renderedContext).toBe('# Context\nExact payload');
+    expect(snapshot.renderedContextHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(snapshot.renderedContextBytes).toBeGreaterThan(0);
+    expect(snapshot.renderedContextTokensEstimate).toBeGreaterThan(0);
+    expect(snapshot.renderedContextRecordedAt).toEqual(expect.any(String));
+
+    const evidenceDetailRes = await app.inject({
+      method: 'GET',
+      url: `/v1/projects/${projectId}/run-evidence/${run.id}`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(evidenceDetailRes.statusCode).toBe(200);
+    expect(JSON.parse(evidenceDetailRes.body).renderedContext).toBe('# Context\nExact payload');
+  });
+
   it('returns camelCase task, run, and event response fields', async () => {
     const createRes = await app.inject({
       method: 'POST',

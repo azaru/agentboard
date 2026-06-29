@@ -503,6 +503,10 @@ export interface RunEvidenceSummary {
   evidenceCount: number;
   documentationCount: number;
   metadata: Record<string, unknown>;
+  renderedContextHash: string | null;
+  renderedContextBytes: number | null;
+  renderedContextTokensEstimate: number | null;
+  renderedContextRecordedAt: string | null;
   createdAt: string;
 }
 
@@ -515,7 +519,17 @@ export interface RunEvidenceSnapshot {
   evidence: ContextEvidence[];
   documentation: DocumentationEvidence[];
   metadata: Record<string, unknown>;
+  renderedContext: string | null;
+  renderedContextHash: string | null;
+  renderedContextBytes: number | null;
+  renderedContextTokensEstimate: number | null;
+  renderedContextRecordedAt: string | null;
   createdAt: string;
+}
+
+export interface DeliveredContextPayload {
+  worker: string;
+  renderedContext: string;
 }
 
 export interface WorkItem {

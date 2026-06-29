@@ -66,6 +66,7 @@ const ALLOWED: Record<string, Role[]> = {
   'runs:get': ['admin', 'worker', 'adapter'],
   'runs:work-item': ['admin', 'worker'],
   'runs:start': ['admin', 'worker'],
+  'runs:delivered-context': ['admin', 'worker'],
   'runs:finish': ['admin', 'worker'],
   'events:list': ['admin', 'worker', 'adapter'],
   'events:stream': ['admin', 'worker', 'adapter'],

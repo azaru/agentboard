@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import {
   finishRunWorkItem,
   getProject,
+  recordRunDeliveredContextWork,
   getRunById,
   getRunWorkItem,
   listRunItems,
@@ -120,6 +121,26 @@ export function registerRunRoutes(
     if (!access) return;
     try {
       return await startRunWork(pool, { runId: id, worker: b.worker });
+    } catch (e) {
+      return mapError(e, reply);
+    }
+  });
+
+  app.post('/v1/runs/:id/delivered-context', { preHandler: auth('runs:delivered-context') }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const b = req.body as { worker?: unknown; renderedContext?: unknown };
+    if (typeof b?.worker !== 'string') return err(reply, 400, 'bad_request', 'worker is required');
+    if (typeof b?.renderedContext !== 'string') {
+      return err(reply, 400, 'bad_request', 'renderedContext is required');
+    }
+    const access = await requireRunAccess(getAuth(req), id, reply);
+    if (!access) return;
+    try {
+      return await recordRunDeliveredContextWork(pool, {
+        runId: id,
+        worker: b.worker,
+        renderedContext: b.renderedContext,
+      });
     } catch (e) {
       return mapError(e, reply);
     }

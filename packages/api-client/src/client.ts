@@ -10,6 +10,7 @@ import type {
   DocumentationDocument,
   DocumentationEvidence,
   DocumentationSyncIssue,
+  DeliveredContextPayload,
   FinishRunPayload,
   ListTasksFilter,
   PendingRun,
@@ -808,6 +809,22 @@ export class AgentBoardApiClient {
     );
     if (status !== 200) {
       throw new Error(`Failed to get work item for run ${runId}: HTTP ${status}`);
+    }
+    return body;
+  }
+
+  async recordRunDeliveredContext(runId: string, payload: DeliveredContextPayload): Promise<RunEvidenceSnapshot> {
+    const { status, body } = await this.request<RunEvidenceSnapshot>(
+      'POST',
+      `/v1/runs/${runId}/delivered-context`,
+      payload,
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to record delivered context for run ${runId}: HTTP ${status}`,
+      );
     }
     return body;
   }

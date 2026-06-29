@@ -1,8 +1,13 @@
+import { createHash } from 'node:crypto';
+import type pg from 'pg';
 import type {
   ContextEvidence,
   Db,
   RunContextEvidenceSnapshot,
 } from './types.js';
+import { ConflictError, NotFoundError } from './errors.js';
+import { contextBudgetFromAgentProfile } from './contextScoring.js';
+import { withTransaction } from './db.js';
 
 type RunContextEvidenceSnapshotRow = {
   id: string;
@@ -13,6 +18,11 @@ type RunContextEvidenceSnapshotRow = {
   evidence: unknown;
   documentation: unknown;
   metadata: Record<string, unknown>;
+  rendered_context: string | null;
+  rendered_context_hash: string | null;
+  rendered_context_bytes: number | null;
+  rendered_context_tokens_estimate: number | null;
+  rendered_context_recorded_at: Date | null;
   created_at: Date;
 };
 
@@ -40,8 +50,22 @@ function rowToSnapshot(row: RunContextEvidenceSnapshotRow): RunContextEvidenceSn
     evidence: evidenceArray(row.evidence),
     documentation: documentationArray(row.documentation),
     metadata: row.metadata ?? {},
+    renderedContext: row.rendered_context,
+    renderedContextHash: row.rendered_context_hash,
+    renderedContextBytes: row.rendered_context_bytes,
+    renderedContextTokensEstimate: row.rendered_context_tokens_estimate,
+    renderedContextRecordedAt: row.rendered_context_recorded_at,
     createdAt: row.created_at,
   };
+}
+
+function sha256(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function estimateTokens(value: string, charsPerToken: number): number {
+  if (value.length === 0) return 0;
+  return Math.ceil(value.length / Math.max(charsPerToken, 1));
 }
 
 export async function createRunContextEvidenceSnapshot(
@@ -104,4 +128,80 @@ export async function listRunContextEvidenceSnapshots(
     [input.projectId, limit]
   );
   return res.rows.map(rowToSnapshot);
+}
+
+async function doRecordRunDeliveredContext(
+  tx: pg.PoolClient,
+  input: {
+    runId: string;
+    worker: string;
+    renderedContext: string;
+  }
+): Promise<RunContextEvidenceSnapshot> {
+  const runRes = await tx.query<{
+    status: string;
+    worker: string | null;
+    agent_profile_snapshot: unknown;
+  }>(
+    'SELECT status, worker, agent_profile_snapshot FROM runs WHERE id = $1',
+    [input.runId]
+  );
+  if (runRes.rows.length === 0) throw new NotFoundError(`Run '${input.runId}' not found`);
+
+  const run = runRes.rows[0]!;
+  if (run.status !== 'running') {
+    throw new ConflictError(`Run '${input.runId}' is not running (current: ${run.status})`);
+  }
+  if (run.worker !== input.worker) {
+    throw new ConflictError(`Run '${input.runId}' is owned by worker '${run.worker ?? 'unknown'}'`);
+  }
+
+  const renderedContextHash = sha256(input.renderedContext);
+  const renderedContextBytes = Buffer.byteLength(input.renderedContext, 'utf8');
+  const { charsPerToken } = contextBudgetFromAgentProfile(run.agent_profile_snapshot);
+  const renderedContextTokensEstimate = estimateTokens(input.renderedContext, charsPerToken);
+  const existing = await tx.query<RunContextEvidenceSnapshotRow>(
+    'SELECT * FROM run_context_evidence_snapshots WHERE run_id = $1',
+    [input.runId]
+  );
+  if (!existing.rows[0]) throw new NotFoundError(`Run evidence snapshot '${input.runId}' was not prepared`);
+  if (existing.rows[0].rendered_context_hash) {
+    if (existing.rows[0].rendered_context_hash === renderedContextHash) {
+      return rowToSnapshot(existing.rows[0]);
+    }
+    throw new ConflictError(`Delivered context for run '${input.runId}' was already recorded`);
+  }
+
+  const res = await tx.query<RunContextEvidenceSnapshotRow>(
+    `UPDATE run_context_evidence_snapshots
+     SET rendered_context = $2,
+         rendered_context_hash = $3,
+         rendered_context_bytes = $4,
+         rendered_context_tokens_estimate = $5,
+         rendered_context_recorded_at = now()
+     WHERE run_id = $1
+     RETURNING *`,
+    [
+      input.runId,
+      input.renderedContext,
+      renderedContextHash,
+      renderedContextBytes,
+      renderedContextTokensEstimate,
+    ]
+  );
+  return rowToSnapshot(res.rows[0]!);
+}
+
+export async function recordRunDeliveredContext(
+  db: Db,
+  input: {
+    runId: string;
+    worker: string;
+    renderedContext: string;
+  }
+): Promise<RunContextEvidenceSnapshot> {
+  if ('totalCount' in db) {
+    return withTransaction(db as pg.Pool, (tx) => doRecordRunDeliveredContext(tx, input));
+  }
+  return doRecordRunDeliveredContext(db as pg.PoolClient, input);
 }

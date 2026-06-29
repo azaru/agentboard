@@ -17,6 +17,7 @@ export type {
   ContextEvidence,
   ContextResponse,
   DesignDecision,
+  DeliveredContextPayload,
   DocumentationDocument,
   DocumentationEvidence,
   DocumentationSyncIssue,

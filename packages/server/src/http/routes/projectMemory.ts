@@ -24,6 +24,10 @@ function evidenceSummary(snapshot: RunContextEvidenceSnapshot) {
     evidenceCount: snapshot.evidence.length,
     documentationCount: snapshot.documentation.length,
     metadata: snapshot.metadata,
+    renderedContextHash: snapshot.renderedContextHash,
+    renderedContextBytes: snapshot.renderedContextBytes,
+    renderedContextTokensEstimate: snapshot.renderedContextTokensEstimate,
+    renderedContextRecordedAt: snapshot.renderedContextRecordedAt,
     createdAt: snapshot.createdAt,
   };
 }

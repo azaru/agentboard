@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   attachContext: vi.fn(),
   getRunContextEvidenceSnapshot: vi.fn(),
   createRunContextEvidenceSnapshot: vi.fn(),
+  recordRunRenderedContext: vi.fn(),
   loadStableContextSourceState: vi.fn(),
   stableContextHash: vi.fn(),
   contextSourcesForWorkflow: vi.fn(),
@@ -56,6 +57,7 @@ vi.mock('../comments.js', () => ({
 vi.mock('../runContextEvidenceSnapshots.js', () => ({
   createRunContextEvidenceSnapshot: mocks.createRunContextEvidenceSnapshot,
   getRunContextEvidenceSnapshot: mocks.getRunContextEvidenceSnapshot,
+  recordRunRenderedContext: mocks.recordRunRenderedContext,
 }));
 
 vi.mock('../runContextStableHash.js', () => ({

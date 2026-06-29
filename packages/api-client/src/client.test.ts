@@ -275,6 +275,45 @@ describe('AgentBoardApiClient task queue contract', () => {
     });
   });
 
+  it('records delivered run context through the run endpoint', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse(200, {
+        id: 'snapshot-1',
+        projectId: 'project-1',
+        runId: 'run-1',
+        taskId: 'task-1',
+        sourceKeys: [],
+        evidence: [],
+        documentation: [],
+        metadata: {},
+        renderedContext: '# Context\nExact payload',
+        renderedContextHash: 'abc123',
+        renderedContextBytes: 23,
+        renderedContextTokensEstimate: 6,
+        renderedContextRecordedAt: '2026-06-29T10:00:00.000Z',
+        createdAt: '2026-06-29T09:59:00.000Z',
+      }),
+    );
+    const client = new AgentBoardApiClient('http://agentboard.test', 'test-token');
+
+    const snapshot = await client.recordRunDeliveredContext('run-1', {
+      worker: 'worker-1',
+      renderedContext: '# Context\nExact payload',
+    });
+
+    expect(snapshot.renderedContextHash).toBe('abc123');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://agentboard.test/v1/runs/run-1/delivered-context',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          worker: 'worker-1',
+          renderedContext: '# Context\nExact payload',
+        }),
+      }),
+    );
+  });
+
   it('reports attended task verification with project scope', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       jsonResponse(200, { ok: true }),

@@ -352,12 +352,16 @@ export async function executeRun(
     const contextMdContent = contextMdLines.join('\n\n');
     contextMdPath = join(worktreeDir, '.agentboard', 'context.md');
     writeFileSync(contextMdPath, contextMdContent, 'utf8');
+    await api.recordRunDeliveredContext(runId, {
+      worker: config.worker,
+      renderedContext: contextMdContent,
+    });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     await api.finishRun(runId, {
       worker: config.worker,
       status: 'failed',
-      error: `context fetch failed: ${msg}`,
+      error: `context preparation failed: ${msg}`,
     });
     await cleanupWorktree(selectedRepo, worktreeDir);
     await releaseRunTask(api, { projectId, taskKey, worker: config.worker });

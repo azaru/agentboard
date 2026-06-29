@@ -275,6 +275,7 @@ export {
   getRunById,
   getRunWorkItem,
   listRunItems,
+  recordRunDeliveredContextWork,
   startRunWork,
   type RunListInput,
   type RunWorkItem,
@@ -490,6 +491,7 @@ export {
   createRunContextEvidenceSnapshot,
   getRunContextEvidenceSnapshot,
   listRunContextEvidenceSnapshots,
+  recordRunDeliveredContext,
   type RunDocumentationEvidence,
 } from './runContextEvidenceSnapshots.js';
 

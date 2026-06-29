@@ -420,6 +420,11 @@ export interface RunContextEvidenceSnapshot {
     content: string;
   }>;
   metadata: Record<string, unknown>;
+  renderedContext: string | null;
+  renderedContextHash: string | null;
+  renderedContextBytes: number | null;
+  renderedContextTokensEstimate: number | null;
+  renderedContextRecordedAt: Date | null;
   createdAt: Date;
 }
 

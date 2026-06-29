@@ -8,6 +8,7 @@ import { createPendingRun, finishRun, getRun, listRuns, startRun } from '../runs
 import {
   createRunContextEvidenceSnapshot,
   getRunContextEvidenceSnapshot,
+  recordRunDeliveredContext,
 } from '../runContextEvidenceSnapshots.js';
 import {
   loadStableContextSourceState,
@@ -29,6 +30,7 @@ import type {
   ContextEvidence,
   Db,
   Run,
+  RunContextEvidenceSnapshot,
   RunVerificationResult,
   RunStatus,
   Task,
@@ -113,6 +115,13 @@ export async function startRunWork(
   input: { runId: string; worker: string },
 ): Promise<Run> {
   return startRun(db, input.runId, input.worker);
+}
+
+export async function recordRunDeliveredContextWork(
+  db: Db,
+  input: { runId: string; worker: string; renderedContext: string },
+): Promise<RunContextEvidenceSnapshot> {
+  return recordRunDeliveredContext(db, input);
 }
 
 export async function getRunWorkItem(

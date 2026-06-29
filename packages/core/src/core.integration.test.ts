@@ -14,6 +14,7 @@ import { createPool, migrate, parseConfig,
   listProjectOutboxIssues, retryProjectOutboxIssue,
   createProjectWithIntegrations,
   finishRunWorkItem, getRunContextEvidenceSnapshot, getRunWorkItem, listEvents, listWorkflowActionRuns,
+  recordRunDeliveredContext,
   createDesignDecision, getDesignDecision, listDesignDecisions, updateDesignDecision,
   ConflictError, InvalidTransitionError, NotFoundError, ValidationError } from './index.js';
 import type pg from 'pg';
@@ -72,6 +73,7 @@ states:
     'repair-trigger-project',
     'decision-gate-project',
     'semantic-memory-project',
+    'delivered-context-project',
   ];
 
   beforeEach(async () => {
@@ -1485,6 +1487,45 @@ ${actions}
       resumeFrom: run!.id,
       reason: 'stable_context_changed',
     });
+  });
+
+  it('records the exact delivered context on the run evidence snapshot', async () => {
+    const project = await createProject(pool, {
+      name: 'delivered-context-project',
+      config: parseConfig(WORKFLOW_YAML).config!,
+    });
+    const task = await createTaskForProject(pool, project.id, {
+      title: 'Persist delivered context',
+      description: 'Need the exact rendered context for audit.',
+      actor: 'tester',
+    });
+    const run = await createRun(pool, { projectId: project.id, taskKey: task.key, workflow: 'implement' });
+    expect(run).not.toBeNull();
+
+    await getRunWorkItem(pool, {
+      runId: run!.id,
+      taskKey: task.key,
+      projectId: project.id,
+      actor: 'tester',
+      contextAdapters: [],
+    });
+    await startRun(pool, run!.id, 'worker-1');
+
+    const renderedContext = '# Context\nExact payload for worker';
+    const snapshot = await recordRunDeliveredContext(pool, {
+      runId: run!.id,
+      worker: 'worker-1',
+      renderedContext,
+    });
+
+    expect(snapshot.renderedContext).toBe(renderedContext);
+    expect(snapshot.renderedContextHash).toHaveLength(64);
+    expect(snapshot.renderedContextBytes).toBe(Buffer.byteLength(renderedContext, 'utf8'));
+    expect(snapshot.renderedContextTokensEstimate).toBeGreaterThan(0);
+    expect(snapshot.renderedContextRecordedAt).not.toBeNull();
+
+    const persisted = await getRunContextEvidenceSnapshot(pool, run!.id);
+    expect(persisted?.renderedContext).toBe(renderedContext);
   });
 
   // ---- releaseProjectTask ownership: non-owner cannot release another worker's lease ----
