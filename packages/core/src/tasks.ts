@@ -32,6 +32,30 @@ export interface ProjectTaskRef {
   taskKey: string;
 }
 
+export interface TransitionPrincipal {
+  name: string;
+  role?: string;
+}
+
+type TransitionActor = string | TransitionPrincipal;
+
+function normalizeTransitionPrincipal(actor: TransitionActor): TransitionPrincipal {
+  return typeof actor === 'string' ? { name: actor } : actor;
+}
+
+function isAutomationPrincipal(principal: TransitionPrincipal): boolean {
+  const role = principal.role?.trim().toLowerCase();
+  const name = principal.name.trim().toLowerCase();
+  return role === 'adapter' ||
+    name === '' ||
+    name === 'system' ||
+    name === 'runner' ||
+    name.startsWith('worker') ||
+    name.startsWith('runner-') ||
+    name.endsWith('-adapter') ||
+    name.endsWith('-worker');
+}
+
 function rowToTask(row: TaskRow): Task {
   return {
     id: row.id,
@@ -406,12 +430,89 @@ async function evaluatePolicyGatesForTransition(
   };
 }
 
+async function checkedChecklistItems(
+  tx: pg.PoolClient,
+  taskId: string,
+): Promise<Set<string>> {
+  const res = await tx.query<{ item: string }>(
+    `SELECT DISTINCT payload->>'item' AS item
+     FROM events
+     WHERE task_id = $1
+       AND type = 'checklist.item_checked'
+       AND payload->>'item' IS NOT NULL`,
+    [taskId],
+  );
+  return new Set(res.rows.map(row => row.item));
+}
+
+async function evaluateExitRequirementsForTransition(
+  tx: pg.PoolClient,
+  input: {
+    config: WorkflowConfig;
+    task: Task;
+    from: string;
+    to: string;
+    principal: TransitionPrincipal;
+  },
+): Promise<DecisionGateBlock | null> {
+  const requirement = input.config.states[input.from]?.exit?.requires;
+  if (requirement === undefined) return null;
+
+  let allowed = true;
+  let reason: string | null = null;
+  let evidence: Record<string, unknown> = {};
+
+  if (requirement === 'human_approve') {
+    allowed = !isAutomationPrincipal(input.principal);
+    if (!allowed) reason = 'human_approval_required';
+    evidence = {
+      requirement: 'human_approve',
+      principal: input.principal,
+    };
+  } else {
+    const requiredItems = requirement.checklist;
+    const checked = await checkedChecklistItems(tx, input.task.id);
+    const missingItems = requiredItems.filter(item => !checked.has(item));
+    allowed = missingItems.length === 0;
+    if (!allowed) reason = 'checklist_incomplete';
+    evidence = {
+      requirement: 'checklist',
+      requiredItems,
+      checkedItems: [...checked],
+      missingItems,
+      principal: input.principal,
+    };
+  }
+
+  await appendEvent(tx, {
+    type: allowed ? 'exit.requirement_allowed' : 'exit.requirement_blocked',
+    projectId: input.task.projectId,
+    taskId: input.task.id,
+    actor: input.principal.name,
+    payload: {
+      from: input.from,
+      to: input.to,
+      reason,
+      ...evidence,
+    },
+  });
+
+  if (allowed) return null;
+  return {
+    blocked: true,
+    error: new InvalidTransitionError(
+      `Transition from '${input.from}' to '${input.to}' blocked by exit requirement: ${reason}`
+    ),
+  };
+}
+
 async function doMoveTask(
   tx: pg.PoolClient,
   lookup: ProjectTaskRef,
   to: string,
-  actor: string
+  actor: TransitionActor
 ): Promise<Task | DecisionGateBlock> {
+  const principal = normalizeTransitionPrincipal(actor);
   const taskRow = await queryProjectTaskRow(tx, lookup, 'FOR UPDATE');
   if (!taskRow) throw new NotFoundError(taskNotFoundMessage(lookup));
   const task = rowToTask(taskRow);
@@ -430,11 +531,19 @@ async function doMoveTask(
   }
 
   const from = task.state;
+  const exitRequirementBlock = await evaluateExitRequirementsForTransition(tx, {
+    config,
+    task,
+    from,
+    to,
+    principal,
+  });
+  if (exitRequirementBlock) return exitRequirementBlock;
   const decisionGateBlock = await evaluateDecisionChecksForExit(tx, {
     task,
     from,
     to,
-    actor,
+    actor: principal.name,
     actions: decisionCheckActionsForExit(config, from),
   });
   if (decisionGateBlock) return decisionGateBlock;
@@ -443,7 +552,7 @@ async function doMoveTask(
     task,
     from,
     to,
-    actor,
+    actor: principal.name,
   });
   if (policyGateBlock) return policyGateBlock;
 
@@ -457,7 +566,7 @@ async function doMoveTask(
     type: 'task.state_changed',
     projectId: task.projectId,
     taskId: task.id,
-    actor,
+    actor: principal.name,
     payload: { from, to },
   });
 
@@ -472,7 +581,7 @@ export async function moveProjectTask(
   projectIdOrSlug: string,
   key: string,
   to: string,
-  actor: string
+  actor: TransitionActor
 ): Promise<Task> {
   const moveInTransaction = async (tx: pg.PoolClient): Promise<Task | DecisionGateBlock> => {
     const project = await getProject(tx, projectIdOrSlug);
@@ -487,6 +596,29 @@ export async function moveProjectTask(
   }
   if ('blocked' in result) throw result.error;
   return result;
+}
+
+export async function checkProjectTaskChecklistItem(
+  db: Db,
+  lookup: ProjectTaskRef,
+  item: string,
+  actor: TransitionActor,
+): Promise<void> {
+  const principal = normalizeTransitionPrincipal(actor);
+  const trimmedItem = item.trim();
+  if (!trimmedItem) throw new ValidationError('checklist item is required', ['checklist item is required']);
+  const task = await getProjectTask(db, lookup);
+  if (!task) throw new NotFoundError(taskNotFoundMessage(lookup));
+  await appendEvent(db, {
+    type: 'checklist.item_checked',
+    projectId: task.projectId,
+    taskId: task.id,
+    actor: principal.name,
+    payload: {
+      item: trimmedItem,
+      principal,
+    },
+  });
 }
 
 export async function claimProjectTask(
@@ -637,9 +769,10 @@ export async function releaseProjectTask(
 async function doCompleteTask(
   tx: pg.PoolClient,
   lookup: ProjectTaskRef,
-  actor: string,
+  actor: TransitionActor,
   output?: unknown
 ): Promise<Task> {
+  const principal = normalizeTransitionPrincipal(actor);
   const taskRow = await queryProjectTaskRow(tx, lookup, 'FOR UPDATE');
   if (!taskRow) throw new NotFoundError(taskNotFoundMessage(lookup));
   const { id: taskId, project_id: projectId } = taskRow;
@@ -661,11 +794,19 @@ async function doCompleteTask(
     throw new InvalidTransitionError(`State '${doneState}' is not declared in project config`);
   }
 
+  const exitRequirementBlock = await evaluateExitRequirementsForTransition(tx, {
+    config,
+    task: taskBeforeComplete,
+    from,
+    to: doneState,
+    principal,
+  });
+  if (exitRequirementBlock) throw exitRequirementBlock.error;
   const decisionGateBlock = await evaluateDecisionChecksForExit(tx, {
     task: taskBeforeComplete,
     from,
     to: doneState,
-    actor,
+    actor: principal.name,
     actions: decisionCheckActionsForExit(config, from),
   });
   if (decisionGateBlock) throw decisionGateBlock.error;
@@ -674,7 +815,7 @@ async function doCompleteTask(
     task: taskBeforeComplete,
     from,
     to: doneState,
-    actor,
+    actor: principal.name,
   });
   if (policyGateBlock) throw policyGateBlock.error;
 
@@ -691,7 +832,7 @@ async function doCompleteTask(
     type: 'task.state_changed',
     projectId,
     taskId,
-    actor,
+    actor: principal.name,
     payload: { from, to: doneState, output },
   });
 
@@ -703,7 +844,7 @@ async function doCompleteTask(
 export async function completeProjectTask(
   db: Db,
   lookup: ProjectTaskRef,
-  actor: string,
+  actor: TransitionActor,
   output?: unknown
 ): Promise<Task> {
   if ('totalCount' in db) {

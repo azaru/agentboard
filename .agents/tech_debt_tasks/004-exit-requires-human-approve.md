@@ -1,5 +1,19 @@
 # 004 - Enforcement real de `exit.requires: human_approve`  [P1, depende de C1/001]
 
+Estado: resuelta.
+
+Evidencia:
+- `doMoveTask` y `completeProjectTask` llaman `evaluateExitRequirementsForTransition`
+  antes de mutar `tasks.state`.
+- `human_approve` decide por `TransitionPrincipal { name, role }`; HTTP propaga
+  `getAuth(req)` y no usa `actor`/`source` del body.
+- Adapters e identidades automatizadas quedan bloqueadas y emiten
+  `exit.requirement_blocked`; aprobaciones validas emiten `exit.requirement_allowed`.
+- Checklist dejo de ser decorativo: se proyecta desde `checklist.item_checked` y
+  hay ruta/CLI/API client para marcar items.
+- Tests ejecutados: `npx tsc -p tsconfig.json --noEmit`,
+  `npx vitest run packages/core/src/tasks.test.ts packages/api-client/src/client.test.ts packages/cli/src/commands/attended-json.test.ts`.
+
 ## Problema
 
 El workflow modela `exit.requires: human_approve`, pero `doMoveTask` (`tasks.ts:409`)
@@ -58,4 +72,3 @@ autenticada.
 - `exit.requires` deja de ser decorativo.
 - Un adapter/worker automatizado no puede cruzar un gate `human_approve`.
 - Los eventos de audit explican quien (principal) aprobo y por que.
-</content>

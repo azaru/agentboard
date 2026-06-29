@@ -9,14 +9,6 @@ concreto y al riesgo de producto.
 numero de entrada == numero de plan en `.agents/tech_debt_tasks/NNN-*.md`. La
 banda Pn y las dependencias estan en cada titulo y en `## Bandas de prioridad`.
 
-## 004 — Enforcement real de `exit.requires: human_approve`  · P1 · depende de 001
-
-`doMoveTask` (`tasks.ts:409`) valida transiciones, decision.check y policy gates,
-pero NUNCA lee `state.exit.requires`. El checklist el template lo marca "advisory".
-- Riesgo: un worker/adapter con permiso de move avanza estados que parecen exigir
-  aprobacion humana. Agravado por 001.
-- Plan: `tech_debt_tasks/004-exit-requires-human-approve.md`.
-
 ## 005 — Correlacion de comentarios que reanudan clarify  · P2 (005a) / P4 (005b)
 
 `onCommentAdded` (`policy.ts:84`) resume si el ultimo run esta `waiting_on_human`,
@@ -89,9 +81,6 @@ front/back/infra a la vez sin worktrees mutables de todos.
 ## Bandas de prioridad
 
 ```text
-P1  Integridad de governance = el wedge regulado
-    004  exit.requires real, atado a RBAC            (depende de 001)
-
 P2  Loop de clarify correcto (rebanadas baratas, sin tablas)
     005a politica de autor + anti-concurrencia
     006a reordenar context.md + reuse de snapshot
@@ -140,6 +129,15 @@ antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
   self-reported. Ver `packages/runner/src/attestation.ts`,
   `packages/server/src/http/verificationAttestation.ts`,
   `packages/core/src/policyGates.ts` y `.agents/decisions.md`.
+- ~~Enforcement real de `exit.requires: human_approve`~~ - resuelto.
+  `doMoveTask` y `completeProjectTask` evaluan `exit.requires` antes del `UPDATE`
+  transaccional. `human_approve` usa principal autenticado (`name`, `role`) y
+  bloquea adapters/identidades automatizadas; checklist se proyecta desde eventos
+  `checklist.item_checked` y exige todos los items requeridos. Las rutas HTTP
+  pasan el principal real y exponen `POST /v1/projects/:id/tasks/:key/checklist/items`;
+  CLI y api-client tienen wrapper. Ver `packages/core/src/tasks.ts`,
+  `packages/server/src/http/routes/projectTasks.ts` y
+  `packages/cli/src/commands/checklist.ts`.
 - ~~El outbox tiene dead-letters invisibles~~ - resuelto. Los tres outboxes
   comparten `MAX_OUTBOX_ATTEMPTS` (`core/src/outboxIssues.ts`); los dead-letters se
   exponen via `GET /v1/projects/:id/outbox-issues` y se reintentan con

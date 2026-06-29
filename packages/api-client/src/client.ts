@@ -469,6 +469,25 @@ export class AgentBoardApiClient {
     return body;
   }
 
+  async checkProjectTaskChecklistItem(
+    projectIdOrSlug: string,
+    taskKey: string,
+    item: string,
+  ): Promise<void> {
+    const { status, body } = await this.request<{ ok: boolean }>(
+      'POST',
+      `${projectTaskPath(projectIdOrSlug, taskKey)}/checklist/items`,
+      { item },
+    );
+    if (status !== 200) {
+      throwApiResponseError(
+        status,
+        body,
+        `Failed to check checklist item for task ${taskKey} in project ${projectIdOrSlug}: HTTP ${status}`,
+      );
+    }
+  }
+
   async claimProjectTask(
     projectIdOrSlug: string,
     taskKey: string,

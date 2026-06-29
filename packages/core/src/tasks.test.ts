@@ -128,6 +128,231 @@ describe('claimProjectTask', () => {
 });
 
 describe('moveProjectTask policy gates', () => {
+  it('blocks automated principals from leaving a human_approve state', async () => {
+    const now = new Date('2026-06-22T10:00:00Z');
+    const config = {
+      name: 'exit-test',
+      initialState: 'review',
+      doneState: 'done',
+      states: {
+        review: { exit: { requires: 'human_approve' as const, to: 'done' } },
+        done: {},
+      },
+    };
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [projectRow({ config, updated_at: now, created_at: now })] })
+      .mockResolvedValueOnce({ rows: [taskRow({ state: 'review', created_at: now, updated_at: now })] })
+      .mockResolvedValueOnce({ rows: [{ config }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'event-1',
+          occurred_at: now,
+          type: 'exit.requirement_blocked',
+          project_id: 'project-id',
+          task_id: 'task-id',
+          run_id: null,
+          actor: 'github-prs-adapter',
+          payload: { reason: 'human_approval_required' },
+        }],
+      });
+    const db = { query } as unknown as Db;
+
+    await expect(
+      moveProjectTask(db, 'project-id', 'AB-1', 'done', { name: 'github-prs-adapter', role: 'adapter' })
+    ).rejects.toThrow('blocked by exit requirement');
+
+    expect(query.mock.calls.some(call => String(call[0]).includes('UPDATE tasks SET state'))).toBe(false);
+    expect(query.mock.calls[3]?.[1]?.[0]).toBe('exit.requirement_blocked');
+    expect(JSON.parse(String(query.mock.calls[3]?.[1]?.[5]))).toMatchObject({
+      from: 'review',
+      to: 'done',
+      reason: 'human_approval_required',
+      requirement: 'human_approve',
+      principal: { name: 'github-prs-adapter', role: 'adapter' },
+    });
+  });
+
+  it('allows human principals to leave a human_approve state', async () => {
+    const now = new Date('2026-06-22T10:00:00Z');
+    const config = {
+      name: 'exit-test',
+      initialState: 'review',
+      doneState: 'done',
+      states: {
+        review: { exit: { requires: 'human_approve' as const, to: 'done' } },
+        done: {},
+      },
+    };
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [projectRow({ config, updated_at: now, created_at: now })] })
+      .mockResolvedValueOnce({ rows: [taskRow({ state: 'review', created_at: now, updated_at: now })] })
+      .mockResolvedValueOnce({ rows: [{ config }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'event-1',
+          occurred_at: now,
+          type: 'exit.requirement_allowed',
+          project_id: 'project-id',
+          task_id: 'task-id',
+          run_id: null,
+          actor: 'alice',
+          payload: { requirement: 'human_approve' },
+        }],
+      })
+      .mockResolvedValueOnce({ rows: [taskRow({ state: 'done', created_at: now, updated_at: now })] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'event-2',
+          occurred_at: now,
+          type: 'task.state_changed',
+          project_id: 'project-id',
+          task_id: 'task-id',
+          run_id: null,
+          actor: 'alice',
+          payload: { from: 'review', to: 'done' },
+        }],
+      })
+      .mockResolvedValueOnce({ rows: [] });
+    const db = { query } as unknown as Db;
+
+    const moved = await moveProjectTask(db, 'project-id', 'AB-1', 'done', { name: 'alice', role: 'admin' });
+
+    expect(moved.state).toBe('done');
+    expect(query.mock.calls[3]?.[1]?.[0]).toBe('exit.requirement_allowed');
+    expect(query.mock.calls.some(call => String(call[0]).includes('UPDATE tasks SET state'))).toBe(true);
+  });
+
+  it('blocks leaving a checklist state when required items are missing', async () => {
+    const now = new Date('2026-06-22T10:00:00Z');
+    const config = {
+      name: 'exit-test',
+      initialState: 'review',
+      doneState: 'done',
+      states: {
+        review: { exit: { requires: { checklist: ['qa', 'docs'] }, to: 'done' } },
+        done: {},
+      },
+    };
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [projectRow({ config, updated_at: now, created_at: now })] })
+      .mockResolvedValueOnce({ rows: [taskRow({ state: 'review', created_at: now, updated_at: now })] })
+      .mockResolvedValueOnce({ rows: [{ config }] })
+      .mockResolvedValueOnce({ rows: [{ item: 'qa' }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'event-1',
+          occurred_at: now,
+          type: 'exit.requirement_blocked',
+          project_id: 'project-id',
+          task_id: 'task-id',
+          run_id: null,
+          actor: 'alice',
+          payload: { reason: 'checklist_incomplete' },
+        }],
+      });
+    const db = { query } as unknown as Db;
+
+    await expect(
+      moveProjectTask(db, 'project-id', 'AB-1', 'done', { name: 'alice', role: 'admin' })
+    ).rejects.toThrow('checklist_incomplete');
+
+    expect(query.mock.calls.some(call => String(call[0]).includes('UPDATE tasks SET state'))).toBe(false);
+    expect(JSON.parse(String(query.mock.calls[4]?.[1]?.[5]))).toMatchObject({
+      requirement: 'checklist',
+      requiredItems: ['qa', 'docs'],
+      checkedItems: ['qa'],
+      missingItems: ['docs'],
+    });
+  });
+
+  it('allows leaving a checklist state when all required items are checked', async () => {
+    const now = new Date('2026-06-22T10:00:00Z');
+    const config = {
+      name: 'exit-test',
+      initialState: 'review',
+      doneState: 'done',
+      states: {
+        review: { exit: { requires: { checklist: ['qa', 'docs'] }, to: 'done' } },
+        done: {},
+      },
+    };
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [projectRow({ config, updated_at: now, created_at: now })] })
+      .mockResolvedValueOnce({ rows: [taskRow({ state: 'review', created_at: now, updated_at: now })] })
+      .mockResolvedValueOnce({ rows: [{ config }] })
+      .mockResolvedValueOnce({ rows: [{ item: 'qa' }, { item: 'docs' }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'event-1',
+          occurred_at: now,
+          type: 'exit.requirement_allowed',
+          project_id: 'project-id',
+          task_id: 'task-id',
+          run_id: null,
+          actor: 'alice',
+          payload: { requirement: 'checklist' },
+        }],
+      })
+      .mockResolvedValueOnce({ rows: [taskRow({ state: 'done', created_at: now, updated_at: now })] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'event-2',
+          occurred_at: now,
+          type: 'task.state_changed',
+          project_id: 'project-id',
+          task_id: 'task-id',
+          run_id: null,
+          actor: 'alice',
+          payload: { from: 'review', to: 'done' },
+        }],
+      })
+      .mockResolvedValueOnce({ rows: [] });
+    const db = { query } as unknown as Db;
+
+    const moved = await moveProjectTask(db, 'project-id', 'AB-1', 'done', { name: 'alice', role: 'admin' });
+
+    expect(moved.state).toBe('done');
+    expect(JSON.parse(String(query.mock.calls[4]?.[1]?.[5]))).toMatchObject({
+      requirement: 'checklist',
+      missingItems: [],
+    });
+  });
+
+  it('blocks completeProjectTask from crossing a human_approve state for automation', async () => {
+    const now = new Date('2026-06-22T10:00:00Z');
+    const config = {
+      name: 'exit-test',
+      initialState: 'review',
+      doneState: 'done',
+      states: {
+        review: { exit: { requires: 'human_approve' as const, to: 'done' } },
+        done: {},
+      },
+    };
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [taskRow({ state: 'review', created_at: now, updated_at: now })] })
+      .mockResolvedValueOnce({ rows: [{ config }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'event-1',
+          occurred_at: now,
+          type: 'exit.requirement_blocked',
+          project_id: 'project-id',
+          task_id: 'task-id',
+          run_id: null,
+          actor: 'runner-1',
+          payload: { reason: 'human_approval_required' },
+        }],
+      });
+    const db = { query } as unknown as Db;
+
+    await expect(
+      completeProjectTask(db, { projectId: 'project-id', taskKey: 'AB-1' }, { name: 'runner-1', role: 'worker' })
+    ).rejects.toThrow('human_approval_required');
+
+    expect(query.mock.calls.some(call => String(call[0]).includes('UPDATE tasks'))).toBe(false);
+  });
+
   it('blocks transition to done before updating state when verify is missing', async () => {
     const now = new Date('2026-06-22T10:00:00Z');
     const config = {

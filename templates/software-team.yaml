@@ -54,7 +54,7 @@ done_state: done
 #   exit.requires           — gate before a task may leave this state.
 #                             human_approve: a human explicitly calls `agentboard move`.
 #                             checklist: [item, …]: named checklist items must be
-#                             checked off (stored and shown; advisory in MVP).
+#                             checked off before the task may leave the state.
 #
 #   on_enter.actions        — domain actions evaluated by core. `decision.check`
 #                             defaults to `mode: warn`; set `mode: block` with

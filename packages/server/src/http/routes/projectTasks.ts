@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import {
   claimNextTaskInProject,
+  checkProjectTaskChecklistItem,
   createProjectTask,
   getProject,
   listProjectTaskItems,
@@ -127,10 +128,33 @@ export function registerProjectTaskRoutes(
     const project = await getProject(pool, id);
     if (!project) return err(reply, 404, 'not_found', `Project '${id}' not found`);
     if (!requireProjectAccess(getAuth(req), project.id, reply)) return;
-    const actor = getAuth(req).name;
+    const authInfo = getAuth(req);
+    const actor = { name: authInfo.name, role: authInfo.role };
     try {
       const task = await moveTaskInProject(pool, { projectId: project.id, taskKey: key, to: b.to, actor });
       return toProjectTaskDto(project, task);
+    } catch (e) {
+      return mapError(e, reply);
+    }
+  });
+
+  app.post('/v1/projects/:id/tasks/:key/checklist/items', { preHandler: auth('projects:tasks:checklist:check') }, async (req, reply) => {
+    const { id, key } = req.params as { id: string; key: string };
+    const b = req.body as { item?: unknown };
+    if (typeof b?.item !== 'string' || !b.item.trim()) {
+      return err(reply, 400, 'bad_request', 'item is required');
+    }
+    const project = await requireProjectRouteAccess(id, req, reply);
+    if (!project) return;
+    const authInfo = getAuth(req);
+    try {
+      await checkProjectTaskChecklistItem(
+        pool,
+        { projectId: project.id, taskKey: key },
+        b.item,
+        { name: authInfo.name, role: authInfo.role },
+      );
+      return reply.code(200).send({ ok: true });
     } catch (e) {
       return mapError(e, reply);
     }
@@ -157,7 +181,15 @@ export function registerProjectTaskRoutes(
     const b = req.body as { worker?: unknown; output?: unknown };
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
-    return sendCompleteTask(pool, { projectId: project.id, taskKey: key }, b, getAuth(req).name, reply, task => toProjectTaskDto(project, task));
+    const authInfo = getAuth(req);
+    return sendCompleteTask(
+      pool,
+      { projectId: project.id, taskKey: key },
+      b,
+      { name: authInfo.name, role: authInfo.role },
+      reply,
+      task => toProjectTaskDto(project, task),
+    );
   });
 
   app.post('/v1/projects/:id/tasks/:key/verification', { preHandler: auth('projects:tasks:verify') }, async (req, reply) => {

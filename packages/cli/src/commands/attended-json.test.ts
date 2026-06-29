@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../client.js';
+import { registerChecklist } from './checklist.js';
 import { registerClaim } from './claim.js';
 import { registerContext } from './context.js';
 import { registerNext } from './next.js';
@@ -79,6 +80,21 @@ describe('attended CLI JSON contract', () => {
       command: 'context',
       taskKey: 'T-3',
       docs: [{ name: 'acceptance.json', version: 2, content: '{}' }],
+    });
+  });
+
+  it('prints JSON for checklist item check', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const program = commandProgram();
+    registerChecklist(program, () => cliConfig());
+
+    await program.parseAsync(['node', 'agentboard', 'checklist', 'T-4', 'qa reviewed']);
+
+    expect(JSON.parse(String(stdout.mock.calls[0]?.[0]))).toEqual({
+      ok: true,
+      key: 'T-4',
+      item: 'qa reviewed',
     });
   });
 

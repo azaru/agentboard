@@ -19,6 +19,7 @@ import {
 import {
   claimNextProjectTask,
   claimProjectTask,
+  checkProjectTaskChecklistItem,
   completeProjectTask,
   createTaskForProject,
   getProjectTask,
@@ -26,6 +27,7 @@ import {
   moveProjectTask,
   releaseProjectTask,
   type ProjectTaskRef,
+  type TransitionPrincipal,
 } from '../tasks.js';
 import {
   createRun,
@@ -100,9 +102,16 @@ export async function getTaskContextDocs(
 
 export async function moveTaskInProject(
   db: Db,
-  input: { projectId: string; taskKey: string; to: string; actor: string },
+  input: { projectId: string; taskKey: string; to: string; actor: string | TransitionPrincipal },
 ): Promise<Task> {
   return moveProjectTask(db, input.projectId, input.taskKey, input.to, input.actor);
+}
+
+export async function checkTaskChecklistItem(
+  db: Db,
+  input: ProjectTaskRef & { item: string; actor: string | TransitionPrincipal },
+): Promise<void> {
+  return checkProjectTaskChecklistItem(db, input, input.item, input.actor);
 }
 
 export async function claimProjectTaskWork(
@@ -128,7 +137,7 @@ export async function releaseProjectTaskWork(
 
 export async function completeProjectTaskWork(
   db: Db,
-  input: ProjectTaskRef & { actor: string; output?: unknown },
+  input: ProjectTaskRef & { actor: string | TransitionPrincipal; output?: unknown },
 ): Promise<Task> {
   return completeProjectTask(db, input, input.actor, input.output);
 }

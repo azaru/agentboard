@@ -159,6 +159,7 @@ describe('AgentBoardApiClient task queue contract', () => {
         error: null,
         createdAt: '2026-06-22T00:00:00.000Z',
       }))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true }))
       .mockResolvedValueOnce(jsonResponse(200, projectTaskBody('SOFT-1', 'review')));
     const client = new AgentBoardApiClient('http://agentboard.test');
 
@@ -173,6 +174,7 @@ describe('AgentBoardApiClient task queue contract', () => {
       createdBy: 'worker-1',
     });
     await client.createProjectTaskRun('api project', 'SOFT-1', { workflow: 'clarify' });
+    await client.checkProjectTaskChecklistItem('api project', 'SOFT-1', 'qa');
     await client.releaseProjectTask('api project', 'SOFT-1', 'worker-1');
 
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
@@ -183,6 +185,7 @@ describe('AgentBoardApiClient task queue contract', () => {
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/comments',
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/context',
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/runs',
+      'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/checklist/items',
       'http://agentboard.test/v1/projects/api%20project/tasks/SOFT-1/release',
     ]);
     expect(JSON.parse(String(fetchMock.mock.calls[2]![1]?.body))).toEqual({
@@ -191,6 +194,9 @@ describe('AgentBoardApiClient task queue contract', () => {
     expect(JSON.parse(String(fetchMock.mock.calls[4]![1]?.body))).toEqual({
       author: 'worker-1',
       body: 'Looks good',
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[7]![1]?.body))).toEqual({
+      item: 'qa',
     });
   });
 

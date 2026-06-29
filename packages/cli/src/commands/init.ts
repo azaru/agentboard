@@ -58,7 +58,7 @@ done_state: done
 #   exit.requires           — gate before a task may leave this state.
 #                             human_approve: a human explicitly calls \`agentboard move\`.
 #                             checklist: [item, …]: named checklist items must be
-#                             checked off (stored and shown; advisory in MVP).
+#                             checked off before the task may leave the state.
 #
 #   on_enter.actions        — domain actions evaluated by core. \`decision.check\`
 #                             defaults to \`mode: warn\`; set \`mode: block\` with
@@ -319,6 +319,7 @@ agentboard release <KEY>
 | \`agentboard move <KEY> <state>\` | Move task to a new state |
 | \`agentboard done <KEY> [--output <json>]\` | Move task to done_state |
 | \`agentboard comment <KEY> <body...>\` | Add a comment to a task |
+| \`agentboard checklist <KEY> <item...>\` | Mark an exit checklist item as checked |
 | \`agentboard attach <KEY> <file> [--name <doc-name>]\` | Attach a context doc |
 | \`agentboard verify <KEY> [--workflow <name>]\` | Run configured verification and report the result |
 | \`agentboard run <KEY> --workflow <name> [--config <json>]\` | Manually trigger a workflow run |

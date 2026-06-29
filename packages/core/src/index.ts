@@ -142,6 +142,7 @@ export {
   getTaskByExternal,
   listProjectTasks,
   moveProjectTask,
+  checkProjectTaskChecklistItem,
   claimProjectTask,
   claimNextProjectTask,
   releaseProjectTask,
@@ -149,6 +150,7 @@ export {
   markTaskExternalDeleted,
   restoreTaskExternal,
   type ProjectTaskRef,
+  type TransitionPrincipal,
 } from './tasks.js';
 
 export {

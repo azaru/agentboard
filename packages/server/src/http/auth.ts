@@ -33,6 +33,7 @@ const ALLOWED: Record<string, Role[]> = {
   'projects:tasks:get': ['admin', 'worker', 'adapter'],
   'projects:tasks:context:get': ['admin', 'worker', 'adapter'],
   'projects:tasks:move': ['admin', 'worker', 'adapter'],
+  'projects:tasks:checklist:check': ['admin', 'worker'],
   'projects:tasks:claim': ['admin', 'worker'],
   'projects:tasks:release': ['admin', 'worker'],
   'projects:tasks:done': ['admin', 'worker'],

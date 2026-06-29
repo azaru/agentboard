@@ -14,6 +14,7 @@ import {
   type CommentMirrorJob,
   type ProjectTaskRef,
   type Task,
+  type TransitionPrincipal,
 } from '@agentboard/core';
 import { err, mapError } from '../errors.js';
 
@@ -87,7 +88,7 @@ export async function sendCompleteTask(
   pool: Pool,
   ref: ProjectTaskRef,
   body: { worker?: unknown; output?: unknown },
-  defaultActor: string,
+  defaultActor: string | TransitionPrincipal,
   reply: FastifyReply,
   presentTask: PresentTask = identityTaskPresenter,
 ) {
