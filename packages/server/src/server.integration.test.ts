@@ -6,12 +6,13 @@ import {
   createApiKey,
   publishDesignDecision,
   upsertSyncedDesignDecision,
+  shouldSkipIntegrationTests,
 } from '@agentboard/core';
 import type { Pool } from 'pg';
 
 const DB_URL = process.env['DATABASE_URL'];
 
-describe.skipIf(!DB_URL)('server integration', () => {
+describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
   let pool: Pool;
   let adminToken: string;
   let workerToken: string;

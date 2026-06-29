@@ -159,6 +159,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 51. El contexto exacto entregado al agente es evidencia de auditoria del run.
     `run_context_evidence_snapshots` sigue siendo la seleccion de evidencia estable, pero ahora tambien persiste el `.agentboard/context.md` exacto que el runner entrega al executor: `rendered_context`, hash SHA-256, bytes, estimacion de tokens y timestamp de registro. El runner lo reporta por `POST /v1/runs/:id/delivered-context` justo despues de escribir el fichero y antes de invocar el agente; si no puede registrarlo, falla el run en vez de crear una ejecucion sin traza. Este dato es run-scoped y vive en el control plane para debugging, coste y auditoria; no se espeja a Jira ni a Confluence. El prompt wrapper local del BYO executor (por ejemplo comandos que anteponen `base-prompt.md`) sigue siendo responsabilidad del runner/host, pero el contrato auditado de AgentBoard es el contexto que controla y entrega.
 
+52. Los integration tests no corren contra una base que no parezca de test.
+    Los `*.integration.test.ts` solo se ejecutan cuando `DATABASE_URL` apunta a una base cuyo nombre contiene `test`; si falta `DATABASE_URL` o apunta a una base de trabajo/dev, quedan skipped. La unica salida explicita es `AGENTBOARD_ALLOW_NON_TEST_DATABASE=1`, pensada para ejecuciones manuales conscientes. Los unit tests no dependen de Postgres. Esto evita que una ejecucion accidental con `.env` contamine proyectos/runs reales.
+
 ## Deuda Activa
 
 - (sin deuda activa)

@@ -108,6 +108,12 @@ export {
 } from './technicalScope.js';
 
 export { createPool, withTransaction } from './db.js';
+export {
+  ALLOW_NON_TEST_DATABASE_ENV,
+  extractDatabaseName,
+  isClearlyTestDatabase,
+  shouldSkipIntegrationTests,
+} from './integrationTestGuard.js';
 
 export { appendEvent, listEvents } from './events.js';
 

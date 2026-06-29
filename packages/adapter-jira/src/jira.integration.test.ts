@@ -21,6 +21,7 @@ import {
   recordExternalWorkEvent,
   resolveJiraProjectBoardMappings,
   restoreExternalWorkItem,
+  shouldSkipIntegrationTests,
   upsertExternalWorkItem,
   withTransaction,
   type Db,
@@ -63,7 +64,7 @@ function createWebhookRuntime(pool: pg.Pool, db: Db = pool): WebhookRuntime {
   };
 }
 
-describe.skipIf(!DB_URL)('jira adapter integration', () => {
+describe.skipIf(shouldSkipIntegrationTests())('jira adapter integration', () => {
   let pool: pg.Pool;
   let app: FastifyInstance;
 

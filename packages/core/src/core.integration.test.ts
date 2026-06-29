@@ -16,7 +16,8 @@ import { createPool, migrate, parseConfig,
   finishRunWorkItem, getRunContextEvidenceSnapshot, getRunWorkItem, listEvents, listWorkflowActionRuns,
   recordRunDeliveredContext,
   createDesignDecision, getDesignDecision, listDesignDecisions, updateDesignDecision,
-  ConflictError, InvalidTransitionError, NotFoundError, ValidationError } from './index.js';
+  ConflictError, InvalidTransitionError, NotFoundError, ValidationError,
+  shouldSkipIntegrationTests } from './index.js';
 import type pg from 'pg';
 import type { CapabilityAdapter, EmbeddingProvider } from './index.js';
 
@@ -26,7 +27,7 @@ const taskRef = (task: { projectId: string; key: string }) => ({
   taskKey: task.key,
 });
 
-describe.skipIf(!DB_URL)('core integration tests', () => {
+describe.skipIf(shouldSkipIntegrationTests())('core integration tests', () => {
   let pool: pg.Pool;
 
   const WORKFLOW_YAML = `
