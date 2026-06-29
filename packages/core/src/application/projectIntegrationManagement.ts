@@ -190,6 +190,7 @@ const JIRA_STATUS_TARGETS = new Map<string, string>([
   ['clarify business', 'clarify-business'],
   ['clarify tech', 'clarify-technical'],
   ['ready for dev', 'ready-to-develop'],
+  ['ready to develop', 'ready-to-develop'],
   ['selected for development', 'ready-to-develop'],
   ['in progress', 'in-progress'],
   ['review', 'review'],

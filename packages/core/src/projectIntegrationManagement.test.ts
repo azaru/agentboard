@@ -121,8 +121,8 @@ describe('project integration management use cases', () => {
     const now = new Date('2026-06-23T10:00:00Z');
     const discoverConfig = vi.fn(async () => ({
       projectKey: 'AB',
-      availableStatuses: ['Backlog', 'Clarify Business', 'In Progress', 'Review', 'Done', 'Blocked'],
-      statusOrder: ['Backlog', 'Clarify Business', 'In Progress', 'Review', 'Done', 'Blocked'],
+      availableStatuses: ['Backlog', 'Clarify Business', 'Ready to develop', 'In Progress', 'Review', 'Done', 'Blocked'],
+      statusOrder: ['Backlog', 'Clarify Business', 'Ready to develop', 'In Progress', 'Review', 'Done', 'Blocked'],
       statusMap: {},
       stateMap: {},
     }));
@@ -175,6 +175,7 @@ describe('project integration management use cases', () => {
     expect(result.config.statusMap).toEqual({
       Backlog: 'intake',
       'Clarify Business': 'clarify-business',
+      'Ready to develop': 'ready-to-develop',
       'In Progress': 'in-progress',
       Review: 'review',
       Done: 'done',
