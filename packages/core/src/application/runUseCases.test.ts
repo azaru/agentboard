@@ -109,7 +109,12 @@ vi.mock('./repairPolicy.js', () => ({
   decideRepair: mocks.decideRepair,
 }));
 
-import { finishRunWorkItem, getRunWorkItem } from './runUseCases.js';
+import {
+  buildBusinessClarifySuccessComment,
+  buildTechnicalClarifySuccessComment,
+  finishRunWorkItem,
+  getRunWorkItem,
+} from './runUseCases.js';
 
 describe('getRunWorkItem resume context reuse', () => {
   beforeEach(() => {
@@ -347,11 +352,13 @@ describe('finishRunWorkItem clarification events', () => {
       author: 'runner-1',
       body: expect.stringContaining('Clarify completed with no blocking business questions.'),
     });
-    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Onboard a local worker.');
+    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Outcome: Onboard a local worker.');
+    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Next step: Engineering can review the attached refined spec and continue with technical clarification.');
+    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Full artifacts are attached to the task.');
     expect(mocks.enqueueCommentMirrorJobsForComment).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       task: expect.objectContaining({ id: 'task-1' }),
       author: 'runner-1',
-      body: expect.stringContaining('What I inferred:'),
+      body: expect.stringContaining('Full artifacts are attached to the task.'),
     }));
     expect(result.commentMirrorJobs).toEqual([{ id: 'mirror-1', provider: 'jira' }]);
   });
@@ -383,6 +390,54 @@ describe('finishRunWorkItem clarification events', () => {
 
     expect(mocks.moveProjectTask).not.toHaveBeenCalled();
     expect(result.task.state).toBe('clarify-business');
+  });
+});
+
+describe('clarify success comment helpers', () => {
+  it('builds a concise business clarify success comment from refined-spec sections', () => {
+    const comment = buildBusinessClarifySuccessComment([
+      '# Refined Spec',
+      '',
+      '## Business Intent',
+      'Onboard a local worker without a manual setup handoff.',
+      '',
+      '## Constraints',
+      '- Keep Jira as the source of truth.',
+      '- Avoid back-and-forth after intake.',
+      '',
+      '## Open Questions',
+      'None.',
+    ].join('\n'));
+
+    expect(comment).toContain('Clarify completed with no blocking business questions.');
+    expect(comment).toContain('Outcome: Onboard a local worker without a manual setup handoff.');
+    expect(comment).toContain('Evidence: Keep Jira as the source of truth. Avoid back-and-forth after intake.');
+    expect(comment).toContain('Next step: Engineering can review the attached refined spec and continue with technical clarification.');
+    expect(comment).toContain('Full artifacts are attached to the task.');
+    expect(comment).not.toContain('Open Questions');
+  });
+
+  it('builds a concise technical clarify success comment from tech-spec sections', () => {
+    const comment = buildTechnicalClarifySuccessComment([
+      '# Tech Spec',
+      '',
+      '## Implementation Plan',
+      'Update the clarify success formatter in runUseCases and cover it with unit tests.',
+      '',
+      '## Verification',
+      '- Run the targeted vitest suite for runUseCases.',
+      '- Confirm comment mirror jobs still enqueue.',
+      '',
+      '## Risks',
+      'Low risk because the change is isolated to comment formatting.',
+    ].join('\n'));
+
+    expect(comment).toContain('Clarify completed with no blocking technical questions.');
+    expect(comment).toContain('Outcome: Update the clarify success formatter in runUseCases and cover it with unit tests.');
+    expect(comment).toContain('Evidence: Run the targeted vitest suite for runUseCases. Confirm comment mirror jobs still enqueue.');
+    expect(comment).toContain('Next step: The task is ready for engineering review and implementation planning using the attached technical artifacts.');
+    expect(comment).toContain('Full artifacts are attached to the task.');
+    expect(comment).not.toContain('##');
   });
 });
 

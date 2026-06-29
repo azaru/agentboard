@@ -69,34 +69,147 @@ function artifactContent(artifacts: AdapterArtifact[], name: string): string | n
   return artifacts.find(artifact => artifact.name === name)?.content ?? null;
 }
 
-function compactMarkdown(value: string, maxChars: number): string {
+interface MarkdownSection {
+  heading: string | null;
+  body: string;
+}
+
+function cleanMarkdownInline(value: string): string {
   return value
-    .replace(/```[\s\S]*?```/g, '[code omitted]')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-    .slice(0, maxChars)
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/_([^_]+)_/g, '$1')
+    .replace(/\s+/g, ' ')
     .trim();
+}
+
+function collectMarkdownSections(markdown: string): MarkdownSection[] {
+  const sections: MarkdownSection[] = [];
+  const lines = markdown.replace(/\r/g, '').split('\n');
+  let heading: string | null = null;
+  let bodyLines: string[] = [];
+
+  const pushSection = () => {
+    const body = bodyLines
+      .map(line => cleanMarkdownInline(line.replace(/^[-*]\s+/, '')))
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    if (body) sections.push({ heading, body });
+    bodyLines = [];
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('```')) continue;
+    const headingMatch = line.match(/^#{1,6}\s+(.+)$/);
+    if (headingMatch) {
+      pushSection();
+      heading = cleanMarkdownInline(headingMatch[1] ?? '');
+      continue;
+    }
+    bodyLines.push(line);
+  }
+  pushSection();
+  return sections;
+}
+
+function firstSectionMatching(
+  sections: MarkdownSection[],
+  patterns: RegExp[],
+  usedBodies: Set<string>,
+): string | null {
+  for (const section of sections) {
+    if (!section.heading) continue;
+    if (usedBodies.has(section.body)) continue;
+    if (patterns.some(pattern => pattern.test(section.heading))) {
+      usedBodies.add(section.body);
+      return section.body;
+    }
+  }
+  return null;
+}
+
+function firstUnusedSection(sections: MarkdownSection[], usedBodies: Set<string>): string | null {
+  for (const section of sections) {
+    if (usedBodies.has(section.body)) continue;
+    usedBodies.add(section.body);
+    return section.body;
+  }
+  return null;
+}
+
+function truncateSentence(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  const truncated = value.slice(0, maxChars - 3).trimEnd();
+  return `${truncated}...`;
+}
+
+function formatClarifySuccessComment(input: {
+  intro: string;
+  outcome: string;
+  evidence: string;
+  nextStep: string;
+}): string {
+  return [
+    input.intro,
+    '',
+    `Outcome: ${truncateSentence(input.outcome, 220)}`,
+    `Evidence: ${truncateSentence(input.evidence, 220)}`,
+    `Next step: ${input.nextStep}`,
+    'Full artifacts are attached to the task.',
+  ].join('\n');
+}
+
+export function buildBusinessClarifySuccessComment(markdown: string): string {
+  const sections = collectMarkdownSections(markdown);
+  const usedBodies = new Set<string>();
+  const outcome = firstSectionMatching(
+    sections,
+    [/business intent/i, /summary/i, /objective/i, /outcome/i, /problem/i],
+    usedBodies,
+  ) ?? firstUnusedSection(sections, usedBodies) ?? 'Business intent and constraints are clarified.';
+  const evidence = firstSectionMatching(
+    sections,
+    [/requirements?/i, /constraints?/i, /scope/i, /acceptance/i, /assumptions?/i, /users?/i],
+    usedBodies,
+  ) ?? firstUnusedSection(sections, usedBodies) ?? outcome;
+  return formatClarifySuccessComment({
+    intro: 'Clarify completed with no blocking business questions.',
+    outcome,
+    evidence,
+    nextStep: 'Engineering can review the attached refined spec and continue with technical clarification.',
+  });
+}
+
+export function buildTechnicalClarifySuccessComment(markdown: string): string {
+  const sections = collectMarkdownSections(markdown);
+  const usedBodies = new Set<string>();
+  const outcome = firstSectionMatching(
+    sections,
+    [/approach/i, /implementation/i, /plan/i, /architecture/i, /summary/i, /design/i],
+    usedBodies,
+  ) ?? firstUnusedSection(sections, usedBodies) ?? 'Technical approach and delivery plan are clarified.';
+  const evidence = firstSectionMatching(
+    sections,
+    [/components?/i, /risks?/i, /verification/i, /acceptance/i, /edge cases?/i, /dependencies?/i],
+    usedBodies,
+  ) ?? firstUnusedSection(sections, usedBodies) ?? outcome;
+  return formatClarifySuccessComment({
+    intro: 'Clarify completed with no blocking technical questions.',
+    outcome,
+    evidence,
+    nextStep: 'The task is ready for engineering review and implementation planning using the attached technical artifacts.',
+  });
 }
 
 function clarifySucceededComment(artifacts: AdapterArtifact[]): string | null {
   const technical = artifactContent(artifacts, 'tech-spec.md');
-  if (technical) {
-    return [
-      'Clarify completed with no blocking technical questions.',
-      '',
-      'What I inferred:',
-      compactMarkdown(technical, 1800),
-    ].join('\n');
-  }
+  if (technical) return buildTechnicalClarifySuccessComment(technical);
   const business = artifactContent(artifacts, 'refined-spec.md');
-  if (business) {
-    return [
-      'Clarify completed with no blocking business questions.',
-      '',
-      'What I inferred:',
-      compactMarkdown(business, 1800),
-    ].join('\n');
-  }
+  if (business) return buildBusinessClarifySuccessComment(business);
   return null;
 }
 
