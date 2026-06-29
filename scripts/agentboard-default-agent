@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mkdir -p .agentboard/artifacts
+
+workflow_config="${AGENTBOARD_WORKFLOW_CONFIG:-"{}"}"
+
+cat > .agentboard/artifacts/demo.md <<EOF
+# AgentBoard demo artifact
+
+Task: ${AGENTBOARD_TASK:-unknown}
+Run: ${AGENTBOARD_RUN:-unknown}
+Workflow config: ${workflow_config}
+
+Context file: ${AGENTBOARD_CONTEXT_FILE:-missing}
+EOF
+
+if [[ -n "${AGENTBOARD_CONTEXT_FILE:-}" && -f "${AGENTBOARD_CONTEXT_FILE}" ]]; then
+  {
+    printf '\n## Context Preview\n\n'
+    sed -n '1,80p' "$AGENTBOARD_CONTEXT_FILE"
+  } >> .agentboard/artifacts/demo.md
+fi
+
+cat > .agentboard/usage.json <<EOF
+{
+  "source": "agentboard-default-agent"
+}
+EOF
