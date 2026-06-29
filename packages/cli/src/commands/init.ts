@@ -159,8 +159,10 @@ states:
         context_sources: [task.description, context.refined-spec, project.docs, similar_tasks, project.decisions]
         decision_areas: [context, workflow-actions, adapters]
         # tech-spec.md: implementation plan, component list, edge cases, acceptance criteria.
+        # technical-scope.json: machine contract for affected repos, paths, owners, risks and verification plan.
         # output_artifacts: files the agent must attach before this state can close.
-        output_artifacts: [tech-spec.md, acceptance.json]
+        output_artifacts: [tech-spec.md, acceptance.json, technical-scope.json]
+        technical_scope_artifact: technical-scope.json
         output_artifact: tech-spec.md
     # Example acceptance.json:
     # {
@@ -169,10 +171,22 @@ states:
     #     { "id": "tests-pass", "description": "Unit tests pass.", "check": { "type": "command", "command": "pnpm test" } }
     #   ]
     # }
+    # Example technical-scope.json:
+    # {
+    #   "schemaVersion": 1,
+    #   "affectedRepos": [{ "repo": "api", "reason": "API endpoint changes", "confidence": "high" }],
+    #   "components": [{ "repo": "api", "pathGlob": "packages/api/**", "type": "backend" }],
+    #   "owners": ["platform"],
+    #   "reviewers": ["tech-lead"],
+    #   "risks": ["migration risk"],
+    #   "noGoZones": ["packages/billing/legacy/**"],
+    #   "verificationPlan": [{ "acceptanceId": "tests-pass", "repo": "api", "command": "pnpm test" }],
+    #   "implementationNotes": "Keep changes inside packages/api."
+    # }
     on_run_finished:
       actions:
         - type: artifact.validate
-          required: [tech-spec.md, acceptance.json]
+          required: [tech-spec.md, acceptance.json, technical-scope.json]
           acceptance: [acceptance.json]
     exit:
       requires: human_approve
@@ -183,7 +197,7 @@ states:
   # Claim semantics: \`agentboard next --claim\` is atomic (SELECT … FOR UPDATE SKIP LOCKED).
   # Two workers can never claim the same task.
   #
-  # On claim, the worker receives the distilled context: refined-spec.md + tech-spec.md + acceptance.json,
+  # On claim, the worker receives the distilled context: refined-spec.md + tech-spec.md + acceptance.json + technical-scope.json,
   # not the original raw ticket. This is the core value of the clarification pipeline.
   #
   # Lease default: 60 min, renewable by re-claiming with the same worker name.

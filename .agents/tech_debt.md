@@ -9,14 +9,6 @@ concreto y al riesgo de producto.
 numero de entrada == numero de plan en `.agents/tech_debt_tasks/NNN-*.md`. La
 banda Pn y las dependencias estan en cada titulo y en `## Bandas de prioridad`.
 
-## 009 — Contrato tecnico de alcance (technical-scope.json)  · P3 · capstone
-
-`technical-clarifier` produce `tech-spec.md` y `acceptance.json`, pero no un artifact
-tipado de alcance ejecutable (repos afectados, componentes, owners, riesgos, no-go
-zones, comandos, rollout).
-- Es el capstone del cluster multi-repo: 011 y 012 cuelgan de el.
-- Plan: `tech_debt_tasks/009-technical-scope-contract.md`.
-
 ## 010 — SLA, owner y escalacion de `waiting_on_human`  · P3
 
 Un run `waiting_on_human` libera el lease y espera indefinidamente: sin timeout,
@@ -47,7 +39,6 @@ front/back/infra a la vez sin worktrees mutables de todos.
 P2  Loop de clarify correcto (sin deuda activa)
 
 P3  Estructura de spec (incremental, project-scoped)
-    009  technical-scope.json (capstone)
     010  SLA de clarificacion
 
 P4  Profundidad multi-repo (diferir hasta demanda real)
@@ -141,6 +132,18 @@ antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
   `packages/core/src/application/runUseCases.ts`,
   `packages/core/src/policy.ts`, `packages/server/src/http/routes/projectTasks.ts`
   y `packages/server/public/app.js`.
+- ~~Contrato tecnico de alcance (technical-scope.json)~~ - resuelto.
+  `clarify-technical` exige `technical-scope.json` junto a `tech-spec.md` y
+  `acceptance.json`; core valida schemaVersion 1, repos/componentes, cobertura de
+  verificationPlan por repo y referencias a ids de acceptance. El runner consume
+  el contrato para seleccionar repo con razon `technical_scope` cuando no hay
+  metadata/config/mapping mas fuerte, lo expone en `context.md`, `.agentboard/run.json`
+  y variables `AGENTBOARD_TECHNICAL_SCOPE_*`, y `scopeGuard` puede avisar o fallar
+  cambios fuera de alcance/no-go zones. La UI de tareas muestra repos/componentes
+  desde el artifact. Ver decision #45, `packages/core/src/technicalScope.ts`,
+  `packages/core/src/application/workflowActionEngine.ts`,
+  `packages/runner/src/technicalScope.ts`, `packages/runner/src/run.ts`,
+  `templates/software-team.yaml` y `packages/server/public/app.js`.
 - ~~El outbox tiene dead-letters invisibles~~ - resuelto. Los tres outboxes
   comparten `MAX_OUTBOX_ATTEMPTS` (`core/src/outboxIssues.ts`); los dead-letters se
   exponen via `GET /v1/projects/:id/outbox-issues` y se reintentan con

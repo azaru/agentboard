@@ -99,6 +99,13 @@ export {
   type AcceptanceSpec,
 } from './acceptance.js';
 
+export {
+  TECHNICAL_SCOPE_SCHEMA_VERSION,
+  parseTechnicalScope,
+  validateTechnicalScopeAcceptanceRefs,
+  type TechnicalScope,
+} from './technicalScope.js';
+
 export { createPool, withTransaction } from './db.js';
 
 export { appendEvent, listEvents } from './events.js';

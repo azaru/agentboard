@@ -39,7 +39,14 @@ states:
       run_workflow: clarify
       workflow_config:
         audience: technical
+        output_artifacts: [tech-spec.md, acceptance.json, technical-scope.json]
+        technical_scope_artifact: technical-scope.json
         output_artifact: tech-spec.md
+    on_run_finished:
+      actions:
+        - type: artifact.validate
+          required: [tech-spec.md, acceptance.json, technical-scope.json]
+          acceptance: [acceptance.json]
     exit:
       requires: human_approve
       to: ready-to-develop
@@ -93,6 +100,11 @@ describe('parseConfig', () => {
     expect(cfg.states['clarify-business']?.onRunFinished?.actions?.[0]).toEqual({
       type: 'artifact.validate',
       required: ['refined-spec.md'],
+    });
+    expect(cfg.states['clarify-technical']?.onRunFinished?.actions?.[0]).toEqual({
+      type: 'artifact.validate',
+      required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
+      acceptance: ['acceptance.json'],
     });
     expect(cfg.states['ready-to-develop']?.onEnter?.mode).toBe('queue');
     expect(cfg.states['ready-to-develop']?.onEnter?.workers).toEqual(['human', 'agent']);
@@ -167,7 +179,7 @@ states:
     expect(result.errors.some(e => e.includes('actions') || e.includes('Invalid'))).toBe(true);
   });
 
-  it('parses artifact.validate with acceptance artifacts', () => {
+  it('parses artifact.validate with acceptance and technical scope artifacts', () => {
     const result = parseConfig(`
 name: test
 initial_state: start
@@ -177,7 +189,7 @@ states:
     on_run_finished:
       actions:
         - type: artifact.validate
-          required: [tech-spec.md, acceptance.json]
+          required: [tech-spec.md, acceptance.json, technical-scope.json]
           acceptance: [acceptance.json]
     transitions: [done]
   done: {}
@@ -185,7 +197,7 @@ states:
     expect(result.valid).toBe(true);
     expect(result.config?.states.start?.onRunFinished?.actions?.[0]).toEqual({
       type: 'artifact.validate',
-      required: ['tech-spec.md', 'acceptance.json'],
+      required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
       acceptance: ['acceptance.json'],
     });
   });

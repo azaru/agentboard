@@ -2,6 +2,10 @@ import { appendEvent } from '../events.js';
 import { recordWorkflowActionRun } from '../workflowActionRuns.js';
 import { ValidationError } from '../errors.js';
 import { parseAcceptance } from '../acceptance.js';
+import {
+  parseTechnicalScope,
+  validateTechnicalScopeAcceptanceRefs,
+} from '../technicalScope.js';
 import { enqueueArtifactPublishJobs } from './publicationOutbox.js';
 import type {
   AdapterArtifact,
@@ -270,6 +274,7 @@ export async function executeRunFinishedActions(
         });
         throw new ValidationError(`Missing required artifacts: ${missing.join(', ')}`, missing);
       }
+      const acceptanceIds = new Set<string>();
       for (const name of action.acceptance ?? []) {
         const artifact = artifactsByName.get(name);
         if (!artifact || artifact.content.trim().length === 0) {
@@ -295,7 +300,8 @@ export async function executeRunFinishedActions(
           throw new ValidationError(`Missing acceptance artifact: ${name}`, [name]);
         }
         try {
-          parseAcceptance(artifact.content);
+          const acceptance = parseAcceptance(artifact.content);
+          acceptance.criteria.forEach(criterion => acceptanceIds.add(criterion.id));
         } catch (error: unknown) {
           if (!(error instanceof ValidationError)) throw error;
           const fieldPath = error.errors[0] ?? name;
@@ -318,6 +324,39 @@ export async function executeRunFinishedActions(
             runId: input.run.id,
             actor: input.actor,
             payload: { actionType: action.type, artifact: name, fieldPath },
+          });
+          throw new ValidationError(message, [fieldPath]);
+        }
+      }
+      const technicalScope = artifactsByName.get('technical-scope.json');
+      if (technicalScope && action.required.includes('technical-scope.json')) {
+        try {
+          const scope = parseTechnicalScope(technicalScope.content);
+          if (acceptanceIds.size > 0) {
+            validateTechnicalScopeAcceptanceRefs(scope, acceptanceIds);
+          }
+        } catch (error: unknown) {
+          if (!(error instanceof ValidationError)) throw error;
+          const fieldPath = error.errors[0] ?? 'technical-scope.json';
+          const message = `technical-scope.json: ${fieldPath}: ${error.message}`;
+          await recordWorkflowActionRun(db, {
+            projectId: input.projectId,
+            taskId: input.task.id,
+            runId: input.run.id,
+            state: input.task.state,
+            actionType: action.type,
+            status: 'failed',
+            input: action as unknown as Record<string, unknown>,
+            output: { artifact: 'technical-scope.json', message: error.message, fieldPath },
+            error: message,
+          });
+          await appendEvent(db, {
+            type: 'workflow.action_failed',
+            projectId: input.task.projectId,
+            taskId: input.task.id,
+            runId: input.run.id,
+            actor: input.actor,
+            payload: { actionType: action.type, artifact: 'technical-scope.json', fieldPath },
           });
           throw new ValidationError(message, [fieldPath]);
         }

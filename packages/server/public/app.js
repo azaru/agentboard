@@ -1083,6 +1083,10 @@ function buildConfluencePayload(prefix, errorId) {
           'tech-spec.md': {
             titleTemplate: '{taskKey} tech spec',
             publishKeyTemplate: 'task:{taskKey}:tech-spec'
+          },
+          'technical-scope.json': {
+            titleTemplate: '{taskKey} technical scope',
+            publishKeyTemplate: 'task:{taskKey}:technical-scope'
           }
         }
       })
@@ -1441,13 +1445,14 @@ async function loadTasks() {
   var tasksData = await tasksRes.json();
   var tasks = Array.isArray(tasksData) ? tasksData : (tasksData.tasks || []);
   var clarifications = await loadTaskClarifications(project.id, tasks);
+  var technicalScopes = await loadTaskTechnicalScopes(project.id, tasks);
   var integrations = state.integrations[project.id] || [];
   if (integrationsRes && integrationsRes.ok) {
     var integrationsData = await integrationsRes.json();
     integrations = Array.isArray(integrationsData) ? integrationsData : [];
     state.integrations[project.id] = integrations;
   }
-  renderProjectTasks(projectDetail, tasks, integrations, clarifications);
+  renderProjectTasks(projectDetail, tasks, integrations, clarifications, technicalScopes);
 }
 
 async function loadTaskClarifications(projectId, tasks) {
@@ -1468,7 +1473,32 @@ async function loadTaskClarifications(projectId, tasks) {
   return byTask;
 }
 
-function renderProjectTasks(project, tasks, integrations, clarifications) {
+async function loadTaskTechnicalScopes(projectId, tasks) {
+  var entries = await Promise.all(tasks.map(async function(task) {
+    var res = await apiFetch(
+      '/v1/projects/' + encodeURIComponent(projectId) +
+      '/tasks/' + encodeURIComponent(task.key) +
+      '/context',
+    );
+    if (!res || !res.ok) return [task.key, null];
+    var payload = await res.json();
+    var docs = Array.isArray(payload.docs) ? payload.docs : [];
+    var doc = docs.find(function(item) { return item && item.name === 'technical-scope.json'; });
+    if (!doc || typeof doc.content !== 'string') return [task.key, null];
+    try {
+      return [task.key, JSON.parse(doc.content)];
+    } catch (e) {
+      return [task.key, null];
+    }
+  }));
+  var byTask = {};
+  entries.forEach(function(entry) {
+    if (entry[1]) byTask[entry[0]] = entry[1];
+  });
+  return byTask;
+}
+
+function renderProjectTasks(project, tasks, integrations, clarifications, technicalScopes) {
   clearLeaseTimers();
   var container = $('workflow-columns');
   container.innerHTML = '';
@@ -1507,7 +1537,11 @@ function renderProjectTasks(project, tasks, integrations, clarifications) {
       return;
     }
     stateTasks.forEach(function(t) {
-      colBody.appendChild(makeTaskCard(t, clarifications && clarifications[t.key]));
+      colBody.appendChild(makeTaskCard(
+        t,
+        clarifications && clarifications[t.key],
+        technicalScopes && technicalScopes[t.key],
+      ));
     });
   });
 }
@@ -1576,9 +1610,10 @@ function workflowStateOrder(config) {
   return order;
 }
 
-function makeTaskCard(t, clarification) {
+function makeTaskCard(t, clarification, technicalScope) {
   var card = document.createElement('div');
   card.className = 'task-card';
+  var leaseExpiresAt = t.claimedBy && t.leaseExpiresAt ? t.leaseExpiresAt : null;
 
   var html =
     '<div class="task-card-key">' + esc(t.key) + '</div>' +
@@ -1586,21 +1621,6 @@ function makeTaskCard(t, clarification) {
 
   if (t.claimedBy) {
     html += '<div class="task-card-claim">claimed: ' + esc(t.claimedBy) + '</div>';
-    if (t.leaseExpiresAt) {
-      // append card first, then add lease countdown element
-      card.innerHTML = html;
-      var leaseEl = document.createElement('div');
-      leaseEl.className = 'task-card-lease';
-      card.appendChild(leaseEl);
-      function updateLease() {
-        var diff = Math.floor((new Date(t.leaseExpiresAt) - Date.now()) / 1000);
-        if (diff <= 0) { leaseEl.textContent = 'lease expired'; return; }
-        leaseEl.textContent = 'lease: ' + Math.floor(diff / 60) + 'm' + (diff % 60) + 's';
-      }
-      updateLease();
-      state.leaseTimers.push(setInterval(updateLease, 1000));
-      return card;
-    }
   }
 
   if (clarification && clarification.question) {
@@ -1610,8 +1630,41 @@ function makeTaskCard(t, clarification) {
     '</div>';
   }
 
+  if (technicalScope) {
+    html += renderTaskTechnicalScope(technicalScope);
+  }
+
   card.innerHTML = html;
+  if (leaseExpiresAt) {
+    var leaseEl = document.createElement('div');
+    leaseEl.className = 'task-card-lease';
+    card.appendChild(leaseEl);
+    function updateLease() {
+      var diff = Math.floor((new Date(leaseExpiresAt) - Date.now()) / 1000);
+      if (diff <= 0) { leaseEl.textContent = 'lease expired'; return; }
+      leaseEl.textContent = 'lease: ' + Math.floor(diff / 60) + 'm' + (diff % 60) + 's';
+    }
+    updateLease();
+    state.leaseTimers.push(setInterval(updateLease, 1000));
+  }
   return card;
+}
+
+function renderTaskTechnicalScope(scope) {
+  var repos = Array.isArray(scope.affectedRepos)
+    ? scope.affectedRepos.map(function(item) { return item && item.repo; }).filter(Boolean)
+    : [];
+  var components = Array.isArray(scope.components)
+    ? scope.components.map(function(item) {
+      return item && (item.pathGlob || item.path_glob || item.path);
+    }).filter(Boolean)
+    : [];
+  if (repos.length === 0 && components.length === 0) return '';
+  return '<div class="task-card-scope">' +
+    '<span class="task-card-scope-label">scope</span>' +
+    (repos.length ? '<span class="task-card-scope-line">repos: ' + esc(repos.join(', ')) + '</span>' : '') +
+    (components.length ? '<span class="task-card-scope-line">' + esc(components.slice(0, 2).join(', ')) + '</span>' : '') +
+  '</div>';
 }
 
 // ── Memory tab ────────────────────────────────────────────────────────────────

@@ -138,6 +138,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 44. Verify self-reported es baseline; verify atestado es el modo auditable enterprise.
     La topologia #28 se mantiene: git, agente y verify corren en el runner del cliente. Por defecto, `workflow.verify_passed/failed` se registra con `payload.trust='self_reported'`, `source` y `principal/reportedBy`; esto es suficiente para Team y deja claro el limite de auditoria. Para entornos regulados, el runner puede firmar el `RunVerificationResult` con HMAC-SHA256 (`verificationAttestation.keyId/secret` en `runner.yaml`) y el server solo marca `payload.trust='attested'` si valida la firma contra `AGENTBOARD_VERIFY_ATTESTATION_KEYS` (JSON `{ keyId: secret }`). Las policy gates pueden exigir `policy_gates.verify_trust: attested`; un verify verde self-reported no cuenta para esa policy. No hay re-ejecucion server-side ni traslado de secretos/git auth al control plane.
 
+45. `technical-scope.json` es el contrato maquina de la salida tecnica de clarify.
+    `tech-spec.md` sigue siendo la narrativa humana y `acceptance.json` sigue siendo el contrato de verificacion; `technical-scope.json` (`schemaVersion: 1`) declara repos afectados, componentes repo/path, owners/reviewers, riesgos, zonas no-go, plan de verificacion referenciando acceptance ids e implementationNotes. Core lo valida dentro de `artifact.validate` cuando el workflow lo requiere. El runner puede usarlo como selector declarativo de repo solo despues de metadata de tarea, workflow_config y mapping de workflow, y `scopeGuard` (`warn`/`fail`) compara cambios contra componentes/no-go zones sin convertirse en rules engine generico. La UI solo proyecta el alcance ya adjuntado; no calcula producto ni sustituye revision humana.
+
 ## Deuda Activa
 
 - Extraer normalizers puros por evento si Jira/GitHub crecen mas; los clientes HTTP provider ya estan separados.

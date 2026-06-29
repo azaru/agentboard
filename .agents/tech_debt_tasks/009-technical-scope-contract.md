@@ -1,5 +1,7 @@
 # 009 - Contrato tecnico de alcance para salida de clarify  [P3, capstone]
 
+Estado: resuelto el 2026-06-29.
+
 > Secuencia del cluster multi-repo: **007 -> 009 -> 011 -> 012**.
 > 009 es el contrato del que cuelgan 012 (que repos inspeccionar) y 011 (acceptance
 > por repo). No implementar 011 antes que 009: hoy 011 declararia `repo` por criterio
@@ -59,3 +61,32 @@ UI, reviewer y agentes posteriores.
 
 - Una task lista para desarrollar tiene spec humana, acceptance verificable y
   alcance tecnico estructurado.
+
+## Evidencia de cierre
+
+- `technical-scope.json` es requerido por el template `software-team` en
+  `clarify-technical` junto a `tech-spec.md` y `acceptance.json`.
+- `packages/core/src/technicalScope.ts` define el schema versionado y
+  `workflowActionEngine` lo valida dentro de `artifact.validate`, incluyendo refs a
+  criterios de `acceptance.json`.
+- `technical-clarifier` y `agentboard init --template software-team` documentan el
+  contrato esperado.
+- El runner consume `technical-scope.json` desde context docs, lo usa para repo
+  selection con reason `technical_scope`, lo expone en contexto/env/run metadata y
+  aplica `scopeGuard` warn/fail sobre componentes y no-go zones.
+- La UI de tareas muestra repos/componentes del alcance adjuntado antes de que la
+  tarea avance a desarrollo.
+- Decision #45 fija que esto es contrato maquina, no rules engine generico.
+
+## Verificacion
+
+```sh
+npx tsc -p tsconfig.json --noEmit
+npx vitest run packages/runner/src/technicalScope.test.ts packages/runner/src/config.test.ts packages/runner/src/run.test.ts packages/core/src/technicalScope.test.ts packages/core/src/application/workflowActionEngine.test.ts packages/core/src/config.test.ts packages/core/src/agentProfiles.test.ts
+npx vitest run packages/server/src/publicDashboard.test.ts
+pnpm build
+pnpm test:unit
+npx vitest run packages/core/src/core.integration.test.ts packages/server/src/server.integration.test.ts
+```
+
+La comprobacion de integracion queda skippeada sin `DATABASE_URL`.
