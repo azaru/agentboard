@@ -88,11 +88,56 @@ describe('policy gates', () => {
       },
     });
   });
+
+  it('blocks self-reported verify when attested trust is required', async () => {
+    const decision = await evaluatePolicyGates({
+      db: dbWithVerify('workflow.verify_passed', 'self_reported'),
+      config: workflow({
+        policyGates: {
+          requireGreenVerify: true,
+          requireHumanApproval: true,
+          verifyTrust: 'attested',
+          targetStates: ['done'],
+        },
+      }),
+      task: task(),
+      from: 'review',
+      to: 'done',
+      actor: 'alice',
+    });
+
+    expect(decision.reasons).toEqual(['missing_attested_verify']);
+    expect(decision.evidence.latestVerifyTrust).toBe('self_reported');
+  });
+
+  it('allows attested verify when attested trust is required', async () => {
+    const decision = await evaluatePolicyGates({
+      db: dbWithVerify('workflow.verify_passed', 'attested'),
+      config: workflow({
+        policyGates: {
+          requireGreenVerify: true,
+          requireHumanApproval: true,
+          verifyTrust: 'attested',
+          targetStates: ['done'],
+        },
+      }),
+      task: task(),
+      from: 'review',
+      to: 'done',
+      actor: 'alice',
+    });
+
+    expect(decision.reasons).toEqual([]);
+    expect(decision.allowed).toBe(true);
+  });
 });
 
-function dbWithVerify(type: 'workflow.verify_passed' | 'workflow.verify_failed' | null): Db {
+function dbWithVerify(
+  type: 'workflow.verify_passed' | 'workflow.verify_failed' | null,
+  trust: 'self_reported' | 'attested' | null = null,
+): Db {
   return {
-    query: vi.fn(async () => ({ rows: type ? [{ type }] : [] })),
+    query: vi.fn(async () => ({ rows: type ? [{ type, trust }] : [] })),
   } as unknown as Db;
 }
 

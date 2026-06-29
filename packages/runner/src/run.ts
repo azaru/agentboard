@@ -19,6 +19,7 @@ import {
   type WorkflowConfig,
 } from './config.js';
 import { runCommand } from './executor.js';
+import { signVerificationResult } from './attestation.js';
 import { runVerification } from './verify.js';
 import { addWorktree, commitAndPushBranch, listWorktreeChanges, removeWorktree } from './worktree.js';
 
@@ -439,6 +440,9 @@ export async function executeRun(
       contextDir: join(worktreeDir, '.agentboard', 'context'),
       signal,
     });
+    if (verification !== undefined) {
+      verification = signVerificationResult(verification, config.verificationAttestation);
+    }
     if (verification !== undefined) {
       if (!verification.passed) {
         await api.finishRun(runId, {

@@ -4,6 +4,7 @@ import type { WorkflowConfig } from './config.js';
 export type PolicyGateReason =
   | 'missing_green_verify'
   | 'latest_verify_failed'
+  | 'missing_attested_verify'
   | 'missing_human_approval';
 
 export interface PolicyGateDecision {
@@ -12,12 +13,14 @@ export interface PolicyGateDecision {
   reasons: PolicyGateReason[];
   evidence: {
     latestVerifyEventType?: 'workflow.verify_passed' | 'workflow.verify_failed' | null;
+    latestVerifyTrust?: 'self_reported' | 'attested' | null;
     humanApprovalActor?: string | null;
   };
 }
 
 type VerifyEventRow = {
   type: 'workflow.verify_passed' | 'workflow.verify_failed';
+  trust: 'self_reported' | 'attested' | null;
 };
 
 function targetStates(config: WorkflowConfig): string[] {
@@ -41,12 +44,12 @@ function isAutomationActor(actor: string): boolean {
     || normalized.endsWith('-worker');
 }
 
-async function latestVerifyEventType(
+async function latestVerifyEvent(
   db: Db,
   taskId: string
-): Promise<'workflow.verify_passed' | 'workflow.verify_failed' | null> {
+): Promise<VerifyEventRow | null> {
   const res = await db.query<VerifyEventRow>(
-    `SELECT type
+    `SELECT type, payload->>'trust' AS trust
      FROM events
      WHERE task_id = $1
        AND type IN ('workflow.verify_passed', 'workflow.verify_failed')
@@ -54,7 +57,7 @@ async function latestVerifyEventType(
      LIMIT 1`,
     [taskId]
   );
-  return res.rows[0]?.type ?? null;
+  return res.rows[0] ?? null;
 }
 
 export async function evaluatePolicyGates(input: {
@@ -78,12 +81,18 @@ export async function evaluatePolicyGates(input: {
   const evidence: PolicyGateDecision['evidence'] = {};
 
   if (input.config.policyGates?.requireGreenVerify) {
-    const lastEventType = await latestVerifyEventType(input.db, input.task.id);
-    evidence.latestVerifyEventType = lastEventType;
-    if (lastEventType === 'workflow.verify_failed') {
+    const lastEvent = await latestVerifyEvent(input.db, input.task.id);
+    evidence.latestVerifyEventType = lastEvent?.type ?? null;
+    evidence.latestVerifyTrust = lastEvent?.trust ?? null;
+    if (lastEvent?.type === 'workflow.verify_failed') {
       reasons.push('latest_verify_failed');
-    } else if (lastEventType !== 'workflow.verify_passed') {
+    } else if (lastEvent?.type !== 'workflow.verify_passed') {
       reasons.push('missing_green_verify');
+    } else if (
+      input.config.policyGates.verifyTrust === 'attested' &&
+      lastEvent.trust !== 'attested'
+    ) {
+      reasons.push('missing_attested_verify');
     }
   }
 

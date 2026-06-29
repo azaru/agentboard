@@ -284,8 +284,20 @@ export interface VerificationCheck {
   details?: string;
 }
 
+export type VerificationTrustLevel = 'self_reported' | 'attested';
+
+export interface VerificationAttestation {
+  type: 'hmac_sha256';
+  keyId: string;
+  payloadHash: string;
+  signature: string;
+  verified?: boolean;
+}
+
 export interface RunVerificationResult {
   passed: boolean;
+  trust?: VerificationTrustLevel;
+  attestation?: VerificationAttestation;
   command?: string;
   exitCode?: number;
   timedOut?: boolean;

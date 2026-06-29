@@ -8,6 +8,12 @@ poll_interval_seconds: 5
 max_parallel: 1
 timeoutSeconds: 3600
 
+# Optional: HMAC-sign verify results so enterprise policies can require
+# policy_gates.verify_trust: attested.
+# verificationAttestation:
+#   keyId: runner-prod-1
+#   secret: ${AGENTBOARD_VERIFY_ATTESTATION_SECRET}
+
 workflows:
   clarify:
     command: ./scripts/agentboard-default-agent

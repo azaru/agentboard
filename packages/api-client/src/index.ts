@@ -41,7 +41,9 @@ export type {
   RunVerificationResult,
   TaskDetail,
   TaskRunSummary,
+  VerificationAttestation,
   VerificationCheck,
+  VerificationTrustLevel,
   WorkflowStateDefinition,
   WorkItem,
 } from './dto.js';

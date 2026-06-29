@@ -32,9 +32,11 @@ describe('recordAttendedVerification', () => {
     expect(insertParams[3]).toBe('1234abcd-0000-4000-8000-000000000001');
     expect(JSON.parse(String(insertParams[5]))).toMatchObject({
       source: 'attended-cli',
+      trust: 'self_reported',
       branch: 'agentboard/SOFT-1-1234abcd',
       runIdPrefix: '1234abcd',
       reportedBy: 'alice',
+      principal: 'alice',
     });
   });
 });

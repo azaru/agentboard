@@ -56,6 +56,10 @@ export interface RunnerConfig {
   maxOutputBytes: number;
   workflows: Record<string, WorkflowConfig>;
   agentExecutors?: Record<string, AgentExecutorCommandConfig>;
+  verificationAttestation?: {
+    keyId: string;
+    secret: string;
+  };
   git: RunnerGitConfig;
 }
 
@@ -328,6 +332,24 @@ export function validate(parsed: unknown): RunnerConfig {
     }
   }
 
+  let verificationAttestation: RunnerConfig['verificationAttestation'];
+  if (obj.verificationAttestation !== undefined) {
+    if (
+      typeof obj.verificationAttestation !== 'object' ||
+      obj.verificationAttestation === null ||
+      Array.isArray(obj.verificationAttestation)
+    ) {
+      errors.push('verificationAttestation must be an object');
+    } else {
+      const attestation = obj.verificationAttestation as Record<string, unknown>;
+      const keyId = optionalTrimmedString(attestation['keyId']);
+      const secret = optionalTrimmedString(attestation['secret']);
+      if (!keyId) errors.push('verificationAttestation.keyId is required and must be a string');
+      if (!secret) errors.push('verificationAttestation.secret is required and must be a string');
+      if (keyId && secret) verificationAttestation = { keyId, secret };
+    }
+  }
+
   let gitConfig: Record<string, unknown> = {};
   if (obj.git !== undefined) {
     if (typeof obj.git !== 'object' || obj.git === null || Array.isArray(obj.git)) {
@@ -492,6 +514,7 @@ export function validate(parsed: unknown): RunnerConfig {
     maxOutputBytes: typeof obj.maxOutputBytes === 'number' ? obj.maxOutputBytes : 5_000_000,
     workflows,
     agentExecutors,
+    verificationAttestation,
     git: defaultGitConfig(gitConfig),
 };
 }

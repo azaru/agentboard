@@ -7,11 +7,15 @@ const mocks = vi.hoisted(() => ({
   execFile: vi.fn(),
   loadConfig: vi.fn(),
   runVerification: vi.fn(),
+  signVerificationResult: vi.fn((verification) => verification),
 }));
 
 vi.mock('node:child_process', () => ({ execFile: mocks.execFile }));
 vi.mock('@agentboard/runner/config', () => ({ loadConfig: mocks.loadConfig }));
-vi.mock('@agentboard/runner/verify', () => ({ runVerification: mocks.runVerification }));
+vi.mock('@agentboard/runner/verify', () => ({
+  runVerification: mocks.runVerification,
+  signVerificationResult: mocks.signVerificationResult,
+}));
 
 describe('verify command', () => {
   beforeEach(() => {
@@ -23,6 +27,8 @@ describe('verify command', () => {
     mocks.execFile.mockReset();
     mocks.loadConfig.mockReset();
     mocks.runVerification.mockReset();
+    mocks.signVerificationResult.mockReset();
+    mocks.signVerificationResult.mockImplementation((verification) => verification);
     process.exitCode = undefined;
   });
 

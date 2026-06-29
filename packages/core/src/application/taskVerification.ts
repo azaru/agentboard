@@ -4,6 +4,10 @@ import { NotFoundError } from '../errors.js';
 import { getProjectTask } from '../tasks.js';
 import type { RunVerificationResult } from '../types.js';
 
+function verificationTrust(verification: RunVerificationResult): 'self_reported' | 'attested' {
+  return verification.trust ?? (verification.attestation?.verified ? 'attested' : 'self_reported');
+}
+
 export async function recordAttendedVerification(
   db: pg.Pool,
   input: {
@@ -38,7 +42,10 @@ export async function recordAttendedVerification(
       exitCode: input.verification.exitCode ?? null,
       reason: input.verification.passed ? null : 'verify failed',
       reportedBy: input.reportedBy,
+      principal: input.reportedBy,
       source: 'attended-cli',
+      trust: verificationTrust(input.verification),
+      attestation: input.verification.attestation ?? null,
       branch: branch ?? null,
       runIdPrefix: matchingRunPrefix,
     },

@@ -91,6 +91,7 @@ const AdaptersSchema = z.object({
 const PolicyGatesSchema = z.object({
   require_green_verify: z.boolean().optional(),
   require_human_approval: z.boolean().optional(),
+  verify_trust: z.enum(['self_reported', 'attested']).optional(),
   target_states: z.array(z.string()).optional(),
 }).strict();
 
@@ -114,6 +115,7 @@ export interface WorkflowConfig {
   policyGates?: {
     requireGreenVerify?: boolean;
     requireHumanApproval?: boolean;
+    verifyTrust?: 'self_reported' | 'attested';
     targetStates?: string[];
   };
 }
@@ -241,6 +243,7 @@ function convertDslToConfig(raw: z.infer<typeof WorkflowDslSchema>): WorkflowCon
     config.policyGates = {
       requireGreenVerify: raw.policy_gates.require_green_verify,
       requireHumanApproval: raw.policy_gates.require_human_approval,
+      verifyTrust: raw.policy_gates.verify_trust,
       targetStates: raw.policy_gates.target_states,
     };
   }

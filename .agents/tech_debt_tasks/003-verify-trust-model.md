@@ -1,5 +1,21 @@
 # 003 - Modelo de confianza del verify (cerrar G2/C2)  [P1]
 
+Estado: resuelta.
+
+Evidencia:
+- Decision #44 documenta baseline `self_reported` y modo enterprise `attested`.
+- `RunVerificationResult` admite `trust` y `attestation`.
+- Runner headless y CLI atendido firman verify con HMAC-SHA256 si
+  `verificationAttestation` esta configurado.
+- Server valida firmas contra `AGENTBOARD_VERIFY_ATTESTATION_KEYS`; solo entonces
+  marca `trust='attested'`.
+- Eventos `workflow.verify_passed/failed` guardan `trust`, `principal` y
+  `attestation`.
+- `policy_gates.verify_trust: attested` hace que `require_green_verify` ignore
+  verify self-reported.
+- Tests ejecutados: `npx tsc -p tsconfig.json --noEmit`,
+  `npx vitest run packages/server/src/http/verificationAttestation.test.ts packages/runner/src/config.test.ts packages/runner/src/run.test.ts packages/core/src/policyGates.test.ts packages/core/src/config.test.ts packages/core/src/taskVerification.test.ts packages/cli/src/commands/verify.test.ts`.
+
 ## Problema
 
 El verify es un booleano auto-reportado por el runner del cliente, sin atestacion.
@@ -64,4 +80,3 @@ quedar como decision nueva en `.agents/decisions.md`.
 - Una decision nueva en `.agents/decisions.md` fija la postura de confianza.
 - Los eventos `workflow.verify_*` declaran `trust` y principal.
 - Una policy enterprise puede exigir verify atestado, no solo self-reported.
-</content>

@@ -552,6 +552,34 @@ describe('executeRun()', () => {
     }));
   });
 
+  it('signs verification results when attestation is configured', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    const verifyConfig = {
+      ...config,
+      verificationAttestation: { keyId: 'runner-key', secret: 'shared-secret' },
+      workflows: {
+        implement: {
+          command: 'echo hi',
+          verifyCommand: 'pnpm test',
+        },
+      },
+    };
+    runCommand
+      .mockResolvedValueOnce(commandResult({ exitCode: 0, stdoutTail: 'agent ok' }))
+      .mockResolvedValueOnce(commandResult({ exitCode: 0, stdoutTail: 'verify ok' }));
+
+    await executeRun(api as never, verifyConfig, run);
+
+    const finishArg = api.finishRun.mock.calls[0]?.[1];
+    expect(finishArg.verification.attestation).toMatchObject({
+      type: 'hmac_sha256',
+      keyId: 'runner-key',
+      payloadHash: expect.any(String),
+      signature: expect.any(String),
+    });
+  });
+
   it('runs the command selected by agent profile executorKey for the same workflow', async () => {
     const { executeRun } = await loadExecuteRun();
     const api = makeApi();

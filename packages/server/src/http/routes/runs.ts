@@ -9,6 +9,7 @@ import {
   startRunWork,
   type CapabilityAdapter,
   type CommentMirrorJob,
+  type RunVerificationResult,
   type RunStatus,
 } from '@agentboard/core';
 import {
@@ -18,6 +19,7 @@ import type { AuthInfo } from '../auth.js';
 import { err, mapError } from '../errors.js';
 import { asRecord } from '../parsers.js';
 import { toProjectTaskDto } from '../presenters/projectTask.js';
+import { verifyRunVerificationTrust } from '../verificationAttestation.js';
 
 type AuthPreHandlerFactory = (
   routeKey: string,
@@ -189,16 +191,7 @@ export function registerRunRoutes(
         remoteUrl: headRecord['remoteUrl'] as string | undefined,
       };
     }
-    let verification: {
-      passed: boolean;
-      command: string;
-      exitCode: number;
-      timedOut: boolean;
-      stdoutTail: string;
-      stderrTail: string;
-      durationMs?: number;
-      checks?: Array<{ id?: string; name: string; passed: boolean; details?: string }>;
-    } | undefined;
+    let verification: RunVerificationResult | undefined;
     if (b.verification !== undefined) {
       const verificationRecord = asRecord(b.verification);
       if (
@@ -220,7 +213,26 @@ export function registerRunRoutes(
       ) {
         return err(reply, 400, 'bad_request', 'verification must contain passed, command, exitCode, timedOut, stdoutTail, and stderrTail');
       }
-      verification = {
+      const attestationRecord = asRecord(verificationRecord['attestation']);
+      let attestation: RunVerificationResult['attestation'];
+      if (verificationRecord['attestation'] !== undefined) {
+        if (
+          !attestationRecord ||
+          attestationRecord['type'] !== 'hmac_sha256' ||
+          typeof attestationRecord['keyId'] !== 'string' ||
+          typeof attestationRecord['payloadHash'] !== 'string' ||
+          typeof attestationRecord['signature'] !== 'string'
+        ) {
+          return err(reply, 400, 'bad_request', 'verification.attestation must contain type, keyId, payloadHash, and signature');
+        }
+        attestation = {
+          type: 'hmac_sha256',
+          keyId: attestationRecord['keyId'],
+          payloadHash: attestationRecord['payloadHash'],
+          signature: attestationRecord['signature'],
+        };
+      }
+      const parsedVerification: RunVerificationResult = {
         passed: verificationRecord['passed'],
         command: verificationRecord['command'],
         exitCode: verificationRecord['exitCode'],
@@ -233,7 +245,14 @@ export function registerRunRoutes(
         ...(Array.isArray(verificationRecord['checks'])
           ? { checks: verificationRecord['checks'] as Array<{ id?: string; name: string; passed: boolean; details?: string }> }
           : {}),
+        ...(attestation ? { attestation } : {}),
       };
+      try {
+        verification = verifyRunVerificationTrust(parsedVerification);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        return err(reply, 400, 'bad_request', msg);
+      }
     }
     const access = await requireRunAccess(getAuth(req), id, reply);
     if (!access) return;

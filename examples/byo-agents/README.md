@@ -50,6 +50,30 @@ Each runner workflow has a `mutationPolicy`:
 
 `clarify` defaults to `artifacts_only`; other workflows default to `code`.
 
+## Verification Trust
+
+Verify results are `self_reported` by default: the authenticated runner says what
+it ran and whether it passed. Enterprise projects can require attested verify by
+setting `policy_gates.verify_trust: attested` in the project workflow. In that
+mode a green self-reported verify does not satisfy the policy gate.
+
+To produce attested verify, configure the runner with a local HMAC key:
+
+```yaml
+verificationAttestation:
+  keyId: runner-prod-1
+  secret: ${AGENTBOARD_VERIFY_ATTESTATION_SECRET}
+```
+
+Configure the server with matching keys:
+
+```sh
+AGENTBOARD_VERIFY_ATTESTATION_KEYS='{"runner-prod-1":"shared-secret"}'
+```
+
+The server stores `payload.trust` on `workflow.verify_passed/failed` events and
+marks a result `attested` only after signature validation.
+
 ## Exit Codes
 
 - `0`: agent finished its work. The runner then runs `verifyCommand` and acceptance command checks when configured.

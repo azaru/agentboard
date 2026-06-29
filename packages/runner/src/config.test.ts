@@ -95,6 +95,18 @@ describe('validate()', () => {
     expect(cfg.workflows.inspect.mutationPolicy).toBe('readonly');
   });
 
+  it('accepts verification attestation config', () => {
+    const cfg = validate({
+      ...validInput,
+      verificationAttestation: { keyId: 'runner-key', secret: 'shared-secret' },
+    });
+
+    expect(cfg.verificationAttestation).toEqual({
+      keyId: 'runner-key',
+      secret: 'shared-secret',
+    });
+  });
+
   it('accepts local agent executor commands keyed by agent profile executorKey', () => {
     const cfg = validate({
       ...validInput,
@@ -422,6 +434,15 @@ describe('validate()', () => {
         workflows: { test: { command: 'echo hello', mutationPolicy: 'mutable' } },
       }),
     ).toThrow(/workflow "test": mutationPolicy must be one of code, artifacts_only, readonly/);
+  });
+
+  it('throws when verification attestation config is incomplete', () => {
+    expect(() =>
+      validate({
+        ...validInput,
+        verificationAttestation: { keyId: 'runner-key' },
+      }),
+    ).toThrow(/verificationAttestation.secret is required/);
   });
 
   it('throws when per-workflow verifyTimeoutSeconds is greater than or equal to LEASE_TTL_SECONDS', () => {

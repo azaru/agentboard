@@ -9,16 +9,6 @@ concreto y al riesgo de producto.
 numero de entrada == numero de plan en `.agents/tech_debt_tasks/NNN-*.md`. La
 banda Pn y las dependencias estan en cada titulo y en `## Bandas de prioridad`.
 
-## 003 — Modelo de confianza del verify (C2/G2)  · P1
-
-El verify es un booleano auto-reportado por el runner del cliente, sin atestacion.
-- Evidencia: `core/src/application/taskVerification.ts:31` toma
-  `input.verification.passed` tal cual. Los gates (epicas 04/14, policy
-  `require_green_verify` #37) confian en ese booleano.
-- Riesgo: para el ICP regulado/self-hosted (todo el wedge), un verify self-reported
-  NO es governance auditable. Gap G2 de `roadmap/README.md`.
-- Plan: `tech_debt_tasks/003-verify-trust-model.md`.
-
 ## 004 — Enforcement real de `exit.requires: human_approve`  · P1 · depende de 001
 
 `doMoveTask` (`tasks.ts:409`) valida transiciones, decision.check y policy gates,
@@ -100,7 +90,6 @@ front/back/infra a la vez sin worktrees mutables de todos.
 
 ```text
 P1  Integridad de governance = el wedge regulado
-    003  modelo de confianza del verify (C2/G2)
     004  exit.requires real, atado a RBAC            (depende de 001)
 
 P2  Loop de clarify correcto (rebanadas baratas, sin tablas)
@@ -142,6 +131,15 @@ antes de 009. Nada de plumbing/outbox nuevo (freeze #31).
   no pushea y no reporta `head`; cambios de codigo fuera de `.agentboard/*`
   permitido fallan el run con error explicito. Ver `packages/runner/src/config.ts`,
   `packages/runner/src/run.ts` y `packages/runner/src/worktree.ts`.
+- ~~Modelo de confianza del verify (C2/G2)~~ - resuelto. Decision #44 fija la
+  postura: baseline `self_reported` por identidad de runner y modo enterprise
+  `attested` con HMAC-SHA256. El runner/CLI firman verify cuando
+  `verificationAttestation` esta configurado; el server valida contra
+  `AGENTBOARD_VERIFY_ATTESTATION_KEYS` antes de marcar `payload.trust='attested'`.
+  `policy_gates.verify_trust: attested` bloquea verificaciones verdes
+  self-reported. Ver `packages/runner/src/attestation.ts`,
+  `packages/server/src/http/verificationAttestation.ts`,
+  `packages/core/src/policyGates.ts` y `.agents/decisions.md`.
 - ~~El outbox tiene dead-letters invisibles~~ - resuelto. Los tres outboxes
   comparten `MAX_OUTBOX_ATTEMPTS` (`core/src/outboxIssues.ts`); los dead-letters se
   exponen via `GET /v1/projects/:id/outbox-issues` y se reintentan con

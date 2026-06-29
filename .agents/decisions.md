@@ -135,6 +135,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 43. El dashboard es un agregado de control plane, no BI en el frontend.
     `/v1/projects/:id/dashboard` vive en application layer y entrega paneles ya preparados: metricas, conteos por estado, runs recientes, verify failures, outbox dead-letters y sync issues. La ruta es admin-only, project-scoped y reutiliza metricas/outbox/memory existentes. La UI estatica solo renderiza el agregado y se refresca via `/events/stream?project=...`; no calcula reglas de dominio ni consulta tablas indirectamente desde handlers.
 
+44. Verify self-reported es baseline; verify atestado es el modo auditable enterprise.
+    La topologia #28 se mantiene: git, agente y verify corren en el runner del cliente. Por defecto, `workflow.verify_passed/failed` se registra con `payload.trust='self_reported'`, `source` y `principal/reportedBy`; esto es suficiente para Team y deja claro el limite de auditoria. Para entornos regulados, el runner puede firmar el `RunVerificationResult` con HMAC-SHA256 (`verificationAttestation.keyId/secret` en `runner.yaml`) y el server solo marca `payload.trust='attested'` si valida la firma contra `AGENTBOARD_VERIFY_ATTESTATION_KEYS` (JSON `{ keyId: secret }`). Las policy gates pueden exigir `policy_gates.verify_trust: attested`; un verify verde self-reported no cuenta para esa policy. No hay re-ejecucion server-side ni traslado de secretos/git auth al control plane.
+
 ## Deuda Activa
 
 - Extraer normalizers puros por evento si Jira/GitHub crecen mas; los clientes HTTP provider ya estan separados.

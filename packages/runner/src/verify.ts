@@ -5,6 +5,7 @@ import type { RunVerificationResult, VerificationCheck } from '@agentboard/api-c
 
 import type { CommandResult } from './executor.js';
 import { runCommand } from './executor.js';
+export { signVerificationResult, verificationPayloadHash } from './attestation.js';
 
 export interface RunVerificationInput {
   verifyCommand?: string;

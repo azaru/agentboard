@@ -29,6 +29,8 @@ import {
   sendTaskDetail,
 } from './taskRouteOperations.js';
 import { toProjectTaskDto } from '../presenters/projectTask.js';
+import { asRecord } from '../parsers.js';
+import { verifyRunVerificationTrust } from '../verificationAttestation.js';
 
 export function registerProjectTaskRoutes(
   app: FastifyInstance,
@@ -160,14 +162,13 @@ export function registerProjectTaskRoutes(
 
   app.post('/v1/projects/:id/tasks/:key/verification', { preHandler: auth('projects:tasks:verify') }, async (req, reply) => {
     const { id, key } = req.params as { id: string; key: string };
-    const b = req.body as { verification?: unknown; reportedBy?: unknown; branch?: unknown };
-    const verification = parseVerification(b?.verification);
-    if (!verification) {
+    const b = req.body as { verification?: unknown; branch?: unknown };
+    const parsedVerification = parseVerification(b?.verification);
+    if (!parsedVerification) {
       return err(reply, 400, 'bad_request', 'verification.passed is required');
     }
-    if (typeof b?.reportedBy !== 'string') {
-      return err(reply, 400, 'bad_request', 'reportedBy is required');
-    }
+    const verification = verifyVerificationOrReply(parsedVerification, reply);
+    if (!verification) return;
     const project = await requireProjectRouteAccess(id, req, reply);
     if (!project) return;
     try {
@@ -175,7 +176,7 @@ export function registerProjectTaskRoutes(
         projectId: project.id,
         taskKey: key,
         verification,
-        reportedBy: b.reportedBy,
+        reportedBy: getAuth(req).name,
         branch: typeof b.branch === 'string' ? b.branch : undefined,
       });
       return reply.code(200).send({ ok: true });
@@ -259,6 +260,8 @@ function parseVerification(value: unknown): RunVerificationResult | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
   if (typeof record['passed'] !== 'boolean') return null;
+  const attestation = parseAttestation(record['attestation']);
+  if (record['attestation'] !== undefined && !attestation) return null;
   return {
     passed: record['passed'],
     ...(typeof record['command'] === 'string' ? { command: record['command'] } : {}),
@@ -268,5 +271,39 @@ function parseVerification(value: unknown): RunVerificationResult | null {
     ...(typeof record['stderrTail'] === 'string' ? { stderrTail: record['stderrTail'] } : {}),
     ...(typeof record['durationMs'] === 'number' ? { durationMs: record['durationMs'] } : {}),
     ...(Array.isArray(record['checks']) ? { checks: record['checks'] as RunVerificationResult['checks'] } : {}),
+    ...(attestation ? { attestation } : {}),
   };
+}
+
+function parseAttestation(value: unknown): RunVerificationResult['attestation'] | null {
+  if (value === undefined) return null;
+  const record = asRecord(value);
+  if (
+    !record ||
+    record['type'] !== 'hmac_sha256' ||
+    typeof record['keyId'] !== 'string' ||
+    typeof record['payloadHash'] !== 'string' ||
+    typeof record['signature'] !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    type: 'hmac_sha256',
+    keyId: record['keyId'],
+    payloadHash: record['payloadHash'],
+    signature: record['signature'],
+  };
+}
+
+function verifyVerificationOrReply(
+  verification: RunVerificationResult,
+  reply: FastifyReply,
+): RunVerificationResult | null {
+  try {
+    return verifyRunVerificationTrust(verification);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    err(reply, 400, 'bad_request', msg);
+    return null;
+  }
 }

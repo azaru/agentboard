@@ -33,6 +33,10 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
+function verificationTrust(verification: RunVerificationResult | undefined): 'self_reported' | 'attested' {
+  return verification?.trust ?? (verification?.attestation?.verified ? 'attested' : 'self_reported');
+}
+
 export async function workflowActionContextForTask(db: Db, task: Task): Promise<WorkflowActionContext> {
   const res = await db.query<{
     project_id: string;
@@ -154,7 +158,10 @@ export async function executeRunFinishedActions(
             command: verification.command ?? null,
             exitCode: verification.exitCode,
             reportedBy: input.actor,
+            principal: input.actor,
             source: 'daemon',
+            trust: verificationTrust(verification),
+            attestation: verification.attestation ?? null,
             timedOut: verification.timedOut,
           },
         });
@@ -193,7 +200,10 @@ export async function executeRunFinishedActions(
             exitCode: verification?.exitCode ?? null,
             reason,
             reportedBy: input.actor,
+            principal: input.actor,
             source: 'daemon',
+            trust: verificationTrust(verification),
+            attestation: verification?.attestation ?? null,
             stderrTail: verification?.stderrTail ?? null,
             stdoutTail: verification?.stdoutTail ?? null,
             timedOut: verification?.timedOut ?? null,

@@ -40,6 +40,8 @@ export type {
   WorkflowActionRun,
   WorkflowActionStatus,
   VerificationCheck,
+  VerificationTrustLevel,
+  VerificationAttestation,
   RunVerificationResult,
   Db,
 } from './types.js';

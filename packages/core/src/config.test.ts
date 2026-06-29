@@ -547,6 +547,7 @@ done_state: done
 policy_gates:
   require_green_verify: true
   require_human_approval: true
+  verify_trust: attested
   target_states: [done]
 states:
   review:
@@ -558,6 +559,7 @@ states:
     expect(result.config?.policyGates).toEqual({
       requireGreenVerify: true,
       requireHumanApproval: true,
+      verifyTrust: 'attested',
       targetStates: ['done'],
     });
   });

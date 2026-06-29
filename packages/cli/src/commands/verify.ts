@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { Command } from 'commander';
 import { loadConfig, type RunnerConfig, type WorkflowConfig } from '@agentboard/runner/config';
-import { runVerification } from '@agentboard/runner/verify';
+import { runVerification, signVerificationResult } from '@agentboard/runner/verify';
 import type { RunVerificationResult } from '@agentboard/api-client';
 import {
   apiClient,
@@ -59,13 +59,15 @@ export function registerVerify(program: Command, getConfig: () => Config): void 
           return;
         }
 
+        const signedVerification = signVerificationResult(verification, runnerConfig.verificationAttestation);
+
         await apiClient(config).reportTaskVerification(project, key, {
-          verification,
+          verification: signedVerification,
           reportedBy: config.worker,
           branch,
         });
-        printVerification(config, key, name, verification);
-        process.exitCode = verification.passed ? 0 : VERIFICATION_FAILED_EXIT_CODE;
+        printVerification(config, key, name, signedVerification);
+        process.exitCode = signedVerification.passed ? 0 : VERIFICATION_FAILED_EXIT_CODE;
       } catch (err) {
         printError(config, err);
         process.exitCode = getExitCode(err);
