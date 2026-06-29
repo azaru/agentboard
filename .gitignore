@@ -5,7 +5,8 @@ dist/
 .DS_Store
 AGENTS.md
 CLAUDE.md
-.agents/
+.agents/*
+!.agents/decisions.md
 .pnpm-store/
 .claude/
 roadmap/
