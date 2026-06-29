@@ -37,6 +37,212 @@ render_context_preview() {
   fi
 }
 
+write_waiting_on_human() {
+  node <<'NODE' > .agentboard/waiting-on-human
+const fs = require('node:fs');
+
+function parseJson(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
+function firstHeading(markdown) {
+  const match = markdown.match(/^#\s+(.+)$/m);
+  return match ? match[1].trim() : '';
+}
+
+function readStringCandidates(value, path = [], results = []) {
+  if (!value || typeof value !== 'object') return results;
+  if (Array.isArray(value)) {
+    for (const item of value) readStringCandidates(item, path, results);
+    return results;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    const nextPath = [...path, key];
+    if (typeof child === 'string' && child.trim()) {
+      results.push({ path: nextPath.join('.').toLowerCase(), value: child.trim() });
+    } else if (child && typeof child === 'object') {
+      readStringCandidates(child, nextPath, results);
+    }
+  }
+  return results;
+}
+
+function pickField(candidates, patterns) {
+  for (const pattern of patterns) {
+    const match = candidates.find((candidate) => pattern.test(candidate.path));
+    if (match) return match.value;
+  }
+  return '';
+}
+
+function inferIntent(title) {
+  const normalized = title.toLowerCase();
+  const rules = [
+    {
+      pattern: /(onboard|onboarding|alta|setup|configur|worker)/,
+      intent: 'worker onboarding/setup/configuration path',
+      topic: 'worker',
+    },
+    {
+      pattern: /(login|auth|oauth|sso|signin|signup)/,
+      intent: 'authentication or access flow change',
+      topic: 'auth flow',
+    },
+    {
+      pattern: /(api|endpoint|route|http|webhook)/,
+      intent: 'API or webhook behavior',
+      topic: 'API surface',
+    },
+    {
+      pattern: /(ui|ux|screen|page|modal|form)/,
+      intent: 'UI flow or screen behavior',
+      topic: 'UI flow',
+    },
+    {
+      pattern: /(sync|import|export|integration|jira|github|confluence)/,
+      intent: 'integration or synchronization behavior',
+      topic: 'integration',
+    },
+    {
+      pattern: /(migrat|schema|db|database|sql)/,
+      intent: 'data model or migration change',
+      topic: 'data model',
+    },
+    {
+      pattern: /(test|spec|coverage|verify)/,
+      intent: 'test/verification scope',
+      topic: 'verification',
+    },
+    {
+      pattern: /(bug|fix|error|fail|broken|issue)/,
+      intent: 'bug fix or failure investigation',
+      topic: 'current failure',
+    },
+  ];
+  for (const rule of rules) {
+    if (rule.pattern.test(normalized)) return rule;
+  }
+  return {
+    intent: 'task-specific implementation detail',
+    topic: 'target behavior',
+  };
+}
+
+function questionSet(topic, title) {
+  const baseTitle = title || 'this task';
+  if (topic === 'worker') {
+    return [
+      `Which worker is being onboarded in "${baseTitle}", and in which environment or workflow should it run first?`,
+      'What exact setup/configuration path should exist when this is done: commands, files, env vars, or UI steps?',
+      'Which external systems, credentials, queues, or integrations must this worker talk to, and which of those are in scope right now?',
+      'What is the expected result or acceptance criteria for a successful onboarding run?',
+      'What constraints or non-goals should I preserve, such as avoiding infra changes, schema changes, or secret handling?',
+    ];
+  }
+  if (topic === 'auth flow') {
+    return [
+      `Which auth flow in "${baseTitle}" is changing, and who is the actor using it?`,
+      'What is the current behavior, and what exact behavior should replace it?',
+      'What acceptance criteria should prove the flow is correct, including error cases?',
+      'Which identity providers, sessions, or permission constraints are in scope?',
+    ];
+  }
+  if (topic === 'API surface') {
+    return [
+      `Which endpoint, route, or webhook is the focus of "${baseTitle}"?`,
+      'What request/response behavior should change, including status codes or payload fields?',
+      'What acceptance criteria should verify the expected result end to end?',
+      'What compatibility, auth, or rate/latency constraints matter here?',
+    ];
+  }
+  if (topic === 'UI flow') {
+    return [
+      `Which screen or user flow does "${baseTitle}" refer to?`,
+      'What should the user be able to do differently when this is complete?',
+      'What acceptance criteria define the expected UI/result, including empty, loading, or error states?',
+      'What constraints matter for copy, layout, permissions, or supported devices?',
+    ];
+  }
+  if (topic === 'integration') {
+    return [
+      `Which integration or sync path does "${baseTitle}" target?`,
+      'What systems and objects are involved, and what exact data or events should move between them?',
+      'What acceptance criteria should confirm the integration behaves correctly?',
+      'What constraints matter for credentials, retries, rate limits, or data ownership?',
+    ];
+  }
+  if (topic === 'data model') {
+    return [
+      `Which schema or persistence change is actually needed for "${baseTitle}"?`,
+      'What reads/writes should behave differently after the change?',
+      'What acceptance criteria should verify the migration or data behavior?',
+      'What constraints matter for data safety, rollout order, or backfill scope?',
+    ];
+  }
+  if (topic === 'verification') {
+    return [
+      `What exact verification outcome is expected from "${baseTitle}"?`,
+      'Which checks, tests, or scenarios must pass for this to count as done?',
+      'What acceptance criteria should I encode or document explicitly?',
+      'What constraints matter for runtime, environment, or test data?',
+    ];
+  }
+  if (topic === 'current failure') {
+    return [
+      `What exact failure or incorrect behavior is "${baseTitle}" referring to?`,
+      'What should happen instead, in one concrete before/after example?',
+      'What acceptance criteria should prove the fix is complete and prevent regressions?',
+      'What constraints or non-goals should limit the change?',
+    ];
+  }
+  return [
+    `What concrete outcome should "${baseTitle}" produce?`,
+    'What is the expected result or acceptance criteria when this task is complete?',
+    'What inputs, examples, or affected files/components should guide the implementation?',
+    'What constraints, non-goals, or dependencies should shape the solution?',
+  ];
+}
+
+const contextFile = process.env.AGENTBOARD_CONTEXT_FILE || '';
+const workflowConfig = parseJson(process.env.AGENTBOARD_WORKFLOW_CONFIG || '{}');
+const profile = parseJson(process.env.AGENTBOARD_AGENT_PROFILE || '{}');
+const markdown = contextFile && fs.existsSync(contextFile) ? fs.readFileSync(contextFile, 'utf8') : '';
+const title = firstHeading(markdown);
+const workflowCandidates = readStringCandidates(workflowConfig);
+const profileCandidates = readStringCandidates(profile);
+const audience = pickField(
+  [...workflowCandidates, ...profileCandidates],
+  [/(^|\.)(audience|targetaudience|workflowaudience)$/, /(^|\.)(persona|team)$/, /(^|\.)(requiredrole|required_role)$/]
+);
+const requiredRole = pickField(
+  [...workflowCandidates, ...profileCandidates],
+  [/(^|\.)(requiredrole|required_role)$/, /(^|\.)(role|owner)$/, /(^|\.)(profile\.key|key)$/]
+);
+const inferred = inferIntent(title);
+const questions = questionSet(inferred.topic, title).slice(0, 5);
+const lines = [
+  'I cannot finish this clarify run with the current bootstrap fallback. I need the missing details below.',
+  '',
+  `Task: ${process.env.AGENTBOARD_TASK || 'unknown'}`,
+  `Run: ${process.env.AGENTBOARD_RUN || 'unknown'}`,
+];
+if (title) lines.push(`Title: ${title}`);
+if (audience) lines.push(`Audience: ${audience}`);
+if (requiredRole) lines.push(`Required role: ${requiredRole}`);
+lines.push(`Likely intent: ${inferred.intent} (inferred from title${title ? '' : ' not available'})`);
+lines.push('', 'Please answer:');
+questions.forEach((question, index) => {
+  lines.push(`${index + 1}. ${question}`);
+});
+process.stdout.write(`${lines.join('\n')}\n`);
+NODE
+}
+
 write_bootstrap_markdown() {
   local artifact_path="$1"
   local artifact_name="$2"
@@ -242,14 +448,7 @@ if [[ -n "${context_file}" && -f "${context_file}" ]]; then
 fi
 
 if is_clarify_profile && [[ "${AGENTBOARD_DEFAULT_AGENT_CLARIFY_SUCCEED:-}" != "1" ]]; then
-  cat > .agentboard/waiting-on-human <<EOF
-I need a real clarification agent or more ticket detail before I can produce the required clarification artifact.
-
-Task: ${task_key}
-Run: ${run_id}
-
-Please add the concrete goal, expected behaviour, acceptance criteria, and any constraints or non-goals for this work.
-EOF
+  write_waiting_on_human
 
   cat > .agentboard/usage.json <<EOF
 {
