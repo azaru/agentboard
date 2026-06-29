@@ -162,6 +162,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 52. Los integration tests no corren contra una base que no parezca de test.
     Los `*.integration.test.ts` solo se ejecutan cuando `DATABASE_URL` apunta a una base cuyo nombre contiene `test`; si falta `DATABASE_URL` o apunta a una base de trabajo/dev, quedan skipped. La unica salida explicita es `AGENTBOARD_ALLOW_NON_TEST_DATABASE=1`, pensada para ejecuciones manuales conscientes. Los unit tests no dependen de Postgres. Esto evita que una ejecucion accidental con `.env` contamine proyectos/runs reales.
 
+53. `exit.to` auto-avanza tras un run exitoso si no hay requisito de salida.
+    Un run `waiting_on_human` es el bloqueo de aclaracion; un run `succeeded` con artifacts validos no debe dejar la task aparcada en el mismo estado cuando el workflow declara `exit.to` y no declara `exit.requires`. Core auto-mueve la task como `system`, emite `task.state_changed` y dispara `on_enter` del siguiente estado. Si el estado exige `human_approve` o checklist, no hay auto-avance. En `software-team`, `clarify-business` auto-avanza a `clarify-technical`; `clarify-technical` conserva aprobacion humana antes de `ready-to-develop`.
+
 ## Deuda Activa
 
 - (sin deuda activa)

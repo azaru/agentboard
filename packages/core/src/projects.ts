@@ -52,7 +52,6 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
         ],
       },
       exit: {
-        requires: 'human_approve',
         to: 'clarify-technical',
       },
       clarifySla: {

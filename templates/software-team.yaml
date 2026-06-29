@@ -129,11 +129,14 @@ states:
         # .agentboard/context/. The runner attaches it as a versioned ContextDoc
         # on the task (POST /v1/projects/:id/tasks/:key/context). Later stages read it on claim.
         output_artifact: refined-spec.md
+    on_run_finished:
+      actions:
+        - type: artifact.validate
+          required: [refined-spec.md]
     exit:
-      # human_approve: business/product owner reviews refined-spec.md and
-      # explicitly calls `agentboard move <KEY> clarify-technical`.
-      # No auto-advance here — business sign-off is the gate.
-      requires: human_approve
+      # Business clarify is complete when refined-spec.md validates. A successful
+      # run auto-advances to technical clarify; blocking questions use
+      # waiting_on_human instead of parking the state for manual approval.
       to: clarify-technical
     clarify_sla:
       warn_after: 2d

@@ -14,7 +14,7 @@ import {
   loadStableContextSourceState,
   stableContextHash,
 } from '../runContextStableHash.js';
-import { getProjectTask } from '../tasks.js';
+import { getProjectTask, moveProjectTask } from '../tasks.js';
 import { enqueueCommentMirrorJobsForComment } from './commentMirroring.js';
 import { enqueueArtifactPublishJobs } from './publicationOutbox.js';
 import { enqueuePrOpenJobs } from './pullRequestOutbox.js';
@@ -63,6 +63,14 @@ function stringValue(record: Record<string, unknown>, key: string): string | nul
 
 function clarificationThreadId(taskId: string, workflow: string): string {
   return `${taskId}:${workflow}`;
+}
+
+function autoAdvanceTarget(stateCfg: unknown): string | null {
+  const state = stateCfg !== null && typeof stateCfg === 'object' && !Array.isArray(stateCfg)
+    ? stateCfg as { exit?: { requires?: unknown; to?: unknown } }
+    : {};
+  if (state.exit?.requires === 'human_approve') return null;
+  return typeof state.exit?.to === 'string' && state.exit.to.trim() ? state.exit.to : null;
 }
 
 export interface RunWorkItem {
@@ -330,6 +338,7 @@ export async function finishRunWorkItem(
   return withTransaction(db, async (tx) => {
     const runBeforeFinish = await getRun(tx, input.runId);
     if (!runBeforeFinish) throw new NotFoundError(`Run '${input.runId}' not found`);
+    let finishedTask = task;
     const actionResult = await executeRunFinishedActions(tx, {
       projectId: input.projectId,
       task,
@@ -346,7 +355,9 @@ export async function finishRunWorkItem(
     const repairCfg = stateCfg?.repair;
     const currentAttempt = Number((runBeforeFinish.workflowConfig as Record<string, unknown> | undefined)?.['repair_attempt'] ?? 0);
     const decision = decideRepair({ verifyGateFailed: actionResult.verifyGateFailed, repair: repairCfg, currentAttempt });
+    let createdRepairRun = false;
     if (decision.action === 'create') {
+      createdRepairRun = true;
       const repairWorkflow = stateCfg?.onEnter?.runWorkflow ?? runBeforeFinish.workflow;
       const v = input.verification;
       await createPendingRun(tx, {
@@ -489,6 +500,18 @@ export async function finishRunWorkItem(
         },
       });
     }
-    return { result, task, publishJobs, commentMirrorJobs, prOpenJobs };
+    const target = autoAdvanceTarget(stateCfg);
+    if (
+      input.status === 'succeeded' &&
+      target &&
+      !createdRepairRun &&
+      !actionResult.verifyGateFailed
+    ) {
+      finishedTask = await moveProjectTask(tx, input.projectId, input.taskKey, target, {
+        name: 'system',
+        role: 'system',
+      });
+    }
+    return { result, task: finishedTask, publishJobs, commentMirrorJobs, prOpenJobs };
   });
 }

@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   getRun: vi.fn(),
   listRuns: vi.fn(),
   getProjectTask: vi.fn(),
+  moveProjectTask: vi.fn(),
   getContext: vi.fn(),
   listComments: vi.fn(),
   finishRun: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock('../runs.js', () => ({
 
 vi.mock('../tasks.js', () => ({
   getProjectTask: mocks.getProjectTask,
+  moveProjectTask: mocks.moveProjectTask,
 }));
 
 vi.mock('../context.js', () => ({
@@ -240,6 +242,7 @@ describe('finishRunWorkItem clarification events', () => {
     mocks.enqueueCommentMirrorJobsForComment.mockResolvedValue([]);
     mocks.enqueueArtifactPublishJobs.mockResolvedValue([]);
     mocks.enqueuePrOpenJobs.mockResolvedValue([]);
+    mocks.moveProjectTask.mockResolvedValue({ ...task(), state: 'clarify-technical' });
   });
 
   it('emits clarification.question_opened when a work item waits on a human', async () => {
@@ -274,6 +277,67 @@ describe('finishRunWorkItem clarification events', () => {
         threadId: 'task-1:clarify',
       },
     });
+  });
+
+  it('auto-advances a succeeded run to exit.to when no exit requirement is configured', async () => {
+    mocks.workflowActionContextForTask.mockResolvedValueOnce({
+      workflowConfig: { states: { 'clarify-business': { exit: { to: 'clarify-technical' } } } },
+      onRunFinishedActions: [],
+    });
+    mocks.addComment.mockResolvedValue(null);
+    mocks.finishRun.mockResolvedValue({
+      ...run(),
+      id: 'run-current',
+      status: 'succeeded',
+      finishedAt: new Date('2026-06-29T10:00:00Z'),
+    });
+
+    const result = await finishRunWorkItem({} as never, {
+      runId: 'run-current',
+      taskKey: '1',
+      projectId: 'project-1',
+      worker: 'runner-1',
+      status: 'succeeded',
+      artifacts: [{ name: 'refined-spec.md', content: '# Spec' }],
+      comments: [],
+      artifactAdapters: [],
+      commentAdapters: [],
+    });
+
+    expect(mocks.moveProjectTask).toHaveBeenCalledWith(expect.anything(), 'project-1', '1', 'clarify-technical', {
+      name: 'system',
+      role: 'system',
+    });
+    expect(result.task.state).toBe('clarify-technical');
+  });
+
+  it('does not auto-advance when the state requires human approval', async () => {
+    mocks.workflowActionContextForTask.mockResolvedValueOnce({
+      workflowConfig: { states: { 'clarify-business': { exit: { requires: 'human_approve', to: 'clarify-technical' } } } },
+      onRunFinishedActions: [],
+    });
+    mocks.addComment.mockResolvedValue(null);
+    mocks.finishRun.mockResolvedValue({
+      ...run(),
+      id: 'run-current',
+      status: 'succeeded',
+      finishedAt: new Date('2026-06-29T10:00:00Z'),
+    });
+
+    const result = await finishRunWorkItem({} as never, {
+      runId: 'run-current',
+      taskKey: '1',
+      projectId: 'project-1',
+      worker: 'runner-1',
+      status: 'succeeded',
+      artifacts: [{ name: 'refined-spec.md', content: '# Spec' }],
+      comments: [],
+      artifactAdapters: [],
+      commentAdapters: [],
+    });
+
+    expect(mocks.moveProjectTask).not.toHaveBeenCalled();
+    expect(result.task.state).toBe('clarify-business');
   });
 });
 

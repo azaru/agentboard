@@ -407,6 +407,66 @@ states:
     await deleteProject(pool, project.slug);
   });
 
+  it('auto-advances succeeded runs to exit.to and fires the next state trigger', async () => {
+    const project = await createProject(pool, {
+      name: 'Auto Advance Project',
+      config: parseConfig(`
+name: auto-advance-project
+initial_state: business
+done_state: done
+states:
+  business:
+    on_run_finished:
+      actions:
+        - type: artifact.validate
+          required: [refined-spec.md]
+    exit:
+      to: technical
+  technical:
+    on_enter:
+      run_workflow: clarify
+      agent_profile: technical-clarifier
+    transitions: [done]
+  done: {}
+`).config!,
+    });
+    const task = await createTaskForProject(pool, project.id, {
+      title: 'auto advance task',
+      state: 'business',
+      actor: 'tester',
+    });
+    const run = await createRun(pool, {
+      projectId: project.id,
+      taskKey: task.key,
+      workflow: 'clarify',
+    });
+    await startRun(pool, run!.id, 'worker-1');
+
+    await finishRunWorkItem(pool, {
+      runId: run!.id,
+      taskKey: task.key,
+      projectId: project.id,
+      worker: 'worker-1',
+      status: 'succeeded',
+      artifacts: [{ name: 'refined-spec.md', content: '# Refined' }],
+      comments: [],
+      artifactAdapters: [],
+      commentAdapters: [],
+      prAdapters: [],
+    });
+
+    const moved = await getProjectTask(pool, { projectId: project.id, taskKey: task.key });
+    expect(moved?.state).toBe('technical');
+    const runs = await listRuns(pool, { taskKey: task.key, projectId: project.id });
+    expect(runs.some(candidate =>
+      candidate.id !== run!.id &&
+      candidate.workflow === 'clarify' &&
+      candidate.status === 'pending'
+    )).toBe(true);
+
+    await deleteProject(pool, project.slug);
+  });
+
   describe('repair trigger', () => {
     it('creates exactly one pending repair run when verification fails and repair is enabled', async () => {
       const project = await createProject(pool, {
@@ -722,6 +782,9 @@ states:
     expect(template!.defaultConfig.states['clarify-business']?.onRunFinished?.actions).toEqual([
       { type: 'artifact.validate', required: ['refined-spec.md'] },
     ]);
+    expect(template!.defaultConfig.states['clarify-business']?.exit).toEqual({
+      to: 'clarify-technical',
+    });
     expect(template!.defaultConfig.states['clarify-technical']?.onRunFinished?.actions).toEqual([
       {
         type: 'artifact.validate',
