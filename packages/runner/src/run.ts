@@ -66,11 +66,13 @@ function isClarifyCapableRun(workflow: string, agentProfile: unknown): boolean {
 function renderClarificationProtocol(): string {
   return [
     'Clarification question generation:',
-    '1. Infer everything you can from the task title, description, conversation, context docs, context evidence, repo context, technical scope, previous runs, workflow config, and agent profile before asking questions.',
-    '2. Ask only blocking questions. Do not ask for information that is already knowable or can be reasonably inferred from the provided context and repository.',
-    '3. When blocked, write the human-facing question to `.agentboard/waiting-on-human` and also write `.agentboard/artifacts/clarification-question-analysis.md`.',
-    '4. The clarification audit artifact must include: known facts, inferred intent, missing blocking decisions, generated questions, and why each question is blocking.',
-    '5. If the task is clear enough to proceed, do not ask questions. Produce the expected clarify artifact for this workflow/profile and succeed.',
+    '1. Before asking humans anything, inspect the task title, description, conversation, context docs, context evidence, repository code/context, technical scope, previous runs, workflow config, and agent profile.',
+    '2. Infer every answer that can reasonably be inferred from that documentation and code. Treat inferred answers as answered; do not ask humans to restate them.',
+    '3. Ask only for decisions that are still blocking after that analysis. Do not ask for information that is already knowable or reasonably inferable from the provided documentation, code, context, and repository.',
+    '4. Each generated question must state why the answer cannot be inferred from the available documentation/code/context and why it blocks progress.',
+    '5. When blocked, write the human-facing question to `.agentboard/waiting-on-human` and also write `.agentboard/artifacts/clarification-question-analysis.md`.',
+    '6. The clarification audit artifact must include: checked documentation/code/context, known facts, inferred answers, inferred intent, missing blocking decisions, generated questions, and why each question is not inferable and blocking.',
+    '7. If the task is clear enough to proceed, do not ask questions. Produce the expected clarify artifact for this workflow/profile and succeed.',
   ].join('\n');
 }
 

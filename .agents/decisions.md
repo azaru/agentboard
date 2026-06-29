@@ -165,6 +165,9 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 53. `exit.to` auto-avanza tras un run exitoso si no hay requisito de salida.
     Un run `waiting_on_human` es el bloqueo de aclaracion; un run `succeeded` con artifacts validos no debe dejar la task aparcada en el mismo estado cuando el workflow declara `exit.to` y no declara `exit.requires`. Core auto-mueve la task como `system`, emite `task.state_changed` y dispara `on_enter` del siguiente estado. Si el estado exige `human_approve` o checklist, no hay auto-avance. En `software-team`, `clarify-business` auto-avanza a `clarify-technical`; `clarify-technical` conserva aprobacion humana antes de `ready-to-develop`.
 
+54. Las preguntas de clarify deben ser inferidas y auditables.
+    El runner renderiza el `promptTemplate` del perfil como instrucciones directas en `.agentboard/context.md`; no queda enterrado solo en el JSON de metadata. En perfiles/workflows de clarify se anade un protocolo explicito: antes de preguntar, el agente debe revisar titulo, descripcion, conversacion, docs, evidencia, codigo/contexto de repo, scope tecnico, runs previos y config; las respuestas inferibles desde documentacion o codigo cuentan como respondidas. Solo puede preguntar decisiones todavia bloqueantes, y cada pregunta debe explicar por que no se pudo inferir de la documentacion/codigo/contexto y por que bloquea. Si pregunta, debe escribir `.agentboard/waiting-on-human` y el artifact `.agentboard/artifacts/clarification-question-analysis.md` con lo revisado, hechos conocidos, respuestas inferidas, decisiones faltantes y preguntas generadas.
+
 ## Deuda Activa
 
 - (sin deuda activa)
