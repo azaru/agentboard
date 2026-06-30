@@ -286,6 +286,11 @@ export interface ClaimNextTaskInput {
   worker: string;
   ttlSeconds: number;
   source?: string;
+  metadataFilter?: {
+    automation: {
+      autoImplement: true;
+    };
+  };
 }
 
 export interface ProjectAdoption {

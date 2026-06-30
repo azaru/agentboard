@@ -304,6 +304,7 @@ export async function syncJiraIntegration(
         title: normalizedIssue.title,
         description: normalizedIssue.description,
         state,
+        metadata: normalizedIssue.metadata,
         actor,
       });
 
@@ -341,6 +342,7 @@ export async function syncJiraIntegration(
             scope,
             title: normalizedIssue.title,
             description: normalizedIssue.description,
+            metadata: normalizedIssue.metadata,
             to: state,
             actor,
             forcedSource: 'jira-sync',
@@ -495,6 +497,7 @@ export async function handleJiraWebhook(input: {
         title: normalizedIssue.title,
         description: normalizedIssue.description,
         state,
+        metadata: normalizedIssue.metadata,
         actor: 'jira-adapter',
       });
 
@@ -509,12 +512,30 @@ export async function handleJiraWebhook(input: {
     if (webhookEvent === 'jira:issue_updated') {
       const newStatusName = normalizeJiraStatusChange(body);
       if (!newStatusName) {
+        if (!issueKey) {
+          return { ok: true, action: 'ignored', reason: 'no_issue_key' };
+        }
+        const synced = await txRuntime.workItems.upsert({
+          provider: 'jira',
+          externalId: issueKey,
+          scope: jiraProject,
+          title: normalizedIssue.title,
+          description: normalizedIssue.description,
+          state: jiraProject.statusMap[normalizedIssue.statusName] ?? jiraProject.initialState,
+          metadata: normalizedIssue.metadata,
+          actor: 'jira-adapter',
+        });
         await txRuntime.workItems.recordEvent({
           scope: jiraProject,
           actor: 'jira-adapter',
-          payload: { deliveryId, webhookEvent, reason: 'no_status_change' },
+          payload: {
+            deliveryId,
+            webhookEvent,
+            reason: 'no_status_change',
+            taskKey: synced.task.key,
+          },
         });
-        return { ok: true, action: 'webhook.received' };
+        return { ok: true, action: synced.action === 'created' ? 'task_created' : 'task_unchanged', key: synced.task.key };
       }
 
       const logicalState = jiraProject.statusMap[newStatusName];
@@ -538,6 +559,7 @@ export async function handleJiraWebhook(input: {
         scope: jiraProject,
         title: normalizedIssue.title,
         description: normalizedIssue.description,
+        metadata: normalizedIssue.metadata,
         to: logicalState,
         createState: jiraProject.initialState,
         actor: 'jira-adapter',

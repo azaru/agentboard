@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { getExternalWorkItemVerificationGate } from './application/externalWorkSync.js';
+import {
+  getExternalWorkItemVerificationGate,
+  upsertExternalWorkItem,
+} from './application/externalWorkSync.js';
 import type { Db } from './types.js';
 
 describe('external work verification gate', () => {
@@ -65,6 +68,90 @@ describe('external work verification gate', () => {
   });
 });
 
+describe('external work metadata sync', () => {
+  it('preserves manual task metadata and replaces only automation metadata', async () => {
+    const existing = taskRow({
+      metadata: {
+        repo: 'web',
+        components: ['api'],
+        automation: {
+          autoImplement: true,
+          source: { provider: 'jira', kind: 'label', value: 'old' },
+        },
+      },
+    });
+    const updated = taskRow({
+      metadata: {
+        repo: 'web',
+        components: ['api'],
+        automation: {
+          autoImplement: true,
+          source: { provider: 'jira', kind: 'label', value: 'agentboard:auto-implement' },
+        },
+      },
+    });
+    const db = fakeDb([
+      { rows: [existing] },
+      { rows: [existing] },
+      { rows: [updated] },
+      { rows: [eventRow()] },
+    ]);
+
+    const synced = await upsertExternalWorkItem(db, {
+      provider: 'jira',
+      externalId: 'AB-1',
+      title: 'Implement',
+      scope: { projectId: 'project-1', projectSlug: 'project', initialState: 'intake' },
+      actor: 'jira-sync',
+      metadata: {
+        automation: {
+          autoImplement: true,
+          source: { provider: 'jira', kind: 'label', value: 'agentboard:auto-implement' },
+        },
+      },
+    });
+
+    expect(synced.action).toBe('unchanged');
+    expect(synced.task.metadata).toEqual(updated.metadata);
+    expect(JSON.parse(String(db.query.mock.calls[2]?.[1]?.[0]))).toEqual(updated.metadata);
+  });
+
+  it('removes prior automation metadata when the adapter no longer sends it', async () => {
+    const existing = taskRow({
+      metadata: {
+        repo: 'web',
+        automation: {
+          autoImplement: true,
+          source: { provider: 'jira', kind: 'label', value: 'agentboard:auto-implement' },
+        },
+      },
+    });
+    const updated = taskRow({
+      metadata: {
+        repo: 'web',
+      },
+    });
+    const db = fakeDb([
+      { rows: [existing] },
+      { rows: [existing] },
+      { rows: [updated] },
+      { rows: [eventRow()] },
+    ]);
+
+    const synced = await upsertExternalWorkItem(db, {
+      provider: 'jira',
+      externalId: 'AB-1',
+      title: 'Implement',
+      scope: { projectId: 'project-1', projectSlug: 'project', initialState: 'intake' },
+      actor: 'jira-sync',
+    });
+
+    expect(synced.action).toBe('unchanged');
+    expect(synced.task.metadata).toEqual({ repo: 'web' });
+    expect(JSON.parse(String(db.query.mock.calls[2]?.[1]?.[0]))).toEqual({ repo: 'web' });
+  });
+});
+
 function fakeDb(results: Array<{ rows: unknown[] }>): Db & { query: ReturnType<typeof vi.fn> } {
   return {
     query: vi.fn(async () => {
@@ -75,7 +162,7 @@ function fakeDb(results: Array<{ rows: unknown[] }>): Db & { query: ReturnType<t
   } as unknown as Db & { query: ReturnType<typeof vi.fn> };
 }
 
-function taskRow() {
+function taskRow(overrides: Record<string, unknown> = {}) {
   const now = new Date('2026-01-01T00:00:00Z');
   return {
     id: 'task-1',
@@ -91,6 +178,21 @@ function taskRow() {
     lease_expires_at: null,
     created_at: now,
     updated_at: now,
+    metadata: {},
+    ...overrides,
+  };
+}
+
+function eventRow() {
+  return {
+    id: 'event-1',
+    occurred_at: new Date('2026-01-01T00:00:00Z'),
+    type: 'task.metadata_updated',
+    project_id: 'project-1',
+    task_id: 'task-1',
+    run_id: null,
+    actor: 'jira-sync',
+    payload: {},
   };
 }
 

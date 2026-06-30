@@ -39,11 +39,30 @@ export interface TransitionPrincipal {
   role?: string;
 }
 
-export type TaskMetadata = Record<string, unknown>;
+export interface TaskMetadataAutomationSource {
+  provider: string;
+  kind: string;
+  value: string;
+}
+
+export interface TaskMetadataAutomation {
+  autoImplement: true;
+  source: TaskMetadataAutomationSource;
+}
+
+export type TaskMetadata = Record<string, unknown> & {
+  automation?: TaskMetadataAutomation;
+};
+
+export interface TaskMetadataFilter {
+  automation: {
+    autoImplement: true;
+  };
+}
 
 type TransitionActor = string | TransitionPrincipal;
 
-const TASK_METADATA_ALLOWED_KEYS = new Set(['runnerRepo', 'repo', 'repository', 'taskType', 'components']);
+const TASK_METADATA_ALLOWED_KEYS = new Set(['runnerRepo', 'repo', 'repository', 'taskType', 'components', 'automation']);
 const TASK_METADATA_MAX_BYTES = 4096;
 const TASK_METADATA_STRING_MAX_LENGTH = 120;
 const TASK_METADATA_COMPONENTS_MAX_ITEMS = 50;
@@ -80,6 +99,88 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function normalizeMetadataString(
+  value: unknown,
+  path: string,
+  errors: string[],
+): string | null {
+  if (typeof value !== 'string' || !value.trim()) {
+    errors.push(`${path} must be a non-empty string`);
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > TASK_METADATA_STRING_MAX_LENGTH) {
+    errors.push(`${path} must be at most ${TASK_METADATA_STRING_MAX_LENGTH} characters`);
+    return null;
+  }
+  return trimmed;
+}
+
+function validateAutomationMetadata(rawValue: unknown, errors: string[]): TaskMetadataAutomation | null {
+  const automation = asRecord(rawValue);
+  if (!automation) {
+    errors.push('metadata.automation must be an object');
+    return null;
+  }
+  if (automation['autoImplement'] !== true) {
+    errors.push('metadata.automation.autoImplement must be true');
+  }
+  const source = asRecord(automation['source']);
+  if (!source) {
+    errors.push('metadata.automation.source must be an object');
+    return null;
+  }
+  const provider = normalizeMetadataString(source['provider'], 'metadata.automation.source.provider', errors);
+  const kind = normalizeMetadataString(source['kind'], 'metadata.automation.source.kind', errors);
+  const value = normalizeMetadataString(source['value'], 'metadata.automation.source.value', errors);
+  const allowedSourceKeys = new Set(['provider', 'kind', 'value']);
+  for (const key of Object.keys(source)) {
+    if (!allowedSourceKeys.has(key)) {
+      errors.push(`metadata.automation.source.${key} is not an allowed key`);
+    }
+  }
+  const allowedAutomationKeys = new Set(['autoImplement', 'source']);
+  for (const key of Object.keys(automation)) {
+    if (!allowedAutomationKeys.has(key)) {
+      errors.push(`metadata.automation.${key} is not an allowed key`);
+    }
+  }
+  if (automation['autoImplement'] !== true || !provider || !kind || !value) return null;
+  return {
+    autoImplement: true,
+    source: { provider, kind, value },
+  };
+}
+
+function metadataFilterClause(filter: TaskMetadataFilter | undefined): string {
+  if (!filter) return '';
+  const errors: string[] = [];
+  const keys = Object.keys(filter);
+  for (const key of keys) {
+    if (key !== 'automation') errors.push(`metadata_filter.${key} is not an allowed key`);
+  }
+  if (filter.automation !== undefined) {
+    const automation = filter.automation;
+    if (!asRecord(automation)) {
+      errors.push('metadata_filter.automation must be an object');
+    } else {
+      for (const key of Object.keys(automation)) {
+        if (key !== 'autoImplement') errors.push(`metadata_filter.automation.${key} is not an allowed key`);
+      }
+      if (automation.autoImplement !== true) {
+        errors.push('metadata_filter.automation.autoImplement must be true');
+      }
+    }
+  }
+  if (errors.length > 0) {
+    throw new ValidationError('Invalid task metadata filter', errors);
+  }
+  if (filter.automation?.autoImplement === true) {
+    return " AND metadata @> '{\"automation\":{\"autoImplement\":true}}'::jsonb";
+  }
+  return '';
+}
+
 export function validateTaskMetadata(value: unknown): TaskMetadata {
   if (value === undefined) return {};
   const record = asRecord(value);
@@ -90,6 +191,11 @@ export function validateTaskMetadata(value: unknown): TaskMetadata {
   for (const [key, rawValue] of Object.entries(record)) {
     if (!TASK_METADATA_ALLOWED_KEYS.has(key)) {
       errors.push(`metadata.${key} is not an allowed key`);
+      continue;
+    }
+    if (key === 'automation') {
+      const automation = validateAutomationMetadata(rawValue, errors);
+      if (automation) metadata.automation = automation;
       continue;
     }
     if (key === 'components') {
@@ -909,19 +1015,22 @@ export async function claimNext(
   worker: string,
   ttlSeconds?: number,
   source?: string,
-  actor?: string
+  actor?: string,
+  metadataFilter?: TaskMetadataFilter,
 ): Promise<Task | null> {
   const doClaimNext = async (tx: pg.PoolClient): Promise<Task | null> => {
     const ttl = ttlSeconds ?? 3600;
     const principal = normalizeTransitionPrincipal(actor ?? worker);
     const config = await projectConfig(tx, projectId);
     const claimTo = claimTransitionTarget(config, state);
+    const metadataClause = metadataFilterClause(metadataFilter);
 
     const selected = await tx.query<TaskRow>(
       `SELECT * FROM tasks
        WHERE project_id = $1 AND state = $2
          AND external_deleted_at IS NULL
          AND (claimed_by IS NULL OR lease_expires_at < now())
+         ${metadataClause}
        ORDER BY created_at
        FOR UPDATE SKIP LOCKED
        LIMIT 1`,
@@ -983,11 +1092,12 @@ export async function claimNextProjectTask(
   worker: string,
   ttlSeconds?: number,
   source?: string,
-  actor?: string
+  actor?: string,
+  metadataFilter?: TaskMetadataFilter,
 ): Promise<Task | null> {
   const project = await getProject(db, projectIdOrSlug);
   if (!project) throw new NotFoundError(`Project '${projectIdOrSlug}' not found`);
-  return claimNext(db, project.id, state, worker, ttlSeconds, source, actor);
+  return claimNext(db, project.id, state, worker, ttlSeconds, source, actor, metadataFilter);
 }
 
 export async function releaseProjectTask(

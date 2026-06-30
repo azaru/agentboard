@@ -59,6 +59,36 @@ describe('AgentBoardApiClient task queue contract', () => {
     });
   });
 
+  it('claims the next project task with a metadata filter', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse(200, {
+        key: 'SOFT-2',
+        projectId: 'project-1',
+        title: 'Implement opted-in API',
+        description: '',
+        state: 'in-progress',
+      }),
+    );
+    const client = new AgentBoardApiClient('http://agentboard.test');
+
+    await client.claimNextProjectTask('api-project', {
+      state: 'ready-to-develop',
+      worker: 'worker-1',
+      ttlSeconds: 600,
+      source: 'daemon',
+      metadataFilter: { automation: { autoImplement: true } },
+    });
+
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(JSON.parse(String(init?.body))).toEqual({
+      state: 'ready-to-develop',
+      worker: 'worker-1',
+      ttl_seconds: 600,
+      source: 'daemon',
+      metadata_filter: { automation: { autoImplement: true } },
+    });
+  });
+
   it('creates project tasks with metadata through the project-first endpoint', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       jsonResponse(201, projectTaskBody('SOFT-1', 'ready', { repo: 'web' })),

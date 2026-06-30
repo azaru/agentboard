@@ -16,6 +16,7 @@ import { createPool, migrate, parseConfig,
   finishRunWorkItem, getRunContextEvidenceSnapshot, getRunWorkItem, listEvents, listWorkflowActionRuns,
   recordRunDeliveredContext,
   createDesignDecision, getDesignDecision, listDesignDecisions, updateDesignDecision,
+  upsertExternalWorkItem,
   ConflictError, InvalidTransitionError, NotFoundError, ValidationError,
   shouldSkipIntegrationTests } from './index.js';
 import type pg from 'pg';
@@ -1446,6 +1447,40 @@ ${actions}
     expect(result).toBeNull();
   });
 
+  it('claimNext can filter for auto-implement tasks', async () => {
+    await createTaskForProject(pool, 'test-project', {
+      title: 'Manual task',
+      state: 'backlog',
+      metadata: { repo: 'api' },
+    });
+    const automated = await createTaskForProject(pool, 'test-project', {
+      title: 'Auto task',
+      state: 'backlog',
+      metadata: {
+        repo: 'api',
+        automation: {
+          autoImplement: true,
+          source: { provider: 'jira', kind: 'label', value: 'agentboard:auto-implement' },
+        },
+      },
+    });
+
+    const claimed = await claimNextProjectTask(
+      pool,
+      'test-project',
+      'backlog',
+      'worker-auto',
+      3600,
+      undefined,
+      undefined,
+      { automation: { autoImplement: true } },
+    );
+
+    expect(claimed).not.toBeNull();
+    expect(claimed!.id).toBe(automated.id);
+    expect(claimed!.claimedBy).toBe('worker-auto');
+  });
+
   // ---- Lease expiry reclaim ----
   it('expired lease allows reclaim by another worker', async () => {
     await createTaskForProject(pool, 'test-project', { title: 'Lease test', state: 'backlog' });
@@ -1465,6 +1500,60 @@ ${actions}
     expect(reclaimed).not.toBeNull();
     expect(reclaimed!.id).toBe(claimed!.id);
     expect(reclaimed!.claimedBy).toBe('worker-2');
+  });
+
+  it('external work sync preserves manual metadata and clears stale automation metadata', async () => {
+    const existing = await createTaskForProject(pool, 'test-project', {
+      title: 'Synced Jira task',
+      state: 'backlog',
+      externalProvider: 'jira',
+      externalId: 'AB-77',
+      metadata: {
+        repo: 'web',
+        automation: {
+          autoImplement: true,
+          source: { provider: 'jira', kind: 'label', value: 'agentboard:auto-implement' },
+        },
+      },
+    });
+
+    const replaced = await upsertExternalWorkItem(pool, {
+      provider: 'jira',
+      externalId: 'AB-77',
+      title: 'Synced Jira task',
+      scope: {
+        projectId: existing.projectId,
+        projectSlug: 'test-project',
+        initialState: 'backlog',
+      },
+      actor: 'jira-sync',
+      metadata: {
+        automation: {
+          autoImplement: true,
+          source: { provider: 'jira', kind: 'label', value: 'custom:auto-implement' },
+        },
+      },
+    });
+    expect(replaced.task.metadata).toEqual({
+      repo: 'web',
+      automation: {
+        autoImplement: true,
+        source: { provider: 'jira', kind: 'label', value: 'custom:auto-implement' },
+      },
+    });
+
+    const cleared = await upsertExternalWorkItem(pool, {
+      provider: 'jira',
+      externalId: 'AB-77',
+      title: 'Synced Jira task',
+      scope: {
+        projectId: existing.projectId,
+        projectSlug: 'test-project',
+        initialState: 'backlog',
+      },
+      actor: 'jira-sync',
+    });
+    expect(cleared.task.metadata).toEqual({ repo: 'web' });
   });
 
   // ---- waiting_on_human resume on comment ----

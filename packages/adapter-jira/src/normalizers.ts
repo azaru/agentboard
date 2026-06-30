@@ -1,4 +1,7 @@
+import type { TaskMetadataAutomation } from '@agentboard/core';
 import type { AdfNode, JiraIssue, JiraIssueComment } from './client.js';
+
+export const JIRA_AUTO_IMPLEMENT_LABEL = 'agentboard:auto-implement';
 
 // ---- ADF (Atlassian Document Format) flattening ----
 
@@ -34,6 +37,7 @@ export interface JiraWebhookBody {
       description?: AdfNode | string | null;
       status?: { name?: string };
       project?: { key?: string };
+      labels?: string[];
       updated?: string;
     };
   };
@@ -54,6 +58,9 @@ export interface NormalizedJiraIssue {
   title: string;
   description: string;
   statusName: string;
+  metadata?: {
+    automation: TaskMetadataAutomation;
+  };
 }
 
 export interface NormalizedJiraComment {
@@ -94,22 +101,26 @@ export function deriveDeliveryId(body: JiraWebhookBody): string | null {
 
 export function normalizeJiraIssueFromWebhook(body: JiraWebhookBody): NormalizedJiraIssue {
   const issueKey = body.issue?.key;
+  const metadata = automationMetadataFromLabels(body.issue?.fields?.labels);
   return {
     key: issueKey,
     projectKey: body.issue?.fields?.project?.key,
     title: body.issue?.fields?.summary ?? issueKey ?? 'Untitled',
     description: jiraText(body.issue?.fields?.description),
     statusName: body.issue?.fields?.status?.name ?? '',
+    ...(metadata ? { metadata } : {}),
   };
 }
 
 export function normalizeJiraIssueFromSync(issue: JiraIssue): NormalizedJiraIssue {
   const issueKey = issue.key;
+  const metadata = automationMetadataFromLabels(issue.fields?.labels);
   return {
     key: issueKey,
     title: issue.fields?.summary ?? issueKey ?? 'Untitled',
     description: jiraText(issue.fields?.description),
     statusName: issue.fields?.status?.name ?? '',
+    ...(metadata ? { metadata } : {}),
   };
 }
 
@@ -123,4 +134,22 @@ export function normalizeJiraComment(body: JiraWebhookBody): NormalizedJiraComme
     author: body.comment?.author,
     body: body.comment?.body,
   });
+}
+
+function automationMetadataFromLabels(labels: unknown): NormalizedJiraIssue['metadata'] | undefined {
+  if (!Array.isArray(labels)) return undefined;
+  const hasAutoImplementLabel = labels.some((label) =>
+    typeof label === 'string' && label.trim() === JIRA_AUTO_IMPLEMENT_LABEL
+  );
+  if (!hasAutoImplementLabel) return undefined;
+  return {
+    automation: {
+      autoImplement: true,
+      source: {
+        provider: 'jira',
+        kind: 'label',
+        value: JIRA_AUTO_IMPLEMENT_LABEL,
+      },
+    },
+  };
 }

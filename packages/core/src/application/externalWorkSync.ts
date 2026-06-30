@@ -10,6 +10,9 @@ import {
   markTaskExternalDeleted,
   moveProjectTask,
   restoreTaskExternal,
+  updateProjectTaskMetadata,
+  type TaskMetadata,
+  type TaskMetadataAutomation,
 } from '../tasks.js';
 import { InvalidTransitionError } from '../errors.js';
 import type {
@@ -29,6 +32,9 @@ export interface ExternalWorkItemInput {
   title: string;
   description?: string;
   state?: string;
+  metadata?: {
+    automation?: TaskMetadataAutomation;
+  };
   scope: ExternalWorkScope;
   actor: string;
 }
@@ -95,6 +101,32 @@ function stateRequiresArtifactVerify(config: unknown, state: string): boolean {
   });
 }
 
+function metadataWithExternalAutomation(
+  existingMetadata: TaskMetadata,
+  externalMetadata: ExternalWorkItemInput['metadata'],
+): TaskMetadata {
+  const next = { ...existingMetadata };
+  if (externalMetadata && Object.prototype.hasOwnProperty.call(externalMetadata, 'automation')) {
+    next.automation = externalMetadata['automation'];
+  } else {
+    delete next.automation;
+  }
+  return next;
+}
+
+async function syncExternalAutomationMetadata(
+  db: Db,
+  task: Task,
+  input: ExternalWorkItemInput,
+): Promise<Task> {
+  const nextMetadata = metadataWithExternalAutomation(task.metadata, input.metadata);
+  if (JSON.stringify(nextMetadata) === JSON.stringify(task.metadata)) return task;
+  return updateProjectTaskMetadata(db, {
+    projectId: input.scope.projectId,
+    taskKey: task.key,
+  }, nextMetadata, input.actor);
+}
+
 export async function recordExternalDelivery(
   db: Db,
   provider: string,
@@ -116,7 +148,12 @@ export async function upsertExternalWorkItem(
   const existing = await getTaskByExternal(db, input.provider, input.externalId, {
     projectId: input.scope.projectId,
   });
-  if (existing) return { task: existing, action: 'unchanged' };
+  if (existing) {
+    return {
+      task: await syncExternalAutomationMetadata(db, existing, input),
+      action: 'unchanged',
+    };
+  }
 
   try {
     const task = await createTaskForProject(db, input.scope.projectId, {
@@ -125,6 +162,7 @@ export async function upsertExternalWorkItem(
       state: input.state ?? input.scope.initialState,
       externalProvider: input.provider,
       externalId: input.externalId,
+      metadata: metadataWithExternalAutomation({}, input.metadata),
       actor: input.actor,
     });
     return { task, action: 'created' };
@@ -134,7 +172,10 @@ export async function upsertExternalWorkItem(
       projectId: input.scope.projectId,
     });
     if (!raced) throw err;
-    return { task: raced, action: 'unchanged' };
+    return {
+      task: await syncExternalAutomationMetadata(db, raced, input),
+      action: 'unchanged',
+    };
   }
 }
 
@@ -151,12 +192,13 @@ export async function moveExternalWorkItem(
         ...input,
         state: input.createState ?? input.scope.initialState,
       })).task;
+  const metadataSyncedTask = await syncExternalAutomationMetadata(db, task, input);
 
-  if (task.state === input.to) {
-    return { task, action: existing ? 'unchanged' : 'created' };
+  if (metadataSyncedTask.state === input.to) {
+    return { task: metadataSyncedTask, action: existing ? 'unchanged' : 'created' };
   }
 
-  const moved = await moveProjectTask(db, input.scope.projectId, task.key, input.to, input.actor);
+  const moved = await moveProjectTask(db, input.scope.projectId, metadataSyncedTask.key, input.to, input.actor);
   return { task: moved, action: existing ? 'moved' : 'created' };
 }
 
@@ -292,17 +334,18 @@ export async function alignExternalWorkItemState(
   if (!existing) {
     return moveExternalWorkItem(db, input);
   }
-  if (existing.state === input.to) {
-    return { task: existing, action: 'unchanged' };
+  const metadataSyncedTask = await syncExternalAutomationMetadata(db, existing, input);
+  if (metadataSyncedTask.state === input.to) {
+    return { task: metadataSyncedTask, action: 'unchanged' };
   }
 
   try {
-    const moved = await moveProjectTask(db, input.scope.projectId, existing.key, input.to, input.actor);
+    const moved = await moveProjectTask(db, input.scope.projectId, metadataSyncedTask.key, input.to, input.actor);
     return { task: moved, action: 'moved' };
   } catch (err: unknown) {
     if (!(err instanceof InvalidTransitionError)) throw err;
     const forced = await forceAlignExternalWorkItemState(db, {
-      task: existing,
+      task: metadataSyncedTask,
       to: input.to,
       actor: input.actor,
       source: input.forcedSource ?? 'external-sync',

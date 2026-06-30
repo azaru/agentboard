@@ -8,6 +8,7 @@ import {
   validateTaskMetadata,
   type Db,
 } from './index.js';
+import { claimNext } from './tasks.js';
 
 describe('task external lookup', () => {
   it('scopes provider external ids by project when requested', async () => {
@@ -47,10 +48,26 @@ describe('task metadata validation', () => {
       repo: ' web ',
       taskType: ' feature ',
       components: [' api ', 'web', 'api'],
+      automation: {
+        autoImplement: true,
+        source: {
+          provider: ' jira ',
+          kind: ' label ',
+          value: ' agentboard:auto-implement ',
+        },
+      },
     })).toEqual({
       repo: 'web',
       taskType: 'feature',
       components: ['api', 'web'],
+      automation: {
+        autoImplement: true,
+        source: {
+          provider: 'jira',
+          kind: 'label',
+          value: 'agentboard:auto-implement',
+        },
+      },
     });
   });
 
@@ -59,8 +76,49 @@ describe('task metadata validation', () => {
     expect(() => validateTaskMetadata({ token: 'secret' })).toThrow('Invalid task metadata');
     expect(() => validateTaskMetadata({ repo: '' })).toThrow('Invalid task metadata');
     expect(() => validateTaskMetadata({ components: ['api', 42] })).toThrow('Invalid task metadata');
+    expect(() => validateTaskMetadata({ automation: { autoImplement: false } })).toThrow('Invalid task metadata');
+    expect(() => validateTaskMetadata({
+      automation: {
+        autoImplement: true,
+        source: { provider: 'jira', kind: 'label', value: '' },
+      },
+    })).toThrow('Invalid task metadata');
     expect(() => validateTaskMetadata({ components: Array.from({ length: 51 }, (_, i) => `c${i}`) }))
       .toThrow('Invalid task metadata');
+  });
+});
+
+describe('task queue claim filters', () => {
+  it('applies the auto-implement metadata filter inside the claim select', async () => {
+    const config = {
+      name: 'claim-filter-test',
+      initialState: 'ready-to-develop',
+      doneState: 'done',
+      states: {
+        'ready-to-develop': { onEnter: { mode: 'queue' } },
+        done: {},
+      },
+    };
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [{ config }] })
+      .mockResolvedValueOnce({ rows: [] });
+    const db = { query } as unknown as Db;
+
+    const claimed = await claimNext(
+      db,
+      'project-id',
+      'ready-to-develop',
+      'worker-1',
+      3600,
+      'daemon',
+      'worker-1',
+      { automation: { autoImplement: true } },
+    );
+
+    expect(claimed).toBeNull();
+    expect(query.mock.calls[1]?.[0]).toContain(
+      'metadata @> \'{"automation":{"autoImplement":true}}\'::jsonb',
+    );
   });
 });
 

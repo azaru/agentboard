@@ -171,6 +171,9 @@ export {
   validateTaskMetadata,
   type ProjectTaskRef,
   type TaskMetadata,
+  type TaskMetadataAutomation,
+  type TaskMetadataAutomationSource,
+  type TaskMetadataFilter,
   type TransitionPrincipal,
 } from './tasks.js';
 

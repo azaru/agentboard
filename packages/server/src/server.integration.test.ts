@@ -312,6 +312,57 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     expect(event.rows[0]?.payload.to).toBe('clarify-business');
   });
 
+  it('project task claim-next route filters for auto-implement metadata', async () => {
+    const manualRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/tasks`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        title: 'Manual task',
+        state: 'intake',
+        metadata: { repo: 'api' },
+      }),
+    });
+    expect(manualRes.statusCode).toBe(201);
+
+    const automatedRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/tasks`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        title: 'Auto task',
+        state: 'intake',
+        metadata: {
+          repo: 'api',
+          automation: {
+            autoImplement: true,
+            source: { provider: 'jira', kind: 'label', value: 'agentboard:auto-implement' },
+          },
+        },
+      }),
+    });
+    expect(automatedRes.statusCode).toBe(201);
+    const automated = JSON.parse(automatedRes.body);
+
+    const claimRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/tasks/claim-next`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        state: 'intake',
+        worker: 'project-worker',
+        metadata_filter: { automation: { autoImplement: true } },
+      }),
+    });
+    expect(claimRes.statusCode).toBe(200);
+    const claimed = JSON.parse(claimRes.body);
+    expect(claimed.key).toBe(automated.key);
+    expect(claimed.metadata.automation).toEqual({
+      autoImplement: true,
+      source: { provider: 'jira', kind: 'label', value: 'agentboard:auto-implement' },
+    });
+  });
+
   it('project task routes support task detail, comments, context, runs, leases, and done', async () => {
     const createRes = await app.inject({
       method: 'POST',

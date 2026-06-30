@@ -415,6 +415,7 @@ export class AgentBoardApiClient {
         worker: input.worker,
         ttl_seconds: input.ttlSeconds,
         source: input.source,
+        metadata_filter: input.metadataFilter,
       },
     );
     if (status === 204) return null;

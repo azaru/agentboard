@@ -13,6 +13,7 @@ import type {
   Run,
   Task,
 } from './types.js';
+import type { TaskMetadataAutomation } from './tasks.js';
 
 export type AdapterKind =
   | 'work_items'
@@ -126,6 +127,9 @@ export interface ExternalWorkItemSyncInput {
   title: string;
   description?: string;
   state?: string;
+  metadata?: {
+    automation?: TaskMetadataAutomation;
+  };
   scope: ExternalWorkScope;
   actor: string;
 }

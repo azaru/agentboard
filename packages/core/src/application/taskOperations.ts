@@ -28,6 +28,7 @@ import {
   releaseProjectTask,
   updateProjectTaskMetadata,
   type ProjectTaskRef,
+  type TaskMetadataFilter,
   type TransitionPrincipal,
 } from '../tasks.js';
 import {
@@ -133,9 +134,26 @@ export async function claimProjectTaskWork(
 
 export async function claimNextTaskInProject(
   db: Db,
-  input: { projectId: string; state: string; worker: string; actor?: string; ttlSeconds?: number; source?: string },
+  input: {
+    projectId: string;
+    state: string;
+    worker: string;
+    actor?: string;
+    ttlSeconds?: number;
+    source?: string;
+    metadataFilter?: TaskMetadataFilter;
+  },
 ): Promise<Task | null> {
-  return claimNextProjectTask(db, input.projectId, input.state, input.worker, input.ttlSeconds, input.source, input.actor);
+  return claimNextProjectTask(
+    db,
+    input.projectId,
+    input.state,
+    input.worker,
+    input.ttlSeconds,
+    input.source,
+    input.actor,
+    input.metadataFilter,
+  );
 }
 
 export async function releaseProjectTaskWork(

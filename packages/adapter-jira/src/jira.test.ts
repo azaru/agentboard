@@ -382,6 +382,48 @@ describe('jira normalizers', () => {
     });
   });
 
+  it('normalizes the auto-implement Jira label into task automation metadata', () => {
+    const expectedMetadata = {
+      automation: {
+        autoImplement: true,
+        source: {
+          provider: 'jira',
+          kind: 'label',
+          value: 'agentboard:auto-implement',
+        },
+      },
+    };
+
+    expect(normalizeJiraIssueFromSync({
+      key: 'AB-3',
+      fields: {
+        summary: 'Ship it',
+        status: { name: 'Ready for Dev' },
+        labels: ['triaged', 'agentboard:auto-implement'],
+      },
+    }).metadata).toEqual(expectedMetadata);
+
+    expect(normalizeJiraIssueFromWebhook({
+      issue: {
+        key: 'AB-4',
+        fields: {
+          summary: 'Ship webhook',
+          status: { name: 'Ready for Dev' },
+          labels: ['agentboard:auto-implement'],
+        },
+      },
+    }).metadata).toEqual(expectedMetadata);
+
+    expect(normalizeJiraIssueFromSync({
+      key: 'AB-5',
+      fields: {
+        summary: 'Manual',
+        status: { name: 'Ready for Dev' },
+        labels: ['triaged'],
+      },
+    }).metadata).toBeUndefined();
+  });
+
   it('extracts status changes and comment metadata', () => {
     expect(normalizeJiraStatusChange({
       changelog: {

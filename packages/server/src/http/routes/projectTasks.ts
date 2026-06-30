@@ -11,6 +11,7 @@ import {
   recordAttendedVerification,
   answerClarificationThread,
   setTaskMetadata,
+  ValidationError,
   type CapabilityAdapter,
   type CommentMirrorJob,
   type RunVerificationResult,
@@ -322,7 +323,13 @@ export function registerProjectTaskRoutes(
 
   app.post('/v1/projects/:id/tasks/claim-next', { preHandler: auth('projects:tasks:claim-next') }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const b = req.body as { state?: unknown; worker?: unknown; ttl_seconds?: unknown; source?: unknown };
+    const b = req.body as {
+      state?: unknown;
+      worker?: unknown;
+      ttl_seconds?: unknown;
+      source?: unknown;
+      metadata_filter?: unknown;
+    };
     if (typeof b?.state !== 'string' || typeof b?.worker !== 'string') {
       return err(reply, 400, 'bad_request', 'state and worker are required');
     }
@@ -337,6 +344,7 @@ export function registerProjectTaskRoutes(
         actor: getAuth(req).name,
         ttlSeconds: typeof b.ttl_seconds === 'number' ? b.ttl_seconds : undefined,
         source: typeof b.source === 'string' ? b.source : undefined,
+        metadataFilter: parseClaimNextMetadataFilter(b.metadata_filter),
       });
       if (task === null) return reply.code(204).send();
       await processDueWorkItemTransitionJobs();
@@ -359,6 +367,33 @@ export function registerProjectTaskRoutes(
     if (!requireProjectAccess(getAuth(req), project.id, reply)) return null;
     return project;
   }
+}
+
+function parseClaimNextMetadataFilter(value: unknown): { automation: { autoImplement: true } } | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new ValidationError('Invalid task metadata filter', ['metadata_filter must be an object']);
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (key !== 'automation') {
+      throw new ValidationError('Invalid task metadata filter', [`metadata_filter.${key} is not an allowed key`]);
+    }
+  }
+  const automation = record['automation'];
+  if (automation === undefined || automation === null || typeof automation !== 'object' || Array.isArray(automation)) {
+    throw new ValidationError('Invalid task metadata filter', ['metadata_filter.automation must be an object']);
+  }
+  const automationRecord = automation as Record<string, unknown>;
+  for (const key of Object.keys(automationRecord)) {
+    if (key !== 'autoImplement') {
+      throw new ValidationError('Invalid task metadata filter', [`metadata_filter.automation.${key} is not an allowed key`]);
+    }
+  }
+  if (automationRecord['autoImplement'] !== true) {
+    throw new ValidationError('Invalid task metadata filter', ['metadata_filter.automation.autoImplement must be true']);
+  }
+  return { automation: { autoImplement: true } };
 }
 
 function parseVerification(value: unknown): RunVerificationResult | null {

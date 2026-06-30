@@ -13,6 +13,7 @@ export interface JiraIssue {
     summary?: string;
     description?: AdfNode | string | null;
     status?: { name?: string };
+    labels?: string[];
   };
 }
 
@@ -114,7 +115,7 @@ export async function fetchJiraIssues(
   const email = requiredJiraCredential(credentials, 'email');
   const token = requiredJiraCredential(credentials, 'apiToken');
   const authHeader = jiraBasicAuthHeader(email, token);
-  const fields = 'summary,description,status';
+  const fields = 'summary,description,status,labels';
   const jql = `project = ${projectKey} ORDER BY created ASC`;
 
   const request = async (url: string): Promise<Response> =>
