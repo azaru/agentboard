@@ -234,14 +234,15 @@ export function registerRunRoutes(
       }
       comments.push({ body: comment['body'] });
     }
-    let head: { branch: string; sha: string; remoteUrl?: string } | undefined;
+    let head: { branch: string; sha: string; remoteUrl?: string; baseBranch?: string } | undefined;
     if (b.head !== undefined) {
       const headRecord = asRecord(b.head);
       if (
         !headRecord ||
         typeof headRecord['branch'] !== 'string' ||
         typeof headRecord['sha'] !== 'string' ||
-        (headRecord['remoteUrl'] !== undefined && typeof headRecord['remoteUrl'] !== 'string')
+        (headRecord['remoteUrl'] !== undefined && typeof headRecord['remoteUrl'] !== 'string') ||
+        (headRecord['baseBranch'] !== undefined && typeof headRecord['baseBranch'] !== 'string')
       ) {
         return err(reply, 400, 'bad_request', 'head must contain branch and sha strings');
       }
@@ -249,6 +250,7 @@ export function registerRunRoutes(
         branch: headRecord['branch'],
         sha: headRecord['sha'],
         remoteUrl: headRecord['remoteUrl'] as string | undefined,
+        baseBranch: headRecord['baseBranch'] as string | undefined,
       };
     }
     let verification: RunVerificationResult | undefined;

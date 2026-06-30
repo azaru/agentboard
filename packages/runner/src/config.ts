@@ -30,6 +30,7 @@ export interface AgentExecutorCommandConfig {
 
 export interface RunnerGitConfig {
   remote: string;
+  baseBranch?: string;
   branchTemplate: string;
   commitMessageTemplate: string;
   pushOnSuccess: boolean;
@@ -127,6 +128,8 @@ function parseWorkflowList(value: unknown): string[] {
 function defaultGitConfig(gitConfig: Record<string, unknown> = {}): RunnerGitConfig {
   return {
     remote: optionalTrimmedString(gitConfig['remote']) ?? 'origin',
+    baseBranch: optionalTrimmedString(gitConfig['baseBranch']) ??
+      optionalTrimmedString(gitConfig['defaultBranch']),
     branchTemplate:
       optionalTrimmedString(gitConfig['branchTemplate'])
         ? optionalTrimmedString(gitConfig['branchTemplate'])!
@@ -145,7 +148,7 @@ function validateGitConfig(
   gitConfig: Record<string, unknown>,
   prefix: string,
 ): void {
-  for (const key of ['remote', 'branchTemplate', 'commitMessageTemplate'] as const) {
+  for (const key of ['remote', 'baseBranch', 'defaultBranch', 'branchTemplate', 'commitMessageTemplate'] as const) {
     if (gitConfig[key] !== undefined) {
       if (typeof gitConfig[key] !== 'string') {
         errors.push(`${prefix}.${key} must be a string`);

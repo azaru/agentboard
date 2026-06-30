@@ -323,6 +323,15 @@ describe('planGitHubPullRequest', () => {
     });
   });
 
+  it('prefers the runner-reported base branch over integration config', () => {
+    const plan = planGitHubPullRequest({
+      task,
+      integration: { id: 'i1', config: { repositories: [{ repository: 'acme/api', defaultBranch: 'develop' }] } },
+      head: { ...head, baseBranch: 'release/2026-06' },
+    });
+    expect(plan?.baseBranch).toBe('release/2026-06');
+  });
+
   it('returns null when no configured repository matches the remote', () => {
     expect(planGitHubPullRequest({
       task,

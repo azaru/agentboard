@@ -42,6 +42,7 @@ agentExecutors:
 
 git:
   remote: origin
+  baseBranch: main
   branchTemplate: agentboard/{taskKey}-{runId}
   commitMessageTemplate: |
     {taskKey}: {taskTitle}

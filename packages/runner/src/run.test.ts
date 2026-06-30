@@ -255,12 +255,14 @@ describe('executeRun()', () => {
       worktreeDir: '/tmp/wt/SOFT-1-550e8400',
       branch: 'agentboard/SOFT-1-550e8400',
       baseBranch: 'main',
+      baseRef: 'main',
     });
     removeWorktree = vi.fn().mockResolvedValue(undefined);
     commitAndPushBranch = vi.fn().mockResolvedValue({
       branch: 'agentboard/SOFT-1-550e8400',
       sha: 'abc1234',
       remoteUrl: 'https://github.com/acme/api.git',
+      baseBranch: 'main',
     });
     listWorktreeChanges = vi.fn().mockResolvedValue([]);
     runCommand = vi.fn();
@@ -338,12 +340,48 @@ describe('executeRun()', () => {
       worktreeDir: '/tmp/wt/SOFT-1-550e8400',
       branch: 'agentboard/SOFT-1-550e8400',
       baseBranch: 'main',
+      baseRef: 'main',
       remote: 'origin',
       push: true,
     }));
     expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
       status: 'succeeded',
-      head: { branch: 'agentboard/SOFT-1-550e8400', sha: 'abc1234', remoteUrl: 'https://github.com/acme/api.git' },
+      head: { branch: 'agentboard/SOFT-1-550e8400', sha: 'abc1234', remoteUrl: 'https://github.com/acme/api.git', baseBranch: 'main' },
+    }));
+  });
+
+  it('uses configured git baseBranch for worktree setup and push comparison', async () => {
+    const { executeRun } = await loadExecuteRun();
+    const api = makeApi();
+    addWorktree.mockResolvedValueOnce({
+      worktreeDir: '/tmp/wt/SOFT-1-550e8400',
+      branch: 'agentboard/SOFT-1-550e8400',
+      baseBranch: 'develop',
+      baseRef: 'origin/develop',
+    });
+    commitAndPushBranch.mockResolvedValueOnce({
+      branch: 'agentboard/SOFT-1-550e8400',
+      sha: 'abc1234',
+      remoteUrl: 'https://github.com/acme/api.git',
+      baseBranch: 'develop',
+    });
+    mockCommandResult(0);
+
+    await executeRun(api as never, {
+      ...config,
+      git: { ...config.git, baseBranch: 'develop' },
+    }, run);
+
+    expect(addWorktree).toHaveBeenCalledWith(expect.objectContaining({
+      remote: 'origin',
+      baseBranch: 'develop',
+    }));
+    expect(commitAndPushBranch).toHaveBeenCalledWith(expect.objectContaining({
+      baseBranch: 'develop',
+      baseRef: 'origin/develop',
+    }));
+    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
+      head: expect.objectContaining({ baseBranch: 'develop' }),
     }));
   });
 
@@ -553,6 +591,7 @@ describe('executeRun()', () => {
       worktreesDir: '/tmp/wt/web',
       repoKey: 'web',
       branchTemplate: 'web/{taskKey}-{runId}',
+      remote: 'upstream',
     }));
     expect(commitAndPushBranch).toHaveBeenCalledWith(expect.objectContaining({
       remote: 'upstream',
@@ -891,7 +930,7 @@ describe('executeRun()', () => {
     expect(commitAndPushBranch).toHaveBeenCalledOnce();
     expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
       status: 'succeeded',
-      head: { branch: 'agentboard/SOFT-1-550e8400', sha: 'abc1234', remoteUrl: 'https://github.com/acme/api.git' },
+      head: { branch: 'agentboard/SOFT-1-550e8400', sha: 'abc1234', remoteUrl: 'https://github.com/acme/api.git', baseBranch: 'main' },
       verification: expect.objectContaining({
         passed: true,
         command: 'pnpm test',
@@ -1167,6 +1206,7 @@ describe('executeRun()', () => {
       branch: 'agentboard/SOFT-1-550e8400',
       sha: 'abc1234',
       remoteUrl: 'https://github.com/acme/api.git',
+      baseBranch: 'main',
     });
     expect(finishArg.verification.passed).toBe(true);
     expect(finishArg.verification.checks).toEqual([
@@ -1217,6 +1257,7 @@ describe('executeRun()', () => {
       branch: 'agentboard/SOFT-1-550e8400',
       sha: 'abc1234',
       remoteUrl: 'https://github.com/acme/api.git',
+      baseBranch: 'main',
     });
     expect(finishArg.verification).toEqual(expect.objectContaining({
       passed: true,

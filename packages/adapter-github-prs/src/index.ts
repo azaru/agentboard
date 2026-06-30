@@ -155,7 +155,7 @@ export function planGitHubPullRequest(input: {
   ].filter(Boolean).join('\n');
   return {
     repository: resolved.fullName,
-    baseBranch: resolved.baseBranch,
+    baseBranch: input.head.baseBranch ?? resolved.baseBranch,
     headBranch: input.head.branch,
     title: `${input.task.taskKey}: ${input.task.taskTitle}`,
     body,

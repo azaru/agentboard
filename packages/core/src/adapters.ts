@@ -64,6 +64,7 @@ export interface RunHead {
   branch: string;
   sha: string;
   remoteUrl?: string;
+  baseBranch?: string;
 }
 
 export interface PullRequestPlan {

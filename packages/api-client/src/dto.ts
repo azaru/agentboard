@@ -568,6 +568,6 @@ export interface FinishRunPayload {
   error?: string;
   artifacts?: Array<{ name: string; content: string; mimeType?: string }>;
   comments?: Array<{ body: string }>;
-  head?: { branch: string; sha: string; remoteUrl?: string };
+  head?: { branch: string; sha: string; remoteUrl?: string; baseBranch?: string };
   verification?: RunVerificationResult;
 }

@@ -154,6 +154,12 @@ When the run profile snapshot has `executorKey: codex-cli`, the runner uses
 `agentExecutors.codex-cli.command` for the same `implement` workflow. Without a
 matching local command, it falls back to `workflows.implement.command`.
 
+The runner's `git.baseBranch` controls both sides of the implementation flow:
+before creating a worktree it fetches `remote/baseBranch` and cuts the branch
+from that ref, then it reports the same base branch so the PR opens against it.
+When `baseBranch` is omitted, the runner keeps the previous local default-branch
+detection.
+
 Profiles can also declare `capabilities[]`, and workflows can route by simple
 task type:
 

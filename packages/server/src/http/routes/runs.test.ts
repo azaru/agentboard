@@ -79,6 +79,12 @@ describe('run routes', () => {
       payload: JSON.stringify({
         worker: 'worker',
         status: 'succeeded',
+        head: {
+          branch: 'agentboard/SOFT-1-run',
+          sha: 'abc123',
+          remoteUrl: 'https://github.com/acme/api.git',
+          baseBranch: 'develop',
+        },
         verification: {
           passed: true,
           checks: [{
@@ -98,6 +104,12 @@ describe('run routes', () => {
       runId: 'run-1',
       taskKey: 'SOFT-1',
       projectId: 'project-1',
+      head: {
+        branch: 'agentboard/SOFT-1-run',
+        sha: 'abc123',
+        remoteUrl: 'https://github.com/acme/api.git',
+        baseBranch: 'develop',
+      },
       verification: expect.objectContaining({
         passed: true,
         trust: 'self_reported',

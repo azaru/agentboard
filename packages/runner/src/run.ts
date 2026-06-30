@@ -481,14 +481,17 @@ export async function executeRun(
   let worktreeDir: string;
   let branch: string;
   let baseBranch: string;
+  let baseRef: string;
   try {
-    ({ worktreeDir, branch, baseBranch } = await addWorktree({
+    ({ worktreeDir, branch, baseBranch, baseRef } = await addWorktree({
       repoPath: selectedRepo.path,
       worktreesDir: selectedRepo.worktrees,
       taskKey,
       runId,
       branchTemplate: selectedRepo.git.branchTemplate,
       repoKey: selectedRepo.key,
+      remote: selectedRepo.git.remote,
+      baseBranch: selectedRepo.git.baseBranch,
     }));
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -1030,6 +1033,7 @@ export async function executeRun(
           worktreeDir,
           branch,
           baseBranch,
+          baseRef,
           remote: selectedRepo.git.remote,
           message: commitMessage,
           push: selectedRepo.git.pushOnSuccess,

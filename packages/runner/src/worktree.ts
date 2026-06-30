@@ -40,6 +40,7 @@ export interface WorktreeInfo {
   worktreeDir: string;
   branch: string;
   baseBranch: string;
+  baseRef: string;
 }
 
 function renderBranchTemplate(template: string, input: { taskKey: string; runId8: string; repoKey?: string }): string {
@@ -64,6 +65,8 @@ export async function addWorktree(opts: {
   runId: string;
   branchTemplate?: string;
   repoKey?: string;
+  remote?: string;
+  baseBranch?: string;
 }): Promise<WorktreeInfo> {
   const { repoPath, worktreesDir, taskKey, runId } = opts;
 
@@ -78,21 +81,32 @@ export async function addWorktree(opts: {
   // Ensure worktrees base dir exists
   mkdirSync(worktreesDir, { recursive: true });
 
-  const defaultBranch = await detectDefaultBranch(repoPath);
+  const remote = opts.remote ?? 'origin';
+  const baseBranch = opts.baseBranch ?? await detectDefaultBranch(repoPath);
+  const baseRef = opts.baseBranch ? `${remote}/${baseBranch}` : baseBranch;
+
+  if (opts.baseBranch) {
+    await execFileAsync(
+      'git',
+      ['fetch', remote, `+refs/heads/${baseBranch}:refs/remotes/${remote}/${baseBranch}`],
+      { cwd: repoPath },
+    );
+  }
 
   await execFileAsync(
     'git',
-    ['worktree', 'add', worktreeDir, '-b', branch, defaultBranch],
+    ['worktree', 'add', worktreeDir, '-b', branch, baseRef],
     { cwd: repoPath },
   );
 
-  return { worktreeDir, branch, baseBranch: defaultBranch };
+  return { worktreeDir, branch, baseBranch, baseRef };
 }
 
 export interface RunnerHead {
   branch: string;
   sha: string;
   remoteUrl?: string;
+  baseBranch: string;
 }
 
 export interface WorktreeChange {
@@ -124,6 +138,7 @@ export async function commitAndPushBranch(opts: {
   worktreeDir: string;
   branch: string;
   baseBranch: string;
+  baseRef?: string;
   remote: string;
   message: string;
   push: boolean;
@@ -136,7 +151,7 @@ export async function commitAndPushBranch(opts: {
     await git(['commit', '-m', message], worktreeDir);
   }
 
-  const aheadCount = await git(['rev-list', '--count', `${baseBranch}..HEAD`], worktreeDir);
+  const aheadCount = await git(['rev-list', '--count', `${opts.baseRef ?? baseBranch}..HEAD`], worktreeDir);
   if (aheadCount === '0') return null;
 
   const sha = await git(['rev-parse', 'HEAD'], worktreeDir);
@@ -151,7 +166,7 @@ export async function commitAndPushBranch(opts: {
     await git(['push', '-u', remote, branch], worktreeDir);
   }
 
-  return { branch, sha, remoteUrl };
+  return { branch, sha, remoteUrl, baseBranch };
 }
 
 async function isBranchPushed(

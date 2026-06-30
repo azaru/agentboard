@@ -269,6 +269,7 @@ describe('validate()', () => {
     const cfg = validate(validInput);
     expect(cfg.git).toEqual({
       remote: 'origin',
+      baseBranch: undefined,
       branchTemplate: 'agentboard/{taskKey}-{runId}',
       commitMessageTemplate: '{taskKey}: {taskTitle}\n\nAgentBoard run {runId} ({workflow}).',
       pushOnSuccess: true,
@@ -278,11 +279,20 @@ describe('validate()', () => {
   it('respects explicit git config', () => {
     const cfg = validate({
       ...validInput,
-      git: { remote: 'upstream', branchTemplate: 'ab/{taskKey}', pushOnSuccess: false },
+      git: { remote: 'upstream', baseBranch: 'develop', branchTemplate: 'ab/{taskKey}', pushOnSuccess: false },
     });
     expect(cfg.git.remote).toBe('upstream');
+    expect(cfg.git.baseBranch).toBe('develop');
     expect(cfg.git.branchTemplate).toBe('ab/{taskKey}');
     expect(cfg.git.pushOnSuccess).toBe(false);
+  });
+
+  it('accepts defaultBranch as a git baseBranch alias', () => {
+    const cfg = validate({
+      ...validInput,
+      git: { defaultBranch: 'release' },
+    });
+    expect(cfg.git.baseBranch).toBe('release');
   });
 
   it('accepts multiple repos and resolves repo per workflow', () => {
@@ -296,7 +306,7 @@ describe('validate()', () => {
           key: 'web',
           path: '/repos/web',
           worktrees: '/tmp/web-worktrees',
-          git: { remote: 'upstream', branchTemplate: 'web/{taskKey}-{runId}' },
+          git: { remote: 'upstream', baseBranch: 'develop', branchTemplate: 'web/{taskKey}-{runId}' },
         },
       ],
       workflows: {
@@ -318,6 +328,7 @@ describe('validate()', () => {
       worktrees: '/tmp/web-worktrees',
       git: {
         remote: 'upstream',
+        baseBranch: 'develop',
         branchTemplate: 'web/{taskKey}-{runId}',
       },
     });
