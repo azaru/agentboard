@@ -231,7 +231,7 @@ states:
     # {
     #   "schemaVersion": 2,
     #   "criteria": [
-    #     { "id": "tests-pass", "description": "Unit tests pass.", "repo": "api", "cwd": ".", "scope": "service", "check": { "type": "command", "command": "pnpm test" } }
+    #     { "id": "tests-pass", "description": "Unit tests pass.", "repo": "api", "cwd": ".", "scope": "service", "check": { "type": "command", "command": "pnpm install --frozen-lockfile --offline && pnpm test" } }
     #   ]
     # }
     # Example technical-scope.json:
@@ -243,7 +243,7 @@ states:
     #   "reviewers": ["tech-lead"],
     #   "risks": ["migration risk"],
     #   "noGoZones": ["packages/billing/legacy/**"],
-    #   "verificationPlan": [{ "acceptanceId": "tests-pass", "repo": "api", "command": "pnpm test" }],
+    #   "verificationPlan": [{ "acceptanceId": "tests-pass", "repo": "api", "command": "pnpm install --frozen-lockfile --offline && pnpm test" }],
     #   "implementationNotes": "Keep changes inside packages/api."
     # }
     on_run_finished:

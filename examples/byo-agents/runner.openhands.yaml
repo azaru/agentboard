@@ -21,7 +21,7 @@ workflows:
   implement:
     command: ./scripts/agentboard-default-agent
     mutationPolicy: code
-    verifyCommand: pnpm test
+    verifyCommand: pnpm install --frozen-lockfile --offline && pnpm test
     verifyTimeoutSeconds: 900
 
 agentExecutors:

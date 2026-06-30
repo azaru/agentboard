@@ -101,7 +101,7 @@ marks a result `attested` only after signature validation.
       "repo": "api",
       "cwd": ".",
       "scope": "service",
-      "check": { "type": "command", "command": "pnpm test:unit" }
+      "check": { "type": "command", "command": "pnpm install --frozen-lockfile --offline && pnpm test:unit" }
     }
   ]
 }
@@ -141,7 +141,7 @@ workflows:
   implement:
     command: ./scripts/agentboard-default-agent
     mutationPolicy: code
-    verifyCommand: pnpm test
+    verifyCommand: pnpm install --frozen-lockfile --offline && pnpm test
 
 agentExecutors:
   codex-cli:
