@@ -1353,6 +1353,58 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     expect(correctWorkerRes.statusCode).toBe(200);
   });
 
+  it('POST /v1/runs/:id/finish accepts check-only verification results', async () => {
+    const createRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/tasks`,
+      headers: { authorization: `Bearer ${adapterToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ title: 'Check-only verification task' }),
+    });
+    const taskKey: string = JSON.parse(createRes.body).key;
+
+    const runRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/tasks/${taskKey}/runs`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ workflow: 'implement' }),
+    });
+    const run = JSON.parse(runRes.body);
+
+    await app.inject({
+      method: 'POST',
+      url: `/v1/runs/${run.id}/start`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({ worker: 'owner-worker' }),
+    });
+
+    const finishRes = await app.inject({
+      method: 'POST',
+      url: `/v1/runs/${run.id}/finish`,
+      headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        worker: 'owner-worker',
+        status: 'succeeded',
+        verification: {
+          passed: true,
+          checks: [{
+            id: 'manual-review',
+            name: 'manual review',
+            passed: true,
+            status: 'skipped',
+            type: 'manual',
+            details: 'manual verification recorded by acceptance criteria',
+          }],
+        },
+      }),
+    });
+    expect(finishRes.statusCode).toBe(200);
+    expect(JSON.parse(finishRes.body).output.verification).toMatchObject({
+      passed: true,
+      trust: 'self_reported',
+      checks: [expect.objectContaining({ id: 'manual-review', passed: true })],
+    });
+  });
+
   it('POST /v1/runs/:id/delivered-context records the exact rendered context for the owning worker', async () => {
     const createRes = await app.inject({
       method: 'POST',
@@ -1579,6 +1631,16 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     const pendingRuns: Array<{ id: string }> = JSON.parse(pendingRes.body);
     expect(pendingRuns.some(candidate => candidate.id === run.id)).toBe(true);
     expect(pendingRuns.some(candidate => candidate.id === otherRun.id)).toBe(false);
+
+    const legacyPendingRes = await app.inject({
+      method: 'GET',
+      url: '/v1/runs/pending',
+      headers: { authorization: `Bearer ${scoped.token}` },
+    });
+    expect(legacyPendingRes.statusCode).toBe(200);
+    const legacyPendingRuns: Array<{ id: string }> = JSON.parse(legacyPendingRes.body);
+    expect(legacyPendingRuns.some(candidate => candidate.id === run.id)).toBe(true);
+    expect(legacyPendingRuns.some(candidate => candidate.id === otherRun.id)).toBe(false);
 
     const forbiddenStartRes = await app.inject({
       method: 'POST',

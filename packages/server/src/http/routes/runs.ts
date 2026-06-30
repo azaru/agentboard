@@ -69,18 +69,30 @@ export function registerRunRoutes(
     processPrOpenJobRefs,
   } = input;
 
-  app.get('/v1/runs', { preHandler: auth('runs:list') }, async (req, reply) => {
+  const listRuns = async (
+    req: FastifyRequest,
+    reply: FastifyReply,
+    overrides?: { status?: RunStatus }
+  ) => {
     const identity = getAuth(req);
     const q = req.query as { status?: string; workflow?: string; task?: string; project?: string };
     const projectId = await resolveRunProjectFilter(pool, identity, q.project, q.task, reply);
     if (projectId === false) return;
     return listRunItems(pool, {
-      status: q.status as RunStatus | undefined,
+      status: overrides?.status ?? q.status as RunStatus | undefined,
       workflow: q.workflow,
       taskKey: q.task,
       projectId,
       capabilities: identity.role === 'worker' ? identity.capabilities : null,
     });
+  };
+
+  app.get('/v1/runs', { preHandler: auth('runs:list') }, async (req, reply) => {
+    return listRuns(req, reply);
+  });
+
+  app.get('/v1/runs/pending', { preHandler: auth('runs:list') }, async (req, reply) => {
+    return listRuns(req, reply, { status: 'pending' });
   });
 
   app.get('/v1/runs/:id', { preHandler: auth('runs:get') }, async (req, reply) => {
@@ -245,11 +257,26 @@ export function registerRunRoutes(
       if (
         !verificationRecord ||
         typeof verificationRecord['passed'] !== 'boolean' ||
-        typeof verificationRecord['command'] !== 'string' ||
-        typeof verificationRecord['exitCode'] !== 'number' ||
-        typeof verificationRecord['timedOut'] !== 'boolean' ||
-        typeof verificationRecord['stdoutTail'] !== 'string' ||
-        typeof verificationRecord['stderrTail'] !== 'string' ||
+        (
+          verificationRecord['command'] !== undefined &&
+          typeof verificationRecord['command'] !== 'string'
+        ) ||
+        (
+          verificationRecord['exitCode'] !== undefined &&
+          typeof verificationRecord['exitCode'] !== 'number'
+        ) ||
+        (
+          verificationRecord['timedOut'] !== undefined &&
+          typeof verificationRecord['timedOut'] !== 'boolean'
+        ) ||
+        (
+          verificationRecord['stdoutTail'] !== undefined &&
+          typeof verificationRecord['stdoutTail'] !== 'string'
+        ) ||
+        (
+          verificationRecord['stderrTail'] !== undefined &&
+          typeof verificationRecord['stderrTail'] !== 'string'
+        ) ||
         (
           verificationRecord['durationMs'] !== undefined &&
           typeof verificationRecord['durationMs'] !== 'number'
@@ -259,7 +286,7 @@ export function registerRunRoutes(
           !Array.isArray(verificationRecord['checks'])
         )
       ) {
-        return err(reply, 400, 'bad_request', 'verification must contain passed, command, exitCode, timedOut, stdoutTail, and stderrTail');
+        return err(reply, 400, 'bad_request', 'verification must contain passed and valid optional fields');
       }
       const attestationRecord = asRecord(verificationRecord['attestation']);
       let attestation: RunVerificationResult['attestation'];
@@ -282,11 +309,21 @@ export function registerRunRoutes(
       }
       const parsedVerification: RunVerificationResult = {
         passed: verificationRecord['passed'],
-        command: verificationRecord['command'],
-        exitCode: verificationRecord['exitCode'],
-        timedOut: verificationRecord['timedOut'],
-        stdoutTail: verificationRecord['stdoutTail'],
-        stderrTail: verificationRecord['stderrTail'],
+        ...(typeof verificationRecord['command'] === 'string'
+          ? { command: verificationRecord['command'] }
+          : {}),
+        ...(typeof verificationRecord['exitCode'] === 'number'
+          ? { exitCode: verificationRecord['exitCode'] }
+          : {}),
+        ...(typeof verificationRecord['timedOut'] === 'boolean'
+          ? { timedOut: verificationRecord['timedOut'] }
+          : {}),
+        ...(typeof verificationRecord['stdoutTail'] === 'string'
+          ? { stdoutTail: verificationRecord['stdoutTail'] }
+          : {}),
+        ...(typeof verificationRecord['stderrTail'] === 'string'
+          ? { stderrTail: verificationRecord['stderrTail'] }
+          : {}),
         ...(typeof verificationRecord['durationMs'] === 'number'
           ? { durationMs: verificationRecord['durationMs'] }
           : {}),
