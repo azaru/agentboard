@@ -92,6 +92,79 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
     }));
   });
 
+  it('rejects refined-spec.md when user stories are missing', async () => {
+    await expect(executeRunFinishedActions({} as never, {
+      projectId: 'project-1',
+      task: { ...task(), state: 'clarify-business' },
+      run: { ...run(), agentProfileSnapshot: { key: 'business-clarifier' } },
+      actor: 'runner-1',
+      status: 'succeeded',
+      artifacts: [
+        {
+          name: 'refined-spec.md',
+          content: refinedSpec()
+            .replace([
+              '## User Stories',
+              '- As a product manager, I want the clarify output to state the user-facing outcome so I can validate the ticket before engineering work starts.',
+              '- As an engineer, I want the clarified issue to include user stories so technical clarify can preserve the intended user value.',
+              '',
+            ].join('\n'), '')
+        },
+      ],
+      comments: [],
+      actions: [{
+        type: 'artifact.validate',
+        required: ['refined-spec.md'],
+      }],
+      artifactAdapters: [],
+    })).rejects.toBeInstanceOf(ValidationError);
+
+    expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      actionType: 'artifact.validate',
+      status: 'failed',
+      output: expect.objectContaining({
+        artifact: 'refined-spec.md',
+        fieldPath: 'refined-spec.md#user-stories',
+      }),
+    }));
+  });
+
+  it('rejects refined-spec.md when expected behavior is missing', async () => {
+    await expect(executeRunFinishedActions({} as never, {
+      projectId: 'project-1',
+      task: { ...task(), state: 'clarify-business' },
+      run: { ...run(), agentProfileSnapshot: { key: 'business-clarifier' } },
+      actor: 'runner-1',
+      status: 'succeeded',
+      artifacts: [
+        {
+          name: 'refined-spec.md',
+          content: refinedSpec().replace([
+            '## Expected Behavior',
+            '- A clarified issue includes the expected user-visible behavior, including the successful path and any meaningful error or empty states.',
+            '- Technical clarify can rely on that behavior description when deriving acceptance checks and implementation scope.',
+            '',
+          ].join('\n'), ''),
+        },
+      ],
+      comments: [],
+      actions: [{
+        type: 'artifact.validate',
+        required: ['refined-spec.md'],
+      }],
+      artifactAdapters: [],
+    })).rejects.toBeInstanceOf(ValidationError);
+
+    expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      actionType: 'artifact.validate',
+      status: 'failed',
+      output: expect.objectContaining({
+        artifact: 'refined-spec.md',
+        fieldPath: 'refined-spec.md#expected-behavior',
+      }),
+    }));
+  });
+
   it('accepts technical-scope.json when it matches acceptance ids', async () => {
     await expect(executeRunFinishedActions({} as never, {
       projectId: 'project-1',
@@ -329,9 +402,17 @@ function refinedSpec(): string {
     '- Product managers who triage incoming Jira tickets.',
     '- Engineers who need an implementation-ready technical clarify handoff.',
     '',
+    '## User Stories',
+    '- As a product manager, I want the clarify output to state the user-facing outcome so I can validate the ticket before engineering work starts.',
+    '- As an engineer, I want the clarified issue to include user stories so technical clarify can preserve the intended user value.',
+    '',
     '## In Scope',
     '- Clarify the bootstrap flow for local workers.',
     '- Keep the Jira comment loop useful for product.',
+    '',
+    '## Expected Behavior',
+    '- A clarified issue includes the expected user-visible behavior, including the successful path and any meaningful error or empty states.',
+    '- Technical clarify can rely on that behavior description when deriving acceptance checks and implementation scope.',
     '',
     '## Non-Goals',
     '- Replacing Jira.',

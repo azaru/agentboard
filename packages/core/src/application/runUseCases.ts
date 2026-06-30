@@ -151,14 +151,13 @@ function truncateSentence(value: string, maxChars: number): string {
 function formatClarifySuccessComment(input: {
   intro: string;
   sections: Array<{ label: string; value: string }>;
-  nextStep: string;
+  trailingLines: string[];
 }): string {
   return [
     input.intro,
     '',
     ...input.sections.map(section => `${section.label}: ${truncateSentence(section.value, 240)}`),
-    `Next step: ${input.nextStep}`,
-    'Full artifacts are attached to the task.',
+    ...input.trailingLines,
   ].join('\n');
 }
 
@@ -183,13 +182,32 @@ export function buildBusinessClarifySuccessComment(markdown: string): string {
     [/in scope/i, /scope/i, /users?/i, /stakeholders?/i],
     usedBodies,
   ) ?? firstUnusedSection(sections, usedBodies) ?? plan;
+  const expectedBehavior = firstSectionMatching(
+    sections,
+    [/expected behavio[u]?r/i, /behavio[u]?r/i],
+    usedBodies,
+  ) ?? firstUnusedSection(sections, usedBodies) ?? acceptance;
+  const userStories = firstSectionMatching(
+    sections,
+    [/user stories/i, /stories/i],
+    usedBodies,
+  ) ?? firstSectionMatching(
+    sections,
+    [/users?/i, /stakeholders?/i],
+    usedBodies,
+  ) ?? firstUnusedSection(sections, usedBodies) ?? plan;
   return formatClarifySuccessComment({
     intro: 'Clarify completed with no blocking business questions.',
     sections: [
       { label: 'Business plan', value: plan },
       { label: 'Acceptance', value: acceptance },
+      { label: 'Expected behavior', value: expectedBehavior },
+      { label: 'User stories', value: userStories },
     ],
-    nextStep: 'Engineering can review the attached refined spec and continue with technical clarification.',
+    trailingLines: [
+      'Artifacts: refined-spec.md',
+      'Next step: Technical clarification can continue using the attached refined spec.',
+    ],
   });
 }
 
@@ -220,13 +238,16 @@ export function buildTechnicalClarifySuccessComment(markdown: string): string {
     usedBodies,
   ) ?? firstUnusedSection(sections, usedBodies) ?? plan;
   return formatClarifySuccessComment({
-    intro: 'Clarify completed with no blocking technical questions.',
+    intro: 'Clarify technical completed. No blocking questions.',
     sections: [
-      { label: 'Technical plan', value: plan },
+      { label: 'Implementation plan', value: plan },
       { label: 'Components', value: components },
       { label: 'Verification', value: verification },
     ],
-    nextStep: 'The task is ready for engineering review and implementation planning using the attached technical artifacts.',
+    trailingLines: [
+      'Artifacts: tech-spec.md, acceptance.json, technical-scope.json',
+      'Next: Ready for implementation; claim the task from Ready to Develop.',
+    ],
   });
 }
 

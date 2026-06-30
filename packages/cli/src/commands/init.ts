@@ -125,7 +125,8 @@ states:
       workflow_config:
         # audience: drives the agent prompt — business vs technical framing.
         # "business" instructs the agent to avoid implementation detail and focus
-        # on goals, acceptance criteria, and user-facing behaviour.
+        # on goals, user stories, expected behavior, acceptance criteria,
+        # and user-facing behaviour.
         audience: business
         required_role: product
         # context_sources: what the agent MUST read before asking anything.
@@ -154,7 +155,9 @@ states:
         output_contract:
           - business objective
           - users/stakeholders
+          - user stories
           - in scope
+          - expected behavior
           - non-goals
           - acceptance criteria
           - business plan

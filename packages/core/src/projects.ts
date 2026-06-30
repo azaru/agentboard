@@ -55,7 +55,9 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
           output_contract: [
             'business objective',
             'users/stakeholders',
+            'user stories',
             'in scope',
+            'expected behavior',
             'non-goals',
             'acceptance criteria',
             'business plan',

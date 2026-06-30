@@ -56,7 +56,9 @@ interface SectionRequirement {
 const BUSINESS_CLARIFY_REQUIREMENTS: SectionRequirement[] = [
   { fieldPath: 'refined-spec.md#business-objective', patterns: [/business objective/i, /objective/i], minChars: 25 },
   { fieldPath: 'refined-spec.md#users-stakeholders', patterns: [/users?\s*\/\s*stakeholders?/i, /users?/i, /stakeholders?/i], minChars: 25 },
+  { fieldPath: 'refined-spec.md#user-stories', patterns: [/user stories/i, /stories/i], minChars: 35 },
   { fieldPath: 'refined-spec.md#in-scope', patterns: [/in scope/i, /^scope$/i], minChars: 25 },
+  { fieldPath: 'refined-spec.md#expected-behavior', patterns: [/expected behavio[u]?r/i, /behavio[u]?r/i], minChars: 35 },
   { fieldPath: 'refined-spec.md#non-goals', patterns: [/non-goals?/i, /out of scope/i], minChars: 20 },
   { fieldPath: 'refined-spec.md#acceptance-criteria', patterns: [/acceptance criteria/i, /success criteria/i, /acceptance/i], minChars: 30 },
   { fieldPath: 'refined-spec.md#business-plan', patterns: [/business plan/i, /^plan$/i, /delivery plan/i], minChars: 35 },

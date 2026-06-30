@@ -24,6 +24,19 @@ states:
         audience: business
         context_sources: [task.description, project.docs, similar_tasks]
         output_artifact: refined-spec.md
+        output_contract:
+          - business objective
+          - users/stakeholders
+          - user stories
+          - in scope
+          - expected behavior
+          - non-goals
+          - acceptance criteria
+          - business plan
+          - inferred answers/evidence
+          - assumptions
+          - rejected interpretations
+          - residual risks/questions
     on_run_finished:
       actions:
         - type: artifact.validate
@@ -95,6 +108,20 @@ describe('parseConfig', () => {
     expect(cfg.states['clarify-business']?.onEnter?.runWorkflow).toBe('clarify');
     expect(cfg.states['clarify-business']?.onEnter?.agentProfile).toBe('business-clarifier');
     expect(cfg.states['clarify-business']?.onEnter?.workflowConfig?.['audience']).toBe('business');
+    expect(cfg.states['clarify-business']?.onEnter?.workflowConfig?.['output_contract']).toEqual([
+      'business objective',
+      'users/stakeholders',
+      'user stories',
+      'in scope',
+      'expected behavior',
+      'non-goals',
+      'acceptance criteria',
+      'business plan',
+      'inferred answers/evidence',
+      'assumptions',
+      'rejected interpretations',
+      'residual risks/questions',
+    ]);
     expect(cfg.states['clarify-business']?.onEnter?.actions?.[0]).toEqual({
       type: 'context.prepare',
       sources: ['task.description', 'project.docs', 'similar_tasks', 'project.decisions'],

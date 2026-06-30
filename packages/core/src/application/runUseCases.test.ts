@@ -415,6 +415,14 @@ describe('finishRunWorkItem clarification events', () => {
           '## Acceptance Criteria',
           '- Product can move directly from intake to technical clarify.',
           '- No manual handoff note is required.',
+          '',
+          '## Expected Behavior',
+          '- Jira contains the clarified user-visible outcome before technical clarification starts.',
+          '- The next clarify step can derive implementation checks from the behavior description.',
+          '',
+          '## User Stories',
+          '- As a product manager, I can read the clarified issue and confirm the intended outcome.',
+          '- As an engineer, I can see the user value before planning implementation.',
         ].join('\n'),
       }],
       comments: [],
@@ -428,12 +436,15 @@ describe('finishRunWorkItem clarification events', () => {
     });
     expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Business plan: Reuse the existing Jira intake flow. Auto-create the worker setup task after triage.');
     expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Acceptance: Product can move directly from intake to technical clarify. No manual handoff note is required.');
-    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Next step: Engineering can review the attached refined spec and continue with technical clarification.');
-    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Full artifacts are attached to the task.');
+    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Expected behavior: Jira contains the clarified user-visible outcome before technical clarification starts.');
+    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('User stories: As a product manager, I can read the clarified issue and confirm the intended outcome.');
+    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Artifacts: refined-spec.md');
+    expect(mocks.addComment.mock.calls[0]?.[2].body).toContain('Next step: Technical clarification can continue using the attached refined spec.');
+    expect(mocks.addComment.mock.calls[0]?.[2].body).not.toContain('Full artifacts are attached to the task.');
     expect(mocks.enqueueCommentMirrorJobsForComment).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       task: expect.objectContaining({ id: 'task-1' }),
       author: 'runner-1',
-      body: expect.stringContaining('Full artifacts are attached to the task.'),
+      body: expect.stringContaining('Artifacts: refined-spec.md'),
     }));
     expect(result.commentMirrorJobs).toEqual([{ id: 'mirror-1', provider: 'jira' }]);
   });
@@ -484,6 +495,14 @@ describe('clarify success comment helpers', () => {
       '- PM can confirm the plan from Jira comments alone.',
       '- Technical clarify has enough detail to continue without another product loop.',
       '',
+      '## Expected Behavior',
+      '- Jira receives a clear business summary with the expected user-visible behavior.',
+      '- Technical clarify can translate that behavior into implementation checks.',
+      '',
+      '## User Stories',
+      '- As a PM, I can confirm whether the clarified issue matches the intended outcome.',
+      '- As an engineer, I can understand the user value before implementation planning.',
+      '',
       '## Open Questions',
       'None.',
     ].join('\n'));
@@ -491,8 +510,11 @@ describe('clarify success comment helpers', () => {
     expect(comment).toContain('Clarify completed with no blocking business questions.');
     expect(comment).toContain('Business plan: Keep Jira as the source of truth. Auto-create the worker setup checklist after intake.');
     expect(comment).toContain('Acceptance: PM can confirm the plan from Jira comments alone. Technical clarify has enough detail to continue without another product loop.');
-    expect(comment).toContain('Next step: Engineering can review the attached refined spec and continue with technical clarification.');
-    expect(comment).toContain('Full artifacts are attached to the task.');
+    expect(comment).toContain('Expected behavior: Jira receives a clear business summary with the expected user-visible behavior.');
+    expect(comment).toContain('User stories: As a PM, I can confirm whether the clarified issue matches the intended outcome.');
+    expect(comment).toContain('Artifacts: refined-spec.md');
+    expect(comment).toContain('Next step: Technical clarification can continue using the attached refined spec.');
+    expect(comment).not.toContain('Full artifacts are attached to the task.');
     expect(comment).not.toContain('Open Questions');
   });
 
@@ -515,12 +537,15 @@ describe('clarify success comment helpers', () => {
       'Low risk because the change is isolated to comment formatting.',
     ].join('\n'));
 
-    expect(comment).toContain('Clarify completed with no blocking technical questions.');
-    expect(comment).toContain('Technical plan: Update the clarify success formatter in runUseCases and cover it with unit tests.');
+    expect(comment).toContain('Clarify technical completed. No blocking questions.');
+    expect(comment).toContain('Implementation plan: Update the clarify success formatter in runUseCases and cover it with unit tests.');
     expect(comment).toContain('Components: packages/core/src/application/runUseCases.ts packages/core/src/application/runUseCases.test.ts');
     expect(comment).toContain('Verification: Run the targeted vitest suite for runUseCases. Confirm comment mirror jobs still enqueue.');
-    expect(comment).toContain('Next step: The task is ready for engineering review and implementation planning using the attached technical artifacts.');
-    expect(comment).toContain('Full artifacts are attached to the task.');
+    expect(comment).toContain('Artifacts: tech-spec.md, acceptance.json, technical-scope.json');
+    expect(comment).toContain('Next: Ready for implementation; claim the task from Ready to Develop.');
+    expect(comment).toContain('Ready for implementation');
+    expect(comment).not.toContain('implementation planning');
+    expect(comment).not.toContain('Full artifacts are attached to the task.');
     expect(comment).not.toContain('##');
   });
 });

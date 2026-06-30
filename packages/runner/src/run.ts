@@ -297,7 +297,7 @@ function renderClarificationProtocol(): string {
     '6. When blocked, write the human-facing question to `.agentboard/waiting-on-human` and also write `.agentboard/artifacts/clarification-question-analysis.md`.',
     '7. The clarification audit artifact must include: checked documentation/code/context, known facts, inferred answers, inferred intent, rejected interpretations, missing blocking decisions, generated questions, and why each question is not inferable and blocking.',
     '8. If the task is clear enough to proceed, do not ask questions. Produce the expected clarify artifact for this workflow/profile and include a concise audit section with evidence reviewed, inferred answers, rejected interpretations, residual assumptions, and next step.',
-    '9. Business clarify artifacts must describe user/business intent, scope, acceptance criteria, non-goals, and assumptions. Do not describe "creating the artifact" or "validating the workflow" as the business outcome unless the task explicitly asks to test AgentBoard itself.',
+    '9. Business clarify artifacts must describe user/business intent, user stories, expected behavior, scope, acceptance criteria, non-goals, and assumptions. If the original issue lacks user stories, expected behavior, or acceptance criteria, infer and add concrete versions instead of asking unless a genuinely blocking business decision is missing. Do not describe "creating the artifact" or "validating the workflow" as the business outcome unless the task explicitly asks to test AgentBoard itself.',
   ].join('\n');
 }
 

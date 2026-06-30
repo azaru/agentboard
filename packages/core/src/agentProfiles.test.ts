@@ -7,6 +7,15 @@ import {
 } from './agentProfiles.js';
 
 describe('reference BYO agent profiles', () => {
+  it('requires business clarify to fill the issue product contract', () => {
+    const profile = DEFAULT_AGENT_PROFILES.find(item => item.key === 'business-clarifier');
+
+    expect(profile?.promptTemplate).toContain('user stories');
+    expect(profile?.promptTemplate).toContain('expected behavior');
+    expect(profile?.promptTemplate).toContain('acceptance criteria');
+    expect(profile?.promptTemplate).toContain('add concrete inferred versions');
+  });
+
   it('keeps reference agents selectable without introducing core executors', () => {
     const profiles = new Map(DEFAULT_AGENT_PROFILES.map(profile => [profile.key, profile]));
 

@@ -782,6 +782,20 @@ states:
     expect(template!.defaultConfig.states['clarify-business']?.onRunFinished?.actions).toEqual([
       { type: 'artifact.validate', required: ['refined-spec.md'] },
     ]);
+    expect(template!.defaultConfig.states['clarify-business']?.onEnter?.workflowConfig?.['output_contract']).toEqual([
+      'business objective',
+      'users/stakeholders',
+      'user stories',
+      'in scope',
+      'expected behavior',
+      'non-goals',
+      'acceptance criteria',
+      'business plan',
+      'inferred answers/evidence',
+      'assumptions',
+      'rejected interpretations',
+      'residual risks/questions',
+    ]);
     expect(template!.defaultConfig.states['clarify-business']?.exit).toEqual({
       to: 'clarify-technical',
     });
