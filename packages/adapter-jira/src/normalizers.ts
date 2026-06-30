@@ -2,6 +2,11 @@ import type { TaskMetadataAutomation } from '@agentboard/core';
 import type { AdfNode, JiraIssue, JiraIssueComment } from './client.js';
 
 export const JIRA_AUTO_IMPLEMENT_LABEL = 'agentboard:auto-implement';
+export const JIRA_AUTO_IMPLEMENT_LABEL_ALIAS = 'agentboard-auto-implement';
+const JIRA_AUTO_IMPLEMENT_LABELS = new Set([
+  JIRA_AUTO_IMPLEMENT_LABEL,
+  JIRA_AUTO_IMPLEMENT_LABEL_ALIAS,
+]);
 
 // ---- ADF (Atlassian Document Format) flattening ----
 
@@ -138,17 +143,17 @@ export function normalizeJiraComment(body: JiraWebhookBody): NormalizedJiraComme
 
 function automationMetadataFromLabels(labels: unknown): NormalizedJiraIssue['metadata'] | undefined {
   if (!Array.isArray(labels)) return undefined;
-  const hasAutoImplementLabel = labels.some((label) =>
-    typeof label === 'string' && label.trim() === JIRA_AUTO_IMPLEMENT_LABEL
+  const autoImplementLabel = labels.find((label) =>
+    typeof label === 'string' && JIRA_AUTO_IMPLEMENT_LABELS.has(label.trim())
   );
-  if (!hasAutoImplementLabel) return undefined;
+  if (typeof autoImplementLabel !== 'string') return undefined;
   return {
     automation: {
       autoImplement: true,
       source: {
         provider: 'jira',
         kind: 'label',
-        value: JIRA_AUTO_IMPLEMENT_LABEL,
+        value: autoImplementLabel.trim(),
       },
     },
   };

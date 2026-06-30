@@ -415,6 +415,15 @@ describe('jira normalizers', () => {
     }).metadata).toEqual(expectedMetadata);
 
     expect(normalizeJiraIssueFromSync({
+      key: 'AB-alias',
+      fields: {
+        summary: 'Alias label',
+        status: { name: 'Ready for Dev' },
+        labels: ['agentboard-auto-implement'],
+      },
+    }).metadata?.automation.source.value).toBe('agentboard-auto-implement');
+
+    expect(normalizeJiraIssueFromSync({
       key: 'AB-5',
       fields: {
         summary: 'Manual',
