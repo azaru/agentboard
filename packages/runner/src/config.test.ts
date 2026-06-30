@@ -244,6 +244,38 @@ describe('validate()', () => {
     });
   });
 
+  it('inherits workflow verification when an agent executor only overrides the agent command', () => {
+    const cfg = validate({
+      ...validInput,
+      workflows: {
+        'implement-ticket': {
+          command: './scripts/default-agent',
+          verifyCommand: 'pnpm install --frozen-lockfile --offline && pnpm test',
+          verifyTimeoutSeconds: 900,
+        },
+      },
+      agentExecutors: {
+        'codex-cli': {
+          command: 'codex exec --cd "$PWD" "$(cat "$AGENTBOARD_CONTEXT_FILE")"',
+          timeoutSeconds: 900,
+        },
+      },
+    });
+
+    expect(resolveWorkflowExecution(
+      cfg,
+      cfg.workflows['implement-ticket'],
+      { executorKey: 'codex-cli' },
+    )).toMatchObject({
+      command: expect.stringContaining('codex exec'),
+      commandSource: 'agent_executor',
+      agentExecutorKey: 'codex-cli',
+      timeoutSeconds: 900,
+      verifyCommand: 'pnpm install --frozen-lockfile --offline && pnpm test',
+      verifyTimeoutSeconds: 900,
+    });
+  });
+
   it('falls back to the workflow command when no matching agent executor is configured', () => {
     const cfg = validate(validInput);
     expect(resolveWorkflowExecution(

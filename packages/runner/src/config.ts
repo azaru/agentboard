@@ -696,10 +696,16 @@ export function resolveWorkflowExecution(
     };
   }
 
-  return {
+  const resolved: WorkflowExecutionConfig = {
     ...workflowCfg,
-    ...executorCfg,
+    command: executorCfg.command,
     commandSource: 'agent_executor',
     agentExecutorKey,
   };
+  if (executorCfg.timeoutSeconds !== undefined) resolved.timeoutSeconds = executorCfg.timeoutSeconds;
+  if (executorCfg.graceSeconds !== undefined) resolved.graceSeconds = executorCfg.graceSeconds;
+  if (executorCfg.maxOutputBytes !== undefined) resolved.maxOutputBytes = executorCfg.maxOutputBytes;
+  if (executorCfg.verifyCommand !== undefined) resolved.verifyCommand = executorCfg.verifyCommand;
+  if (executorCfg.verifyTimeoutSeconds !== undefined) resolved.verifyTimeoutSeconds = executorCfg.verifyTimeoutSeconds;
+  return resolved;
 }
