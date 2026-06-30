@@ -43,10 +43,20 @@ export interface RunnerRepoConfig {
   git: RunnerGitConfig;
 }
 
+export interface RunnerAutoClaimConfig {
+  enabled: boolean;
+  project: string;
+  state: string;
+  workflow: string;
+  requireAutoImplement: boolean;
+  agentProfile: string;
+}
+
 export interface RunnerConfig {
   url: string;
   token: string;
   worker: string;
+  project?: string;
   repo: string;
   repos?: RunnerRepoConfig[];
   defaultRepo?: string;
@@ -57,6 +67,7 @@ export interface RunnerConfig {
   graceSeconds: number;
   maxOutputBytes: number;
   workflows: Record<string, WorkflowConfig>;
+  autoClaim?: RunnerAutoClaimConfig;
   agentExecutors?: Record<string, AgentExecutorCommandConfig>;
   verificationAttestation?: {
     keyId: string;
@@ -190,6 +201,10 @@ export function validate(parsed: unknown): RunnerConfig {
     errors.push('worker is required and must be a string');
   }
 
+  if (obj.project !== undefined && !optionalTrimmedString(obj.project)) {
+    errors.push('project must be a non-empty string');
+  }
+
   if (obj.defaultRepo !== undefined && typeof obj.defaultRepo !== 'string') {
     errors.push('defaultRepo must be a string');
   }
@@ -279,6 +294,62 @@ export function validate(parsed: unknown): RunnerConfig {
           errors.push(`workflow "${name}": verifyTimeoutSeconds must be less than LEASE_TTL_SECONDS (${LEASE_TTL_SECONDS})`);
         }
       }
+    }
+  }
+
+  let autoClaim: RunnerAutoClaimConfig | undefined;
+  const runnerProject = optionalTrimmedString(process.env.AGENTBOARD_PROJECT) ??
+    optionalTrimmedString(obj.project);
+  if (obj.autoClaim !== undefined) {
+    if (typeof obj.autoClaim !== 'object' || obj.autoClaim === null || Array.isArray(obj.autoClaim)) {
+      errors.push('autoClaim must be an object');
+    } else {
+      const rawAutoClaim = obj.autoClaim as Record<string, unknown>;
+      if (rawAutoClaim['enabled'] !== undefined && typeof rawAutoClaim['enabled'] !== 'boolean') {
+        errors.push('autoClaim.enabled must be a boolean');
+      }
+      if (rawAutoClaim['requireAutoImplement'] !== undefined && typeof rawAutoClaim['requireAutoImplement'] !== 'boolean') {
+        errors.push('autoClaim.requireAutoImplement must be a boolean');
+      }
+      const enabled = rawAutoClaim['enabled'] === true;
+      const project = optionalTrimmedString(rawAutoClaim['project']) ?? runnerProject;
+      const state = optionalTrimmedString(rawAutoClaim['state']);
+      const workflow = optionalTrimmedString(rawAutoClaim['workflow']);
+      const agentProfile = optionalTrimmedString(rawAutoClaim['agentProfile']);
+      if (enabled) {
+        if (!project) errors.push('project is required when autoClaim.enabled is true (set runner project, autoClaim.project, or AGENTBOARD_PROJECT env)');
+        if (!state) errors.push('autoClaim.state is required and must be a string when autoClaim.enabled is true');
+        if (!workflow) errors.push('autoClaim.workflow is required and must be a string when autoClaim.enabled is true');
+        if (!agentProfile) errors.push('autoClaim.agentProfile is required and must be a string when autoClaim.enabled is true');
+      }
+      if (rawAutoClaim['project'] !== undefined && typeof rawAutoClaim['project'] !== 'string') {
+        errors.push('autoClaim.project must be a string');
+      }
+      if (rawAutoClaim['state'] !== undefined && typeof rawAutoClaim['state'] !== 'string') {
+        errors.push('autoClaim.state must be a string');
+      }
+      if (rawAutoClaim['workflow'] !== undefined && typeof rawAutoClaim['workflow'] !== 'string') {
+        errors.push('autoClaim.workflow must be a string');
+      }
+      if (rawAutoClaim['agentProfile'] !== undefined && typeof rawAutoClaim['agentProfile'] !== 'string') {
+        errors.push('autoClaim.agentProfile must be a string');
+      }
+      if (workflow && obj.workflows && typeof obj.workflows === 'object' && !Array.isArray(obj.workflows)) {
+        const workflows = obj.workflows as Record<string, unknown>;
+        if (!workflows[workflow]) {
+          errors.push(`autoClaim.workflow '${workflow}' is not declared in workflows`);
+        }
+      }
+      autoClaim = {
+        enabled,
+        project: project ?? '',
+        state: state ?? 'ready-to-develop',
+        workflow: workflow ?? 'implement',
+        requireAutoImplement: typeof rawAutoClaim['requireAutoImplement'] === 'boolean'
+          ? rawAutoClaim['requireAutoImplement']
+          : true,
+        agentProfile: agentProfile ?? '',
+      };
     }
   }
 
@@ -504,6 +575,7 @@ export function validate(parsed: unknown): RunnerConfig {
     url: obj.url as string,
     token,
     worker: obj.worker as string,
+    project: runnerProject,
     repo: repoConfigs.get(defaultRepo)?.path ?? topLevelRepoPath ?? '',
     repos: [...repoConfigs.values()],
     defaultRepo,
@@ -515,10 +587,11 @@ export function validate(parsed: unknown): RunnerConfig {
     graceSeconds: typeof obj.graceSeconds === 'number' ? obj.graceSeconds : 10,
     maxOutputBytes: typeof obj.maxOutputBytes === 'number' ? obj.maxOutputBytes : 5_000_000,
     workflows,
+    autoClaim,
     agentExecutors,
     verificationAttestation,
     git: defaultGitConfig(gitConfig),
-};
+  };
 }
 
 export function resolveRepoForWorkflow(config: RunnerConfig, workflow: string): RunnerRepoConfig {

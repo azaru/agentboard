@@ -8,6 +8,14 @@ poll_interval_seconds: 5
 max_parallel: 1
 timeoutSeconds: 3600
 
+autoClaim:
+  enabled: true
+  project: ${AGENTBOARD_PROJECT}
+  state: ready-to-develop
+  workflow: implement
+  requireAutoImplement: true
+  agentProfile: codex-cli
+
 # Optional: HMAC-sign verify results so enterprise policies can require
 # policy_gates.verify_trust: attested.
 # verificationAttestation:

@@ -10,6 +10,7 @@ export type {
   ContextResponse,
   FinishRunPayload,
   PendingRun,
+  ProjectTaskDetail,
   TaskDetail,
   WorkItem,
 } from '@agentboard/api-client';

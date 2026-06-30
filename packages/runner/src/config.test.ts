@@ -21,10 +21,12 @@ describe('validate()', () => {
 
   beforeEach(() => {
     delete process.env.AGENTBOARD_TOKEN;
+    delete process.env.AGENTBOARD_PROJECT;
   });
 
   afterEach(() => {
     delete process.env.AGENTBOARD_TOKEN;
+    delete process.env.AGENTBOARD_PROJECT;
   });
 
   it('accepts a valid config', () => {
@@ -105,6 +107,108 @@ describe('validate()', () => {
       keyId: 'runner-key',
       secret: 'shared-secret',
     });
+  });
+
+  it('accepts autoClaim config using the runner project scope', () => {
+    const cfg = validate({
+      ...validInput,
+      project: 'tickets',
+      workflows: {
+        'implement-ticket': { command: 'echo hello' },
+        implement: { command: 'echo implement' },
+      },
+      autoClaim: {
+        enabled: true,
+        state: 'ready-to-develop',
+        workflow: 'implement',
+        requireAutoImplement: true,
+        agentProfile: 'codex-cli',
+      },
+    });
+
+    expect(cfg.project).toBe('tickets');
+    expect(cfg.autoClaim).toEqual({
+      enabled: true,
+      project: 'tickets',
+      state: 'ready-to-develop',
+      workflow: 'implement',
+      requireAutoImplement: true,
+      agentProfile: 'codex-cli',
+    });
+  });
+
+  it('accepts autoClaim config when AGENTBOARD_PROJECT provides the scope', () => {
+    process.env.AGENTBOARD_PROJECT = 'tickets-env';
+
+    const cfg = validate({
+      ...validInput,
+      workflows: {
+        'implement-ticket': { command: 'echo hello' },
+        implement: { command: 'echo implement' },
+      },
+      autoClaim: {
+        enabled: true,
+        state: 'ready-to-develop',
+        workflow: 'implement',
+        requireAutoImplement: true,
+        agentProfile: 'codex-cli',
+      },
+    });
+
+    expect(cfg.project).toBe('tickets-env');
+    expect(cfg.autoClaim?.project).toBe('tickets-env');
+  });
+
+  it('accepts autoClaim config for opted-in ready-to-develop tasks', () => {
+    const cfg = validate({
+      ...validInput,
+      workflows: {
+        implement: { command: 'echo implement' },
+      },
+      autoClaim: {
+        enabled: true,
+        project: 'tickets',
+        state: 'ready-to-develop',
+        workflow: 'implement',
+        requireAutoImplement: true,
+        agentProfile: 'codex-cli',
+      },
+    });
+
+    expect(cfg.autoClaim).toEqual({
+      enabled: true,
+      project: 'tickets',
+      state: 'ready-to-develop',
+      workflow: 'implement',
+      requireAutoImplement: true,
+      agentProfile: 'codex-cli',
+    });
+  });
+
+  it('requires project and a declared workflow when autoClaim is enabled', () => {
+    expect(() => validate({
+      ...validInput,
+      workflows: {
+        implement: { command: 'echo implement' },
+      },
+      autoClaim: {
+        enabled: true,
+        state: 'ready-to-develop',
+        workflow: 'implement',
+        agentProfile: 'codex-cli',
+      },
+    })).toThrow(/project is required when autoClaim.enabled is true/);
+
+    expect(() => validate({
+      ...validInput,
+      autoClaim: {
+        enabled: true,
+        project: 'tickets',
+        state: 'ready-to-develop',
+        workflow: 'missing',
+        agentProfile: 'codex-cli',
+      },
+    })).toThrow(/autoClaim.workflow 'missing' is not declared in workflows/);
   });
 
   it('accepts local agent executor commands keyed by agent profile executorKey', () => {
@@ -347,6 +451,25 @@ describe('validate()', () => {
     expect(() =>
       validate({ ...validInput, workflows: { test: { command: '' } } }),
     ).toThrow(/command is required/);
+  });
+
+  it('throws when autoClaim is enabled without any project scope', () => {
+    expect(() =>
+      validate({
+        ...validInput,
+        workflows: {
+          'implement-ticket': { command: 'echo hello' },
+          implement: { command: 'echo implement' },
+        },
+        autoClaim: {
+          enabled: true,
+          state: 'ready-to-develop',
+          workflow: 'implement',
+          requireAutoImplement: true,
+          agentProfile: 'codex-cli',
+        },
+      }),
+    ).toThrow(/project is required when autoClaim.enabled is true/);
   });
 
   it('throws when token is missing and AGENTBOARD_TOKEN is not set', () => {
