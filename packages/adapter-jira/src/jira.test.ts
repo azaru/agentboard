@@ -706,6 +706,122 @@ describe('jira sync capability', () => {
     }
   });
 
+  it('infers ready-to-develop during manual sync when Jira status display differs from statusMap key', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        issues: [
+          {
+            key: 'AB-READY',
+            fields: {
+              summary: 'Implement opted in task',
+              description: 'Ready in Jira',
+              status: { name: 'Ready to develop' },
+              labels: ['agentboard:auto-implement'],
+            },
+          },
+        ],
+        total: 1,
+        startAt: 0,
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        comments: [],
+        total: 0,
+        startAt: 0,
+        maxResults: 100,
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }));
+    const runtime = {
+      transaction: vi.fn(async (operation: (runtime: SyncRuntime) => Promise<unknown>) => operation(runtime as SyncRuntime)),
+      workItems: {
+        upsert: vi.fn(async (input: { state: string; metadata?: unknown }) => ({
+          action: 'created',
+          task: {
+            id: 'task-ready',
+            projectId: 'project-1',
+            key: '2',
+            title: 'Implement opted in task',
+            description: 'Ready in Jira',
+            state: input.state,
+            metadata: input.metadata ?? {},
+            externalProvider: 'jira',
+            externalId: 'AB-READY',
+            externalDeletedAt: null,
+            claimedBy: null,
+            leaseExpiresAt: null,
+            createdAt: new Date('2026-06-29T10:00:00Z'),
+            updatedAt: new Date('2026-06-29T10:00:00Z'),
+          },
+        })),
+        move: vi.fn(),
+        alignState: vi.fn(),
+        restore: vi.fn(),
+        delete: vi.fn(),
+        list: vi.fn(async () => []),
+        recordEvent: vi.fn(),
+      },
+      comments: {
+        addExternal: vi.fn(),
+      },
+      documentation: {
+        upsert: vi.fn(),
+        markMissingDeleted: vi.fn(),
+        updateSyncState: vi.fn(),
+        recordEvent: vi.fn(),
+      },
+    } as unknown as SyncRuntime & {
+      workItems: { upsert: ReturnType<typeof vi.fn> };
+      transaction: ReturnType<typeof vi.fn>;
+    };
+
+    try {
+      await syncJiraIntegration(runtime, {
+        id: 'jira-1',
+        provider: 'jira',
+        name: 'Jira',
+        projectId: 'project-1',
+        config: { projectKey: 'AB', statusMap: { 'Ready for Dev': 'ready-to-develop' } },
+        credentialsRef: null,
+        hasCredentials: true,
+        enabled: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        project: {
+          id: 'project-1',
+          slug: 'project',
+          name: 'Project',
+          organizationId: 'org-1',
+          config: {
+            initialState: 'intake',
+            doneState: 'done',
+            states: { intake: {}, 'ready-to-develop': {}, done: {} },
+          },
+        },
+      } as never, {
+        baseUrl: 'https://jira.example.test',
+        email: 'bot@example.test',
+        apiToken: 'token',
+      }, 'tester');
+
+      expect(runtime.workItems.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        externalId: 'AB-READY',
+        state: 'ready-to-develop',
+        metadata: {
+          automation: {
+            autoImplement: true,
+            source: { provider: 'jira', kind: 'label', value: 'agentboard:auto-implement' },
+          },
+        },
+      }));
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
   it('skips AgentBoard echo comments during manual sync', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response(JSON.stringify({

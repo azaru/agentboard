@@ -155,6 +155,7 @@ export {
 } from './agentProfiles.js';
 
 export {
+  createExternalTaskForProjectIfAbsent,
   createTaskForProject,
   getProjectTask,
   getTaskByExternal,

@@ -125,6 +125,41 @@ function jiraStatusForLogicalState(config: Record<string, unknown>, state: strin
   return null;
 }
 
+function normalizedStatusToken(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function mappedOrInferredJiraState(
+  statusMap: Record<string, string>,
+  jiraStatus: string,
+  knownStates?: Record<string, unknown>,
+): string | null {
+  const direct = statusMap[jiraStatus];
+  if (direct) return direct;
+  const normalizedJiraStatus = normalizedStatusToken(jiraStatus);
+  const mappedByStatusName = Object.entries(statusMap).find(([candidate]) =>
+    normalizedStatusToken(candidate) === normalizedJiraStatus
+  );
+  if (mappedByStatusName) return mappedByStatusName[1];
+  const mappedByLogicalState = Object.values(statusMap).find((logicalState) =>
+    normalizedStatusToken(logicalState) === normalizedJiraStatus
+  );
+  if (mappedByLogicalState) return mappedByLogicalState;
+  const stateKey = Object.keys(knownStates ?? {}).find((candidate) =>
+    normalizedStatusToken(candidate) === normalizedJiraStatus
+  );
+  return stateKey ?? null;
+}
+
+function jiraStateOrInitial(
+  statusMap: Record<string, string>,
+  jiraStatus: string,
+  initialState: string,
+  knownStates?: Record<string, unknown>,
+): string {
+  return mappedOrInferredJiraState(statusMap, jiraStatus, knownStates) ?? initialState;
+}
+
 async function importIssueComments(input: {
   runtime: SyncRuntime;
   issueKey: string;
@@ -290,7 +325,7 @@ export async function syncJiraIntegration(
 
       const normalizedIssue = normalizeJiraIssueFromSync(issue);
       const jiraStatus = normalizedIssue.statusName;
-      const state = statusMap[jiraStatus] ?? integration.project.config.initialState;
+      const state = jiraStateOrInitial(statusMap, jiraStatus, integration.project.config.initialState, knownStates);
       if (!knownStates[state]) {
         result.skipped += 1;
         result.tasks.push({ externalId: issueKey, action: 'skipped', reason: `state_not_declared:${state}` });
@@ -489,7 +524,7 @@ export async function handleJiraWebhook(input: {
         return { ok: true, action: 'ignored', reason: 'no_issue_key' };
       }
       const jiraStatus = normalizedIssue.statusName;
-      const state = jiraProject.statusMap[jiraStatus] ?? jiraProject.initialState;
+      const state = jiraStateOrInitial(jiraProject.statusMap, jiraStatus, jiraProject.initialState);
       const synced = await txRuntime.workItems.upsert({
         provider: 'jira',
         externalId: issueKey,
@@ -521,7 +556,7 @@ export async function handleJiraWebhook(input: {
           scope: jiraProject,
           title: normalizedIssue.title,
           description: normalizedIssue.description,
-          state: jiraProject.statusMap[normalizedIssue.statusName] ?? jiraProject.initialState,
+          state: jiraStateOrInitial(jiraProject.statusMap, normalizedIssue.statusName, jiraProject.initialState),
           metadata: normalizedIssue.metadata,
           actor: 'jira-adapter',
         });
@@ -538,7 +573,7 @@ export async function handleJiraWebhook(input: {
         return { ok: true, action: synced.action === 'created' ? 'task_created' : 'task_unchanged', key: synced.task.key };
       }
 
-      const logicalState = jiraProject.statusMap[newStatusName];
+      const logicalState = mappedOrInferredJiraState(jiraProject.statusMap, newStatusName);
 
       if (!logicalState) {
         await txRuntime.workItems.recordEvent({

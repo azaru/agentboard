@@ -3,7 +3,7 @@ import {
 } from '../comments.js';
 import { appendEvent } from '../events.js';
 import {
-  createTaskForProject,
+  createExternalTaskForProjectIfAbsent,
   getProjectTask,
   getTaskByExternal,
   listTasks,
@@ -155,28 +155,35 @@ export async function upsertExternalWorkItem(
     };
   }
 
-  try {
-    const task = await createTaskForProject(db, input.scope.projectId, {
-      title: input.title,
-      description: input.description,
-      state: input.state ?? input.scope.initialState,
-      externalProvider: input.provider,
-      externalId: input.externalId,
-      metadata: metadataWithExternalAutomation({}, input.metadata),
-      actor: input.actor,
-    });
+  return createExternalWorkItemAfterLookup(db, input);
+}
+
+async function createExternalWorkItemAfterLookup(
+  db: Db,
+  input: ExternalWorkItemInput,
+): Promise<{ task: Task; action: 'created' | 'unchanged' }> {
+  const task = await createExternalTaskForProjectIfAbsent(db, input.scope.projectId, {
+    title: input.title,
+    description: input.description,
+    state: input.state ?? input.scope.initialState,
+    externalProvider: input.provider,
+    externalId: input.externalId,
+    metadata: metadataWithExternalAutomation({}, input.metadata),
+    actor: input.actor,
+  });
+  if (task) {
     return { task, action: 'created' };
-  } catch (err: unknown) {
-    if (!isUniqueViolation(err)) throw err;
-    const raced = await getTaskByExternal(db, input.provider, input.externalId, {
-      projectId: input.scope.projectId,
-    });
-    if (!raced) throw err;
-    return {
-      task: await syncExternalAutomationMetadata(db, raced, input),
-      action: 'unchanged',
-    };
   }
+  const raced = await getTaskByExternal(db, input.provider, input.externalId, {
+    projectId: input.scope.projectId,
+  });
+  if (!raced) {
+    throw new Error(`external work item ${input.provider}:${input.externalId} was not created and could not be reloaded`);
+  }
+  return {
+    task: await syncExternalAutomationMetadata(db, raced, input),
+    action: 'unchanged',
+  };
 }
 
 export async function moveExternalWorkItem(
@@ -496,13 +503,4 @@ export async function recordIntegrationEvent(
     actor: input.actor,
     payload: input.payload,
   });
-}
-
-function isUniqueViolation(err: unknown): boolean {
-  return (
-    typeof err === 'object' &&
-    err !== null &&
-    'code' in err &&
-    (err as { code: string }).code === '23505'
-  );
 }

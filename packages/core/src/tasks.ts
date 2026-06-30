@@ -371,6 +371,76 @@ export async function createTaskForProject(
   return createInTransaction(db as pg.PoolClient);
 }
 
+export async function createExternalTaskForProjectIfAbsent(
+  db: Db,
+  projectIdOrSlug: string,
+  input: {
+    title: string;
+    description?: string;
+    state?: string;
+    externalProvider: string;
+    externalId: string;
+    metadata?: unknown;
+    actor?: string;
+  }
+): Promise<Task | null> {
+  const createInTransaction = async (tx: pg.PoolClient): Promise<Task | null> => {
+    const project = await getProject(tx, projectIdOrSlug);
+    if (!project) throw new NotFoundError(`Project '${projectIdOrSlug}' not found`);
+    const initialState = input.state ?? project.config.initialState;
+    if (!project.config.states[initialState]) {
+      throw new ValidationError(
+        `State '${initialState}' is not declared in project config`,
+        [`State '${initialState}' is not declared in project config`]
+      );
+    }
+    const key = await allocateKey(tx, project.id);
+    const metadata = validateTaskMetadata(input.metadata);
+
+    const taskRes = await tx.query<TaskRow>(
+      `INSERT INTO tasks (project_id, key, title, description, state, external_provider, external_id, metadata)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT DO NOTHING
+       RETURNING *`,
+      [
+        project.id,
+        key,
+        input.title,
+        input.description ?? '',
+        initialState,
+        input.externalProvider,
+        input.externalId,
+        JSON.stringify(metadata),
+      ],
+    );
+    const row = taskRes.rows[0];
+    if (!row) return null;
+    const task = rowToTask(row);
+    await enqueueSemanticMemoryIndexJob({
+      db: tx,
+      projectId: project.id,
+      sourceType: 'task',
+      sourceId: task.id,
+      reason: 'task.created',
+    });
+
+    const event = await appendEvent(tx, {
+      type: 'task.created',
+      projectId: project.id,
+      taskId: task.id,
+      actor: input.actor ?? 'system',
+      payload: { key, title: input.title, state: initialState, metadata },
+    });
+
+    await onStateEntered(tx, task, String(event.id));
+    return task;
+  };
+  if ('totalCount' in db) {
+    return withTransaction(db as pg.Pool, createInTransaction);
+  }
+  return createInTransaction(db as pg.PoolClient);
+}
+
 export async function getProjectTask(db: Db, ref: ProjectTaskRef): Promise<Task | null> {
   const row = await queryProjectTaskRow(db, ref);
   return row ? rowToTask(row) : null;
