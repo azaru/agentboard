@@ -1,12 +1,14 @@
 import type pg from 'pg';
-import type { CapabilityAdapter } from '../adapters.js';
 import type { ClarifySlaConfig, WorkflowConfig } from '../config.js';
 import { addComment } from '../comments.js';
 import { withTransaction } from '../db.js';
 import { appendEvent } from '../events.js';
-import { getProjectTask } from '../tasks.js';
+import { getProjectTask } from './taskUseCases.js';
 import type { CommentMirrorJob, Db } from '../types.js';
-import { enqueueCommentMirrorJobsForComment } from './commentMirroring.js';
+import {
+  enqueueCommentMirrorJobsForComment,
+  type CommentMirrorPlanner,
+} from './commentMirroring.js';
 
 export type ClarificationSlaStatus = 'open' | 'warning' | 'escalated';
 
@@ -83,7 +85,7 @@ export async function processClarificationSlaBreaches(
   input: {
     now?: Date;
     limit?: number;
-    commentAdapters: CapabilityAdapter[];
+    commentPlanners: CommentMirrorPlanner[];
   },
 ): Promise<ClarificationSlaSweepResult> {
   const now = input.now ?? new Date();
@@ -100,7 +102,7 @@ export async function processClarificationSlaBreaches(
     const processed = await withTransaction(db, (tx) => processSlaBreachForItem(tx, {
       item,
       now,
-      commentAdapters: input.commentAdapters,
+      commentPlanners: input.commentPlanners,
     }));
     if (!processed) continue;
     result.breached += 1;
@@ -195,7 +197,7 @@ async function processSlaBreachForItem(
   input: {
     item: ClarificationSlaItem;
     now: Date;
-    commentAdapters: CapabilityAdapter[];
+    commentPlanners: CommentMirrorPlanner[];
   },
 ): Promise<{ commentCreated: boolean; mirrorJobs: CommentMirrorJob[] } | null> {
   const { item } = input;
@@ -231,7 +233,7 @@ async function processSlaBreachForItem(
       comment,
       author: 'system',
       body,
-      commentAdapters: input.commentAdapters,
+      commentPlanners: input.commentPlanners,
     }));
   }
 

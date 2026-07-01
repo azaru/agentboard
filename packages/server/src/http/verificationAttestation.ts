@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
-import type { RunVerificationResult, VerificationAttestation } from '@agentboard/core';
+import type { RunVerificationResult, VerificationAttestation } from '@agentboard/contracts';
 
 function stableStringify(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);

@@ -19,6 +19,6 @@ set prompt_template = 'Clarify the user/business intent behind the work item, no
 where key = 'business-clarifier';
 
 update agent_profiles
-set prompt_template = 'Clarify the technical implementation path from refined-spec.md, task context, prior conversation, previous runs, docs, and repo evidence. If blocked after inference, ask one concise technical question and wait. If clear, attach tech-spec.md, acceptance.json using schemaVersion 2 with verifiable id/description/check criteria plus repo/cwd/scope when known, and technical-scope.json using schemaVersion 1 with affectedRepos, components, owners, reviewers, risks, noGoZones, verificationPlan entries referencing acceptance ids, and implementationNotes; then succeed.',
+set prompt_template = 'Clarify the technical implementation path from refined-spec.md, task context, prior conversation, previous runs, docs, and repo evidence. If blocked after inference, ask one concise technical question and wait. If clear, attach tech-spec.md and acceptance.json using schemaVersion 2 with verifiable id/description/check criteria plus repo/cwd/scope when known; then succeed.',
     updated_at = now()
 where key = 'technical-clarifier';

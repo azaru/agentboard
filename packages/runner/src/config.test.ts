@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  configuredRunnerRepo,
+  DEFAULT_RUNNER_REPO_KEY,
   LEASE_TTL_SECONDS,
-  resolveRepoForWorkflow,
   resolveWorkflowExecution,
-  selectRunnerRepo,
   validate,
 } from './config.js';
 
@@ -327,132 +327,45 @@ describe('validate()', () => {
     expect(cfg.git.baseBranch).toBe('release');
   });
 
-  it('accepts multiple repos and resolves repo per workflow', () => {
+  it('returns the single configured runner repo with a stable default key', () => {
     const cfg = validate({
       ...validInput,
-      repo: undefined,
-      defaultRepo: 'api',
-      repos: [
-        { key: 'api', path: '/repos/api' },
-        {
-          key: 'web',
-          path: '/repos/web',
-          worktrees: '/tmp/web-worktrees',
-          git: { remote: 'upstream', baseBranch: 'develop', branchTemplate: 'web/{taskKey}-{runId}' },
-        },
-      ],
-      workflows: {
-        api: { command: 'pnpm test' },
-        web: { command: 'pnpm test', repo: 'web' },
-      },
+      repo: '/repos/api',
+      worktrees: '/tmp/worktrees',
+      git: { remote: 'upstream', baseBranch: 'develop', branchTemplate: 'ab/{taskKey}-{runId}' },
     });
 
-    expect(cfg.repo).toBe('/repos/api');
-    expect(resolveRepoForWorkflow(cfg, 'api')).toMatchObject({
-      key: 'api',
+    expect(configuredRunnerRepo(cfg)).toEqual({
+      key: DEFAULT_RUNNER_REPO_KEY,
       path: '/repos/api',
-      worktrees: '/tmp/worktrees/api',
-      git: { remote: 'origin' },
-    });
-    expect(resolveRepoForWorkflow(cfg, 'web')).toMatchObject({
-      key: 'web',
-      path: '/repos/web',
-      worktrees: '/tmp/web-worktrees',
+      worktrees: '/tmp/worktrees',
       git: {
         remote: 'upstream',
         baseBranch: 'develop',
-        branchTemplate: 'web/{taskKey}-{runId}',
+        branchTemplate: 'ab/{taskKey}-{runId}',
+        commitMessageTemplate: '{taskKey}: {taskTitle}\n\nAgentBoard run {runId} ({workflow}).',
+        pushOnSuccess: true,
       },
     });
   });
 
-  it('selects repo by task metadata, workflow config, workflow mapping, technical scope, then default', () => {
-    const cfg = validate({
+  it('rejects removed multi-repo config surfaces', () => {
+    expect(() => validate({
       ...validInput,
-      repo: undefined,
+      repos: [{ key: 'api', path: '/repos/api' }],
+    })).toThrow(/repos\[\] is not supported in Phase 0/);
+
+    expect(() => validate({
+      ...validInput,
       defaultRepo: 'api',
-      repos: [
-        { key: 'api', path: '/repos/api', workflows: ['mapped'] },
-        { key: 'web', path: '/repos/web' },
-        { key: 'mobile', path: '/repos/mobile' },
-        { key: 'worker', path: '/repos/worker' },
-      ],
-      workflows: {
-        mapped: { command: 'pnpm test' },
-        explicit: { command: 'pnpm test', repo: 'web' },
-        fallback: { command: 'pnpm test' },
-      },
-    });
-
-    expect(selectRunnerRepo(cfg, {
-      workflow: 'explicit',
-      workflowConfig: { repo: 'web' },
-      task: { metadata: { repo: 'mobile' } },
-    })).toMatchObject({ repo: { key: 'mobile' }, reason: 'task_metadata' });
-    expect(selectRunnerRepo(cfg, {
-      workflow: 'mapped',
-      workflowConfig: { repository: 'web' },
-    })).toMatchObject({ repo: { key: 'web' }, reason: 'workflow_config' });
-    expect(selectRunnerRepo(cfg, { workflow: 'explicit' }))
-      .toMatchObject({ repo: { key: 'web' }, reason: 'workflow' });
-    expect(selectRunnerRepo(cfg, { workflow: 'mapped' }))
-      .toMatchObject({ repo: { key: 'api' }, reason: 'workflow' });
-    expect(selectRunnerRepo(cfg, {
-      workflow: 'mapped',
-      technicalScope: {
-        raw: {},
-        affectedRepos: [{ repo: 'worker', reason: 'Worker change', confidence: 'high' }],
-        repo: 'worker',
-        components: [{ repo: 'worker', pathGlob: 'packages/worker/**', type: 'worker' }],
-        noGoZones: [],
-      },
-    })).toMatchObject({ repo: { key: 'api' }, reason: 'workflow' });
-    expect(selectRunnerRepo(cfg, {
-      workflow: 'fallback',
-      technicalScope: {
-        raw: {},
-        affectedRepos: [{ repo: 'worker', reason: 'Worker change', confidence: 'high' }],
-        repo: 'worker',
-        components: [{ repo: 'worker', pathGlob: 'packages/worker/**', type: 'worker' }],
-        noGoZones: [],
-      },
-    })).toMatchObject({ repo: { key: 'worker' }, reason: 'technical_scope' });
-    expect(selectRunnerRepo(cfg, { workflow: 'fallback' }))
-      .toMatchObject({ repo: { key: 'api' }, reason: 'default' });
+    })).toThrow(/defaultRepo is not supported in Phase 0/);
   });
 
-  it('rejects ambiguous multi-repo workflow ownership and missing repo worktrees', () => {
+  it('throws when a workflow still declares repo selection', () => {
     expect(() => validate({
       ...validInput,
-      repo: undefined,
-      repos: [
-        { key: 'api', path: '/repos/api', workflows: ['build'] },
-        { key: 'web', path: '/repos/web', workflows: ['build'] },
-      ],
-    })).toThrow(/workflow 'build' is declared for multiple repos/);
-
-    expect(() => validate({
-      ...validInput,
-      repo: undefined,
-      worktrees: undefined,
-      repos: [{ key: 'api', path: '/repos/api' }],
-    })).toThrow(/repos\[0\]\.worktrees is required/);
-  });
-
-  it('throws when workflow references an undeclared repo', () => {
-    expect(() => validate({
-      ...validInput,
-      repos: [{ key: 'api', path: '/repos/api' }],
       workflows: { web: { command: 'pnpm test', repo: 'web' } },
-    })).toThrow(/workflow "web": repo 'web' is not declared in repos/);
-  });
-
-  it('throws when defaultRepo is not declared', () => {
-    expect(() => validate({
-      ...validInput,
-      defaultRepo: 'missing',
-      repos: [{ key: 'api', path: '/repos/api' }],
-    })).toThrow(/defaultRepo 'missing' is not declared in repos/);
+    })).toThrow(/workflow "web": repo is not supported in Phase 0/);
   });
 
   it('throws when git.pushOnSuccess is not a boolean', () => {

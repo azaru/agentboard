@@ -3,8 +3,8 @@ import { NotFoundError } from './errors.js';
 import { appendEvent } from './events.js';
 
 /**
- * Retryable outbox jobs (comment mirror, artifact publish, PR open) stop being
- * claimed once `attempts` reaches this ceiling. A job that is `failed` with
+ * Retryable outbox jobs stop being claimed once `attempts` reaches this ceiling.
+ * A job that is `failed` with
  * `attempts >= MAX_OUTBOX_ATTEMPTS` is a dead-letter: the claim queries skip it
  * forever, so it must be surfaced and retried explicitly. This constant is the
  * single source of truth shared by every claim query and the dead-letter query.
@@ -21,7 +21,12 @@ export const MAX_OUTBOX_ATTEMPTS = 5;
  */
 export const OUTBOX_STALE_RUNNING_INTERVAL = '15 minutes';
 
-export type OutboxIssueKind = 'comment_mirror' | 'documentation_publish' | 'pr_open' | 'work_item_transition';
+export type OutboxIssueKind =
+  | 'comment_mirror'
+  | 'documentation_publish'
+  | 'semantic_memory'
+  | 'pr_open'
+  | 'work_item_transition';
 
 export interface OutboxIssue {
   id: string;
@@ -101,6 +106,14 @@ export async function listProjectOutboxIssues(
 
        UNION ALL
 
+       SELECT j.id, 'semantic_memory'::text AS kind, j.project_id, NULL::text AS provider,
+              NULL::uuid AS integration_id, NULL::uuid AS task_id,
+              j.attempts, j.last_error, j.created_at, j.updated_at
+       FROM memory_embedding_jobs j
+       WHERE j.project_id = $1 AND j.status = 'failed' AND j.attempts >= $2
+
+       UNION ALL
+
        SELECT j.id, 'pr_open'::text AS kind, j.project_id, j.provider,
               j.integration_id, j.task_id,
               j.attempts, j.last_error, j.created_at, j.updated_at
@@ -152,6 +165,13 @@ const RETRY_QUERY: Record<OutboxIssueKind, string> = {
        AND j.status = 'failed' AND j.attempts >= $3
      RETURNING j.id, 'documentation_publish'::text AS kind, j.project_id, pi.provider,
                j.integration_id, j.task_id,
+               j.attempts, j.last_error, j.created_at, j.updated_at`,
+  semantic_memory: `UPDATE memory_embedding_jobs j
+     ${RESET}
+     WHERE j.id = $1 AND j.project_id = $2
+       AND j.status = 'failed' AND j.attempts >= $3
+     RETURNING j.id, 'semantic_memory'::text AS kind, j.project_id, NULL::text AS provider,
+               NULL::uuid AS integration_id, NULL::uuid AS task_id,
                j.attempts, j.last_error, j.created_at, j.updated_at`,
   pr_open: `UPDATE pr_open_jobs j
      ${RESET}

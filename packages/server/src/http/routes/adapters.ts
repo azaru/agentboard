@@ -1,15 +1,11 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import {
   adapterProviderSummaries,
   adaptersWithCapability,
 } from '../../adapters/registry.js';
 import { createAdapterWebhookRuntime } from '../../adapters/webhookRuntime.js';
-
-type AuthPreHandlerFactory = (
-  routeKey: string,
-  allowQueryToken?: boolean
-) => (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+import type { AuthPreHandlerFactory } from './projectRouteTypes.js';
 
 export async function registerAdapterRoutes(
   app: FastifyInstance,

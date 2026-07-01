@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import type { Pool } from 'pg';
+import { commentMirrorPlanners } from './adapters/commentMirrorPlanners.js';
 import { adaptersWithCapability } from './adapters/registry.js';
-import { createApplicationEffects } from './applicationEffects.js';
 import { createAuthHelpers } from './http/auth.js';
 import { registerAdapterRoutes } from './http/routes/adapters.js';
 import { registerEventRoutes } from './http/routes/events.js';
@@ -46,13 +46,7 @@ export async function buildServer(opts: ServerOpts) {
     requireProjectAccess,
     requireRunAccess,
   } = createAuthHelpers(pool);
-  const {
-    processCommentMirrorJobRefs,
-    processDueWorkItemTransitionJobs,
-    processPublishJobRefs,
-    processPrOpenJobRefs,
-  } = createApplicationEffects(pool);
-  const commentAdapters = adaptersWithCapability('comments');
+  const commentPlanners = commentMirrorPlanners(adaptersWithCapability('comments'));
 
   // ---- Health ----
   fastify.get('/health', async () => ({ ok: true }));
@@ -63,20 +57,14 @@ export async function buildServer(opts: ServerOpts) {
     auth,
     getAuth,
     requireRunAccess,
-    commentAdapters,
-    processCommentMirrorJobRefs,
-    processDueWorkItemTransitionJobs,
-    processPublishJobRefs,
-    processPrOpenJobRefs,
+    commentPlanners,
   });
   registerProjectRoutes(fastify, {
     pool,
     auth,
     getAuth,
     requireProjectAccess,
-    commentAdapters,
-    processCommentMirrorJobRefs,
-    processDueWorkItemTransitionJobs,
+    commentPlanners,
   });
 
   registerEventRoutes(fastify, { pool, auth, getAuth });

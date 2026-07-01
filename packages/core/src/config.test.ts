@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { parseConfig, allowedTransitions } from './config.js';
 import type { WorkflowConfig } from './config.js';
@@ -54,13 +56,12 @@ states:
       run_workflow: clarify
       workflow_config:
         audience: technical
-        output_artifacts: [tech-spec.md, acceptance.json, technical-scope.json]
-        technical_scope_artifact: technical-scope.json
+        output_artifacts: [tech-spec.md, acceptance.json]
         output_artifact: tech-spec.md
     on_run_finished:
       actions:
         - type: artifact.validate
-          required: [tech-spec.md, acceptance.json, technical-scope.json]
+          required: [tech-spec.md, acceptance.json]
           acceptance: [acceptance.json]
     exit:
       to: ready-to-develop
@@ -94,6 +95,23 @@ adapters:
 `;
 
 describe('parseConfig', () => {
+  it('parses the checked-in software-team template without removed artifacts', () => {
+    const yaml = readFileSync(resolve(process.cwd(), 'templates/software-team.yaml'), 'utf8');
+    expect(yaml).not.toContain('technical-scope.json');
+
+    const result = parseConfig(yaml);
+
+    expect(result.valid).toBe(true);
+    expect(result.errors).toEqual([]);
+    expect(result.config?.states['clarify-technical']?.onRunFinished?.actions).toEqual([
+      {
+        type: 'artifact.validate',
+        required: ['tech-spec.md', 'acceptance.json'],
+        acceptance: ['acceptance.json'],
+      },
+    ]);
+  });
+
   it('parses the representative workflow YAML', () => {
     const result = parseConfig(EXAMPLE_YAML);
     expect(result.valid).toBe(true);
@@ -139,7 +157,7 @@ describe('parseConfig', () => {
     });
     expect(cfg.states['clarify-technical']?.onRunFinished?.actions?.[0]).toEqual({
       type: 'artifact.validate',
-      required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
+      required: ['tech-spec.md', 'acceptance.json'],
       acceptance: ['acceptance.json'],
     });
     expect(cfg.states['clarify-technical']?.exit).toEqual({ to: 'ready-to-develop' });
@@ -156,7 +174,7 @@ describe('parseConfig', () => {
     expect(result.errors.some(e => e.startsWith('YAML parse error'))).toBe(true);
   });
 
-  it('parses declarative agent profile routing', () => {
+  it('rejects agent_profile_routing on the workflow surface', () => {
     const result = parseConfig(`
 name: routed
 initial_state: ready
@@ -175,14 +193,8 @@ states:
             agent_profile: cursor-cli
   done: {}
 `);
-    expect(result.valid).toBe(true);
-    expect(result.config?.states.ready?.onEnter?.agentProfileRouting).toEqual({
-      fallbackAgentProfile: 'codex-cli',
-      rules: [
-        { taskType: 'bug', taskTypes: undefined, agentProfile: 'claude-code' },
-        { taskType: undefined, taskTypes: ['feature', 'enhancement'], agentProfile: 'cursor-cli' },
-      ],
-    });
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(error => error.includes('agent_profile_routing'))).toBe(true);
   });
 
   it('errors on unknown top-level key (typo protection)', () => {
@@ -217,7 +229,7 @@ states:
     expect(result.errors.some(e => e.includes('actions') || e.includes('Invalid'))).toBe(true);
   });
 
-  it('parses artifact.validate with acceptance and technical scope artifacts', () => {
+  it('parses artifact.validate with acceptance artifacts', () => {
     const result = parseConfig(`
 name: test
 initial_state: start
@@ -227,7 +239,7 @@ states:
     on_run_finished:
       actions:
         - type: artifact.validate
-          required: [tech-spec.md, acceptance.json, technical-scope.json]
+          required: [tech-spec.md, acceptance.json]
           acceptance: [acceptance.json]
     transitions: [done]
   done: {}
@@ -235,9 +247,52 @@ states:
     expect(result.valid).toBe(true);
     expect(result.config?.states.start?.onRunFinished?.actions?.[0]).toEqual({
       type: 'artifact.validate',
-      required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
+      required: ['tech-spec.md', 'acceptance.json'],
       acceptance: ['acceptance.json'],
     });
+  });
+
+  it('rejects technical-scope output artifacts', () => {
+    const result = parseConfig(`
+name: test
+initial_state: start
+done_state: done
+states:
+  start:
+    on_enter:
+      run_workflow: clarify
+      workflow_config:
+        output_artifacts: [tech-spec.md, technical-scope.json, acceptance.json]
+    transitions: [done]
+  done: {}
+`);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(e =>
+      e.includes('technical-scope.json')
+      && e.includes('acceptance.json')
+    )).toBe(true);
+  });
+
+  it('rejects technical-scope validation requirements', () => {
+    const result = parseConfig(`
+name: test
+initial_state: start
+done_state: done
+states:
+  start:
+    on_run_finished:
+      actions:
+        - type: artifact.validate
+          required: [tech-spec.md, technical-scope.json]
+          acceptance: [technical-scope.json]
+    transitions: [done]
+  done: {}
+`);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(e =>
+      e.includes('artifact.validate')
+      && e.includes('technical-scope.json')
+    )).toBe(true);
   });
 
   it('parses decision.check block mode while keeping warn as the default', () => {
@@ -319,7 +374,7 @@ states:
     expect(result.errors.some(e => e.includes('unknown_key') || e.includes('Unrecognized'))).toBe(true);
   });
 
-  it('parses artifact.verify actions', () => {
+  it('rejects removed artifact.verify actions', () => {
     const result = parseConfig(`
 name: test
 initial_state: start
@@ -334,15 +389,14 @@ states:
     transitions: [done]
   done: {}
 `);
-    expect(result.valid).toBe(true);
-    expect(result.config?.states.start?.onRunFinished?.actions?.[0]).toEqual({
-      type: 'artifact.verify',
-      required: false,
-      acceptance: 'acceptance.json',
-    });
+    expect(result.valid).toBe(false);
+    expect(result.errors.some(e =>
+      e.includes('states.start.on_run_finished.actions.0.type')
+      && e.includes('Invalid')
+    )).toBe(true);
   });
 
-  it('rejects unknown keys in artifact.verify actions', () => {
+  it('rejects removed documentation.publish actions', () => {
     const result = parseConfig(`
 name: test
 initial_state: start
@@ -351,13 +405,16 @@ states:
   start:
     on_run_finished:
       actions:
-        - type: artifact.verify
-          unknown_key: true
+        - type: documentation.publish
+          artifacts: [tech-spec.md]
     transitions: [done]
   done: {}
 `);
     expect(result.valid).toBe(false);
-    expect(result.errors.some(e => e.includes('unknown_key') || e.includes('Unrecognized'))).toBe(true);
+    expect(result.errors.some(e =>
+      e.includes('states.start.on_run_finished.actions.0.type')
+      && e.includes('Invalid')
+    )).toBe(true);
   });
 
   it('parses repair config to camelCase', () => {
@@ -633,7 +690,6 @@ done_state: done
 policy_gates:
   require_green_verify: true
   require_human_approval: true
-  verify_trust: attested
   target_states: [done]
 states:
   review:
@@ -645,7 +701,6 @@ states:
     expect(result.config?.policyGates).toEqual({
       requireGreenVerify: true,
       requireHumanApproval: true,
-      verifyTrust: 'attested',
       targetStates: ['done'],
     });
   });

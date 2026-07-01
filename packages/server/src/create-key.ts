@@ -1,7 +1,8 @@
 // CLI entrypoint: pnpm create-key -- --name <name> --role <role>
 // Prints the raw token once to stdout.
 
-import { createPool, createApiKey } from '@agentboard/core';
+import { createApiKey } from '@agentboard/core';
+import { createPool } from '@agentboard/core/infra';
 
 function parseArgs(argv: string[]): { name?: string; role?: string; project?: string; capabilities?: string[] } {
   const result: { name?: string; role?: string; project?: string; capabilities?: string[] } = {};

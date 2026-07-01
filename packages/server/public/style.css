@@ -635,6 +635,10 @@ a:hover { text-decoration: underline; }
 .memory-decision-row,
 .memory-evidence-row { cursor: pointer; }
 
+.memory-span-2 {
+  grid-column: span 2;
+}
+
 @media (max-width: 900px) {
   .memory-layout,
   .dashboard-grid { grid-template-columns: 1fr; }

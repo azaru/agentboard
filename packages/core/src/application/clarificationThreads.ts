@@ -1,7 +1,7 @@
 import { addComment } from '../comments.js';
 import { ConflictError, NotFoundError } from '../errors.js';
 import { listEvents } from '../events.js';
-import { getProjectTask, type ProjectTaskRef } from '../tasks.js';
+import { getProjectTask, type ProjectTaskRef } from './taskUseCases.js';
 import type { Comment, Db, EventRow } from '../types.js';
 
 export type ClarificationThreadStatus = 'open' | 'answered';

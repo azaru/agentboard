@@ -1,11 +1,16 @@
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
+import { ProjectDocumentationSearchQuerySchema } from '@agentboard/contracts';
 import {
   getProjectDocumentationDocument,
   getProject,
   searchProjectDocumentation,
 } from '@agentboard/core';
 import { err, mapError } from '../errors.js';
+import {
+  toDocumentationDocumentDto,
+  toDocumentationSearchResultDtos,
+} from '../presenters/projectDocumentation.js';
 import type {
   AuthPreHandlerFactory,
   GetAuth,
@@ -25,16 +30,18 @@ export function registerProjectDocumentationRoutes(
 
   app.get('/v1/projects/:id/documentation', { preHandler: auth('projects:documentation:list') }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const q = req.query as { query?: string; limit?: string };
+    const parsedQuery = ProjectDocumentationSearchQuerySchema.safeParse(req.query ?? {});
+    if (!parsedQuery.success) return err(reply, 400, 'bad_request', 'Invalid documentation query');
     const project = await getProject(pool, id);
     if (!project) return err(reply, 404, 'not_found', `Project '${id}' not found`);
     if (!requireProjectAccess(getAuth(req), project.id, reply)) return;
     try {
-      return await searchProjectDocumentation(pool, {
+      const results = await searchProjectDocumentation(pool, {
         projectId: project.id,
-        query: q.query,
-        limit: q.limit ? Number(q.limit) : undefined,
+        query: parsedQuery.data.query,
+        limit: parsedQuery.data.limit,
       });
+      return toDocumentationSearchResultDtos(results);
     } catch (e) {
       return mapError(e, reply);
     }
@@ -46,10 +53,11 @@ export function registerProjectDocumentationRoutes(
     if (!project) return err(reply, 404, 'not_found', `Project '${id}' not found`);
     if (!requireProjectAccess(getAuth(req), project.id, reply)) return;
     try {
-      return await getProjectDocumentationDocument(pool, {
+      const document = await getProjectDocumentationDocument(pool, {
         projectId: project.id,
         documentId: docId,
       });
+      return toDocumentationDocumentDto(document);
     } catch (e) {
       return mapError(e, reply);
     }

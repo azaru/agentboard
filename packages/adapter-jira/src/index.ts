@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type {
   CapabilityAdapter,
   EnabledProjectIntegration,
-  JiraProjectBoardMapping,
+  JiraProjectMapping,
   SyncRuntime,
   Task,
   WebhookRequest,
@@ -11,18 +11,16 @@ import type {
 } from '@agentboard/core';
 import {
   ValidationError,
-  readStateMap,
 } from '@agentboard/core';
+import { readStateMap } from '@agentboard/adapter-kit';
 import {
   createJiraIssueComment,
   credentialString,
   fetchJiraIssueComments,
   fetchJiraIssues,
-  fetchJiraJson,
+  fetchJiraProjectDiscovery,
   transitionJiraIssueToStatus,
-  jiraBasicAuthHeader,
   listJiraProjects,
-  normalizeAtlassianBaseUrl,
 } from './client.js';
 export {
   deriveDeliveryId,
@@ -33,6 +31,13 @@ export {
   normalizeJiraIssueFromWebhook,
   normalizeJiraStatusChange,
 } from './normalizers.js';
+export {
+  jiraProjectKeyForTask,
+  jiraStateOrInitial,
+  jiraStatusForLogicalState,
+  mappedOrInferredJiraState,
+  normalizedStatusToken,
+} from './planners.js';
 import {
   deriveDeliveryId,
   normalizeJiraComment,
@@ -42,6 +47,12 @@ import {
   normalizeJiraStatusChange,
   type JiraWebhookBody,
 } from './normalizers.js';
+import {
+  jiraProjectKeyForTask,
+  jiraStateOrInitial,
+  jiraStatusForLogicalState,
+  mappedOrInferredJiraState,
+} from './planners.js';
 
 // ---- Delivery ID derivation ----
 
@@ -104,62 +115,6 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
-function jiraProjectKeyForTask(task: Task): string | null {
-  const key = task.externalId?.split('-')[0]?.trim();
-  return key || null;
-}
-
-function jiraStatusForLogicalState(config: Record<string, unknown>, state: string): string | null {
-  const stateMap = readStateMap(config, ['statusMap']);
-  const matches = Object.entries(stateMap)
-    .filter(([, logicalState]) => logicalState === state)
-    .map(([jiraStatus]) => jiraStatus);
-  if (matches.length === 1) return matches[0]!;
-  if (matches.length > 1) {
-    const ordered = ['statusOrder', 'availableStatuses']
-      .flatMap(key => Array.isArray(config[key]) ? config[key] as unknown[] : [])
-      .filter((item): item is string => typeof item === 'string');
-    const preferred = ordered.find(status => matches.includes(status));
-    if (preferred) return preferred;
-  }
-  return null;
-}
-
-function normalizedStatusToken(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
-}
-
-function mappedOrInferredJiraState(
-  statusMap: Record<string, string>,
-  jiraStatus: string,
-  knownStates?: Record<string, unknown>,
-): string | null {
-  const direct = statusMap[jiraStatus];
-  if (direct) return direct;
-  const normalizedJiraStatus = normalizedStatusToken(jiraStatus);
-  const mappedByStatusName = Object.entries(statusMap).find(([candidate]) =>
-    normalizedStatusToken(candidate) === normalizedJiraStatus
-  );
-  if (mappedByStatusName) return mappedByStatusName[1];
-  const mappedByLogicalState = Object.values(statusMap).find((logicalState) =>
-    normalizedStatusToken(logicalState) === normalizedJiraStatus
-  );
-  if (mappedByLogicalState) return mappedByLogicalState;
-  const stateKey = Object.keys(knownStates ?? {}).find((candidate) =>
-    normalizedStatusToken(candidate) === normalizedJiraStatus
-  );
-  return stateKey ?? null;
-}
-
-function jiraStateOrInitial(
-  statusMap: Record<string, string>,
-  jiraStatus: string,
-  initialState: string,
-  knownStates?: Record<string, unknown>,
-): string {
-  return mappedOrInferredJiraState(statusMap, jiraStatus, knownStates) ?? initialState;
-}
-
 async function importIssueComments(input: {
   runtime: SyncRuntime;
   issueKey: string;
@@ -212,35 +167,12 @@ export async function discoverJiraConfig(
     );
   }
 
-  const root = normalizeAtlassianBaseUrl(baseUrl);
-  const authHeader = jiraBasicAuthHeader(email, apiToken);
-  const project = asRecord(await fetchJiraJson(
-    `${root}/rest/api/3/project/${encodeURIComponent(projectKey)}`,
-    { headers: { Authorization: authHeader, Accept: 'application/json' } },
-    'jira project'
-  ));
-  const statusesPayload = await fetchJiraJson(
-    `${root}/rest/api/3/project/${encodeURIComponent(projectKey)}/statuses`,
-    { headers: { Authorization: authHeader, Accept: 'application/json' } },
-    'jira statuses'
-  );
-
-  const statuses = new Set<string>();
-  const statusOrder: string[] = [];
-  if (Array.isArray(statusesPayload)) {
-    for (const issueType of statusesPayload) {
-      const issueTypeRecord = asRecord(issueType);
-      const issueStatuses = Array.isArray(issueTypeRecord['statuses']) ? issueTypeRecord['statuses'] : [];
-      for (const status of issueStatuses) {
-        const statusRecord = asRecord(status);
-        const name = credentialString(statusRecord, 'name');
-        if (name && !statuses.has(name)) {
-          statuses.add(name);
-          statusOrder.push(name);
-        }
-      }
-    }
-  }
+  const { project, statusOrder } = await fetchJiraProjectDiscovery({
+    projectKey,
+    baseUrl,
+    email,
+    apiToken,
+  });
 
   const stateMap = readStateMap(config, ['statusMap']);
   return {
@@ -478,12 +410,12 @@ export async function handleJiraWebhook(input: {
 
   // Run all state changes in a transaction; collect the response payload and send AFTER commit.
   const responsePayload = await runtime.transaction(async (txRuntime) => {
-    const jiraProjects = await txRuntime.jiraBoardMappings.resolveProjectMappings(issueProjectKey);
+    const jiraProjects = await txRuntime.jiraProjectMappings.resolveProjectMappings(issueProjectKey);
     if (jiraProjects.length === 0) {
       return { ok: true, action: 'ignored', reason: 'no_project' };
     }
 
-    let jiraProject: JiraProjectBoardMapping | null = null;
+    let jiraProject: JiraProjectMapping | null = null;
     for (const candidate of jiraProjects) {
       const credentials = await txRuntime.credentials.get(candidate.integrationId);
       const secret = credentialString(credentials, 'webhookSecret') ?? '';

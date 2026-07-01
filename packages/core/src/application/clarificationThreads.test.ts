@@ -16,7 +16,7 @@ vi.mock('../events.js', () => ({
   listEvents: mocks.listEvents,
 }));
 
-vi.mock('../tasks.js', () => ({
+vi.mock('./taskUseCases.js', () => ({
   getProjectTask: mocks.getProjectTask,
 }));
 

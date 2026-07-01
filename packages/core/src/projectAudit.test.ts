@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { exportProjectAuditEvents, type Db } from './index.js';
+import { exportProjectAuditEvents } from './index.js';
+import type { Db } from './types.js';
 
 describe('project audit export', () => {
   it('projects event log rows into audit records with target and result', async () => {

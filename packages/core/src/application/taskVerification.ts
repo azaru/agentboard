@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { appendEvent } from '../events.js';
 import { NotFoundError } from '../errors.js';
-import { getProjectTask } from '../tasks.js';
+import { getProjectTask } from './taskUseCases.js';
 import type { RunVerificationResult } from '../types.js';
 
 function verificationTrust(verification: RunVerificationResult): 'self_reported' | 'attested' {

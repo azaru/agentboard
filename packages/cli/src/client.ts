@@ -1,4 +1,5 @@
-import { AgentBoardApiClient, AgentBoardApiError, type ApiError } from '@agentboard/api-client';
+import { AgentBoardApiClient, AgentBoardApiError } from '@agentboard/api-client';
+import type { ApiError } from '@agentboard/contracts';
 import { exitCodeFromApiCode } from './exitCode.js';
 import { writeJson } from './json.js';
 

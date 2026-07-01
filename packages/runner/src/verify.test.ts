@@ -32,6 +32,7 @@ describe('runVerification()', () => {
       cwd: dir,
       env: {},
       contextDir,
+      selectedRepoKey: 'default',
     })).resolves.toBeUndefined();
   });
 
@@ -56,6 +57,7 @@ describe('runVerification()', () => {
       cwd: dir,
       env: { NODE_ENV: 'test' },
       contextDir: join(dir, '.agentboard', 'context'),
+      selectedRepoKey: 'default',
     });
 
     expect(runCommand).toHaveBeenCalledWith(expect.objectContaining({
@@ -107,6 +109,7 @@ describe('runVerification()', () => {
       cwd: dir,
       env: {},
       contextDir,
+      selectedRepoKey: 'default',
     });
 
     expect(verification).toEqual({
@@ -117,6 +120,7 @@ describe('runVerification()', () => {
         passed: false,
         status: 'failed',
         type: 'command',
+        repo: 'default',
         cwd: '.',
         command: 'pnpm test invalid',
         details: 'criterion failed',
@@ -158,7 +162,6 @@ describe('runVerification()', () => {
       env: {},
       contextDir,
       selectedRepoKey: 'api',
-      repos: [{ key: 'api' }],
     });
 
     expect(runCommand).toHaveBeenCalledWith(expect.objectContaining({
@@ -209,7 +212,6 @@ describe('runVerification()', () => {
       env: {},
       contextDir,
       selectedRepoKey: 'api',
-      repos: [{ key: 'api' }],
     });
 
     expect(runCommand).not.toHaveBeenCalled();
@@ -219,7 +221,7 @@ describe('runVerification()', () => {
         id: 'web-tests',
         repo: 'web',
         passed: false,
-        details: "Repo 'web' is not configured for verification",
+        details: "Repo 'web' is not selected for this run",
       }),
       expect.objectContaining({
         id: 'escape',
@@ -231,7 +233,7 @@ describe('runVerification()', () => {
     ]);
   });
 
-  it('reports configured non-selected repo checks as failed while running selected repo checks', async () => {
+  it('reports non-selected repo checks as failed while running selected repo checks', async () => {
     const runCommand = vi.fn().mockResolvedValue({
       exitCode: 0,
       stdoutTail: 'api ok',
@@ -271,7 +273,6 @@ describe('runVerification()', () => {
       env: {},
       contextDir,
       selectedRepoKey: 'api',
-      repos: [{ key: 'api' }, { key: 'web' }],
     });
 
     expect(runCommand).toHaveBeenCalledOnce();
@@ -316,6 +317,7 @@ describe('runVerification()', () => {
       cwd: dir,
       env: {},
       contextDir,
+      selectedRepoKey: 'default',
     })).resolves.toBeUndefined();
     expect(runCommand).not.toHaveBeenCalled();
   });

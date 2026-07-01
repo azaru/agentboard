@@ -1,6 +1,6 @@
 import { createHash, createHmac } from 'node:crypto';
 
-import type { RunVerificationResult, VerificationAttestation } from '@agentboard/api-client';
+import type { RunVerificationResult, VerificationAttestation } from '@agentboard/contracts';
 
 export interface VerificationAttestationConfig {
   keyId: string;

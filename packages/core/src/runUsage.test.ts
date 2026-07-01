@@ -2,16 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { normalizeRunUsage, outputWithNormalizedUsage } from './runUsage.js';
 
 describe('run usage', () => {
-  it('normalizes tokens, cost, latency, and source', () => {
+  it('normalizes tokens, latency, and source', () => {
     expect(normalizeRunUsage({
       input_tokens: 100,
       output_tokens: 50,
-      cost: { amount: 0.2, currency: 'usd' },
       latency_ms: 1234,
       source: 'codex-cli',
     })).toEqual({
       tokens: { input: 100, output: 50, total: 150 },
-      cost: { amount: 0.2, currency: 'USD' },
       latencyMs: 1234,
       source: 'codex-cli',
     });
@@ -29,7 +27,6 @@ describe('run usage', () => {
 
   it('rejects invalid usage', () => {
     expect(() => normalizeRunUsage({
-      cost: { amount: 1 },
       latencyMs: -1,
     })).toThrow(/invalid run usage/);
   });

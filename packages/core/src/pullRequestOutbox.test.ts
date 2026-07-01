@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { enqueuePrOpenJobs, type Db } from './index.js';
+import { enqueuePrOpenJobs } from './application/pullRequestOutbox.js';
+import type { Db } from './types.js';
 
 describe('pull request outbox', () => {
   it('passes exactly the run evidence snapshot to the PR planner', async () => {

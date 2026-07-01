@@ -13,7 +13,7 @@ import type {
   Run,
   Task,
 } from './types.js';
-import type { TaskMetadataAutomation } from './tasks.js';
+import type { TaskMetadataAutomation } from './application/taskUseCases.js';
 
 export type AdapterKind =
   | 'work_items'
@@ -31,22 +31,14 @@ export interface AdapterArtifact {
   mimeType?: string;
 }
 
-export interface ArtifactPublishTaskContext {
+export interface AdapterTaskContext {
   taskId: string;
   taskKey: string;
   taskTitle: string;
   projectId: string;
 }
 
-export interface ArtifactPublishPlan {
-  publishKey: string;
-  title: string;
-  spaceKey: string;
-  parentId?: string | null;
-  labels?: string[];
-}
-
-export interface ArtifactPublishResult {
+export interface DocumentationPublishResult {
   externalId: string;
   spaceKey: string;
   title: string;
@@ -77,7 +69,7 @@ export interface PullRequestPlan {
 
 export interface OpenPullRequestCapability {
   planPullRequest?(input: {
-    task: ArtifactPublishTaskContext;
+    task: AdapterTaskContext;
     integration: { id: string; config: Record<string, unknown> };
     head: RunHead;
     evidence: ContextEvidence[];
@@ -167,6 +159,7 @@ export interface ExternalWorkRuntime {
     scope: Pick<ExternalWorkScope, 'projectId'>;
     taskKey: string;
     runIdPrefix?: string | null;
+    targetState?: string | null;
   }): Promise<{
     task: Task | null;
     passed: boolean;
@@ -295,7 +288,7 @@ export interface WebhookRuntime {
       externalCommentId?: string;
     }): Promise<{ task: Task | null; action: 'added' | 'deduplicated' | 'task_not_found' }>;
   };
-  jiraBoardMappings: {
+  jiraProjectMappings: {
     resolveProjectMappings(projectKey: string): Promise<Array<{
       projectId: string;
       projectSlug: string;
@@ -377,22 +370,12 @@ export interface CommentMirrorCapability {
 
 export interface DocumentationCapability {
   storage: 'documentation_documents';
-}
-
-export interface ArtifactPublishCapability {
-  planPublication?(input: {
-    task: ArtifactPublishTaskContext;
-    integration: { id: string; config: Record<string, unknown> };
-    artifact: AdapterArtifact;
-    runId: string;
-    actor: string;
-  }): ArtifactPublishPlan | null;
   publishJob?(input: {
     integration: EnabledProjectIntegration;
     job: DocumentationPublishJob;
     existingDocument?: DocumentationDocument | null;
     credentials?: Record<string, unknown> | null;
-  }): Promise<ArtifactPublishResult>;
+  }): Promise<DocumentationPublishResult>;
 }
 
 export interface AdapterRuntime {
@@ -486,7 +469,6 @@ export interface AdapterCapabilities {
   workItems?: WorkItemSourceCapability;
   comments?: CommentMirrorCapability;
   documentation?: DocumentationCapability;
-  artifacts?: ArtifactPublishCapability;
   pullRequests?: OpenPullRequestCapability;
   contextSources?: ContextSourceCapability;
   execution?: ExecutionCapability;

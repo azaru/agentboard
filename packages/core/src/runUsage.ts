@@ -54,24 +54,6 @@ export function normalizeRunUsage(value: unknown): RunUsage | null {
       : undefined
   );
 
-  const costRecord = asRecord(record['cost']);
-  const costAmount = optionalNonNegativeNumber(
-    record['costAmount'] ?? record['cost_amount'] ?? costRecord?.['amount'],
-    'usage.cost.amount',
-    errors
-  );
-  const currency = optionalString(
-    record['currency'] ?? costRecord?.['currency'],
-    'usage.cost.currency',
-    errors
-  )?.toUpperCase();
-  if (currency !== undefined && !/^[A-Z]{3}$/.test(currency)) {
-    errors.push('usage.cost.currency must be an ISO-4217 currency code');
-  }
-  if ((costAmount === undefined) !== (currency === undefined)) {
-    errors.push('usage.cost.amount and usage.cost.currency must be provided together');
-  }
-
   const latencyMs = optionalNonNegativeNumber(
     record['latencyMs'] ?? record['latency_ms'],
     'usage.latencyMs',
@@ -88,9 +70,6 @@ export function normalizeRunUsage(value: unknown): RunUsage | null {
       ...(outputTokens !== undefined ? { output: outputTokens } : {}),
       ...(totalTokens !== undefined ? { total: totalTokens } : {}),
     };
-  }
-  if (costAmount !== undefined && currency !== undefined) {
-    usage.cost = { amount: costAmount, currency };
   }
   if (latencyMs !== undefined) usage.latencyMs = latencyMs;
   if (source !== undefined) usage.source = source;

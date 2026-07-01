@@ -13,4 +13,4 @@ export type {
   ProjectTaskDetail,
   TaskDetail,
   WorkItem,
-} from '@agentboard/api-client';
+} from '@agentboard/contracts';

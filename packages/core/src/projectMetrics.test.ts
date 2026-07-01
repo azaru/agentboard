@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeProjectMetrics, type MetricsEvent } from './index.js';
+import { computeProjectMetrics, type MetricsEvent } from './application/projectMetrics.js';
 
 const baseTime = new Date('2026-06-25T10:00:00.000Z');
 const opts = {
@@ -55,13 +55,6 @@ describe('computeProjectMetrics', () => {
 
     expect(metrics.runsTotal).toBe(0);
     expect(metrics.runToPrRate).toBeNull();
-    expect(metrics.usage).toMatchObject({
-      runsReported: 0,
-      tokens: { input: null, output: null, total: null },
-      cost: { amount: null, currency: null, mixedCurrency: false },
-      latencyMs: { average: null },
-      byAgentProfile: [],
-    });
     expect(metrics.waitingOnHumanAge).toEqual({
       openCount: 0,
       p50Seconds: null,
@@ -206,68 +199,5 @@ describe('computeProjectMetrics', () => {
 
     expect(metrics.prsVerifiedGreen).toBeNull();
     expect(metrics.verifyPassRate).toBeNull();
-  });
-
-  it('aggregates usage by project and agent profile', () => {
-    const metrics = computeProjectMetrics([
-      event({
-        type: 'run.usage_reported',
-        runId: 'run-1',
-        payload: {
-          agentProfile: 'codex-cli',
-          executorKey: 'codex-cli',
-          usage: {
-            tokens: { input: 100, output: 50, total: 150 },
-            cost: { amount: 0.12, currency: 'USD' },
-            latencyMs: 1000,
-          },
-        },
-      }),
-      event({
-        type: 'run.usage_reported',
-        runId: 'run-2',
-        payload: {
-          agentProfile: 'codex-cli',
-          executorKey: 'codex-cli',
-          usage: {
-            tokens: { input: 20, output: 10, total: 30 },
-            cost: { amount: 0.03, currency: 'USD' },
-            latencyMs: 2000,
-          },
-        },
-      }),
-    ], opts);
-
-    expect(metrics.usage).toMatchObject({
-      runsReported: 2,
-      tokens: { input: 120, output: 60, total: 180 },
-      cost: { amount: 0.15, currency: 'USD', mixedCurrency: false },
-      latencyMs: { average: 1500 },
-      byAgentProfile: [{
-        agentProfile: 'codex-cli',
-        executorKey: 'codex-cli',
-        runsReported: 2,
-        tokens: { input: 120, output: 60, total: 180 },
-      }],
-    });
-  });
-
-  it('does not aggregate mixed currency cost into a fake total', () => {
-    const metrics = computeProjectMetrics([
-      event({
-        type: 'run.usage_reported',
-        payload: { usage: { cost: { amount: 1, currency: 'USD' } } },
-      }),
-      event({
-        type: 'run.usage_reported',
-        payload: { usage: { cost: { amount: 1, currency: 'EUR' } } },
-      }),
-    ], opts);
-
-    expect(metrics.usage.cost).toEqual({
-      amount: null,
-      currency: null,
-      mixedCurrency: true,
-    });
   });
 });

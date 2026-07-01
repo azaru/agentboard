@@ -7,12 +7,18 @@ import {
 } from 'node:fs';
 import { join, basename, dirname } from 'node:path';
 
-import type { FinishRunPayload, RunUsage, RunVerificationResult } from '@agentboard/api-client';
+import {
+  parseAcceptance,
+  type DeliveredContextPayload,
+  type FinishRunPayload,
+  type RunUsage,
+  type RunVerificationResult,
+} from '@agentboard/contracts';
 
 import type { ApiClient, PendingRun } from './api.js';
 import {
+  configuredRunnerRepo,
   resolveWorkflowExecution,
-  selectRunnerRepo,
   type MutationPolicy,
   type RunnerConfig,
   type RunnerRepoConfig,
@@ -29,19 +35,8 @@ import {
   repoContextMetadata,
   resolveRepoContextConfig,
 } from './repoContext.js';
-import {
-  evaluateScopeGuard,
-  findTechnicalScopeInDocs,
-  resolveScopeGuardConfig,
-  technicalScopeSummary,
-  type ScopeGuardResult,
-  type TechnicalScope,
-} from './technicalScope.js';
 
-interface DeliveredContextFile {
-  path: string;
-  content: string;
-}
+type DeliveredContextPayloadFile = NonNullable<DeliveredContextPayload['files']>[number];
 
 interface DeliveredContextManifestEntry {
   kind: 'task' | 'conversation' | 'previous-runs' | 'doc' | 'evidence' | 'repo';
@@ -135,7 +130,7 @@ function writeDeliveredContextFile(
   contextDir: string,
   relativePath: string,
   content: string,
-  deliveredFiles: DeliveredContextFile[],
+  deliveredFiles: DeliveredContextPayloadFile[],
 ): string {
   const normalizedPath = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
   const pathParts = normalizedPath.split('/').filter(Boolean);
@@ -205,7 +200,31 @@ function renderEvidenceFile(item: {
   ].filter((line): line is string => line !== undefined).join('\n');
 }
 
-function renderTaskFile(task: { key: string; title: string; description: string }, technicalScope: TechnicalScope | undefined): string {
+interface AcceptanceScopeSummary {
+  repos: string[];
+  scopes: string[];
+}
+
+function findAcceptanceScopeInDocs(docs: Array<{ name: string; content: string }>): AcceptanceScopeSummary | undefined {
+  for (const doc of docs) {
+    if (doc.name.split('/').pop() !== 'acceptance.json') continue;
+    try {
+      const spec = parseAcceptance(doc.content);
+      const repos = [...new Set(spec.criteria
+        .map(criterion => 'repo' in criterion ? criterion.repo : undefined)
+        .filter((repo): repo is string => typeof repo === 'string' && repo.trim().length > 0))];
+      const scopes = [...new Set(spec.criteria
+        .map(criterion => 'scope' in criterion ? criterion.scope : undefined)
+        .filter((scope): scope is string => typeof scope === 'string' && scope.trim().length > 0))];
+      return repos.length > 0 || scopes.length > 0 ? { repos, scopes } : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+function renderTaskFile(task: { key: string; title: string; description: string }, acceptanceScope: AcceptanceScopeSummary | undefined): string {
   return [
     `# ${task.title}`,
     '',
@@ -215,9 +234,9 @@ function renderTaskFile(task: { key: string; title: string; description: string 
     '',
     task.description || 'No task description provided.',
     '',
-    '## Technical scope summary',
+    '## Acceptance scope summary',
     '',
-    technicalScope ? JSON.stringify(technicalScopeSummary(technicalScope), null, 2) : 'No technical scope provided.',
+    acceptanceScope ? JSON.stringify(acceptanceScope, null, 2) : 'No acceptance scope provided.',
     '',
   ].join('\n');
 }
@@ -250,14 +269,12 @@ function outputContractLines(workflowConfig: unknown): string[] {
   const lines: string[] = [];
   const primaryOutput = optionalTrimmedString(cfg.output_artifact ?? cfg.outputArtifact);
   const outputs = trimmedStringList(cfg.output_artifacts ?? cfg.outputArtifacts);
-  const technicalScopeArtifact = optionalTrimmedString(cfg.technical_scope_artifact ?? cfg.technicalScopeArtifact);
   const audience = optionalTrimmedString(cfg.audience);
   const requiredRole = optionalTrimmedString(cfg.required_role ?? cfg.requiredRole);
   if (audience) lines.push(`- Audience: ${audience}`);
   if (requiredRole) lines.push(`- Required role: ${requiredRole}`);
   if (primaryOutput) lines.push(`- Primary output: ${primaryOutput}`);
   if (outputs.length > 0) lines.push(`- Required outputs: ${outputs.join(', ')}`);
-  if (technicalScopeArtifact) lines.push(`- Technical scope artifact: ${technicalScopeArtifact}`);
   return lines.length > 0 ? lines : ['- No explicit output contract declared in workflow_config.'];
 }
 
@@ -289,7 +306,7 @@ function isClarifyCapableRun(workflow: string, agentProfile: unknown): boolean {
 function renderClarificationProtocol(): string {
   return [
     'Clarification question generation:',
-    '1. Before asking humans anything, inspect the task title, description, conversation, context docs, context evidence, repository code/context, technical scope, previous runs, workflow config, and agent profile.',
+    '1. Before asking humans anything, inspect the task title, description, conversation, context docs, context evidence, repository code/context, acceptance criteria scope, previous runs, workflow config, and agent profile.',
     '2. Separate user intent from AgentBoard workflow mechanics. Workflow config tells you which artifacts to produce; it is not the business or technical goal unless the task explicitly says it is.',
     '3. Infer every answer that can reasonably be inferred from that documentation and code. If a question can be answered by exploring the codebase, explore the codebase instead. Treat inferred answers as answered; do not ask humans to restate them.',
     '4. Ask only for decisions that are still blocking after that analysis, one question at a time. Do not ask for information that is already knowable or reasonably inferable from the provided documentation, code, context, and repository.',
@@ -431,8 +448,8 @@ export async function executeRun(
   let projectId = run.task.projectId;
   const runId = run.id;
   const workflowCfg: WorkflowConfig = config.workflows[run.workflow];
-  let selectedRepo: RunnerRepoConfig;
-  let selectedRepoReason: string;
+  const selectedRepo: RunnerRepoConfig = configuredRunnerRepo(config);
+  const selectedRepoReason = 'default';
   if (!projectId) {
     await api.finishRun(runId, {
       worker: config.worker,
@@ -444,7 +461,7 @@ export async function executeRun(
 
   let workflowConfigForEnv: unknown = run.workflowConfig ?? {};
   let agentProfileForEnv: unknown = run.agentProfileSnapshot ?? {};
-  let technicalScope: TechnicalScope | undefined;
+  let acceptanceScope: AcceptanceScopeSummary | undefined;
   let taskTitle = taskKey;
   let workItem: Awaited<ReturnType<ApiClient['getWorkItem']>>;
   try {
@@ -457,15 +474,7 @@ export async function executeRun(
     taskTitle = task.title;
     workflowConfigForEnv = workItem.workflowConfig ?? workItem.run.workflowConfig ?? {};
     agentProfileForEnv = workItem.agentProfileSnapshot ?? workItem.run.agentProfileSnapshot ?? {};
-    technicalScope = findTechnicalScopeInDocs(workItem.contextDocs);
-    const selection = selectRunnerRepo(config, {
-      workflow: run.workflow,
-      workflowConfig: workflowConfigForEnv,
-      task,
-      technicalScope,
-    });
-    selectedRepo = selection.repo;
-    selectedRepoReason = selection.reason;
+    acceptanceScope = findAcceptanceScopeInDocs(workItem.contextDocs);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     await api.finishRun(runId, {
@@ -512,14 +521,14 @@ export async function executeRun(
     const ctx = { docs: workItem.contextDocs };
     const comments = workItem.conversation.length > 0 ? workItem.conversation : workItem.comments;
     const evidence = workItem.contextEvidence ?? [];
-    const deliveredContextFiles: DeliveredContextFile[] = [];
+    const deliveredContextFiles: DeliveredContextPayloadFile[] = [];
     const manifestEntries: DeliveredContextManifestEntry[] = [];
     const docFileNames = new Set<string>();
     const evidenceFileNames = new Set<string>();
     const taskFilePath = writeDeliveredContextFile(
       contextDir,
       'task.md',
-      renderTaskFile(task, technicalScope),
+      renderTaskFile(task, acceptanceScope),
       deliveredContextFiles,
     );
     manifestEntries.push({
@@ -566,7 +575,7 @@ export async function executeRun(
         deliveredContextFiles,
       );
       const aliases: string[] = [];
-      if (safeName === 'acceptance.json' || safeName === 'technical-scope.json') {
+      if (safeName === 'acceptance.json') {
         aliases.push(writeDeliveredContextFile(contextDir, safeName, doc.content, deliveredContextFiles));
       }
       manifestEntries.push({
@@ -594,9 +603,8 @@ export async function executeRun(
       });
     }
 
-    const technicalScopeForMetadata = technicalScope ? technicalScopeSummary(technicalScope) : undefined;
     const repoContextConfig = resolveRepoContextConfig(workflowConfigForEnv);
-    const repoContextEntries = collectRepoContext(config, repoContextConfig, technicalScope, selectedRepo.key);
+    const repoContextEntries = collectRepoContext(selectedRepo, repoContextConfig);
     repoContextForOutput = repoContextMetadata(repoContextEntries);
     repoContextHashForOutput = repoContextHash(repoContextEntries);
     for (const entry of repoContextEntries) {
@@ -631,7 +639,7 @@ export async function executeRun(
         key: selectedRepo.key,
         reason: selectedRepoReason,
       },
-      technicalScope: technicalScopeForMetadata,
+      acceptanceScope,
       repoContext: repoContextForOutput,
       repoContextHash: repoContextHashForOutput,
       workflowConfig: workflowConfigForEnv,
@@ -641,7 +649,6 @@ export async function executeRun(
     // Keep stable context first so resumes preserve the longest useful prompt prefix.
     const promptTemplate = profilePromptTemplate(agentProfileForEnv);
     const clarifyCapableRun = isClarifyCapableRun(run.workflow, agentProfileForEnv);
-    const technicalScopePath = manifestEntries.find(entry => entry.kind === 'doc' && entry.title === 'technical-scope.json')?.path;
     const contextMdLines: string[] = [
       `# ${task.title}`,
       '',
@@ -682,11 +689,9 @@ export async function executeRun(
           return `- ${item.title} [${item.kind}] source=${item.sourceKey} provider=${item.provider}${item.score !== undefined ? ` score=${item.score}` : ''} file=${path}`;
         }).join('\n'),
       '',
-      '## Technical scope',
+      '## Acceptance scope',
       '',
-      technicalScope
-        ? `${JSON.stringify(technicalScopeSummary(technicalScope), null, 2)}\n- Full file: ${technicalScopePath ?? 'No technical scope file recorded.'}`
-        : 'No technical scope provided.',
+      acceptanceScope ? JSON.stringify(acceptanceScope, null, 2) : 'No acceptance scope provided.',
       '',
       '## Repo context index',
       '',
@@ -772,8 +777,6 @@ export async function executeRun(
     AGENTBOARD_REPO_KEY: selectedRepo.key,
     AGENTBOARD_REPO_PATH: selectedRepo.path,
     AGENTBOARD_REPO_REASON: selectedRepoReason,
-    AGENTBOARD_TECHNICAL_SCOPE_FILE: technicalScope ? join(worktreeDir, '.agentboard', 'context', 'technical-scope.json') : '',
-    AGENTBOARD_TECHNICAL_SCOPE_JSON: technicalScope ? JSON.stringify(technicalScopeSummary(technicalScope)) : '',
     AGENTBOARD_COMMAND_SOURCE: executionCfg.commandSource,
     AGENTBOARD_AGENT_EXECUTOR_KEY: executionCfg.agentExecutorKey ?? '',
     AGENTBOARD_WORKFLOW_CONFIG: JSON.stringify(workflowConfigForEnv),
@@ -840,18 +843,15 @@ export async function executeRun(
   const artifacts = collectArtifacts(worktreeDir);
   const usage = collectUsage(worktreeDir);
   const mutationPolicy = resolveMutationPolicy(run.workflow, executionCfg.mutationPolicy);
-  const scopeGuardConfig = resolveScopeGuardConfig(workflowConfigForEnv);
 
   // Check for waiting-on-human file
   const waitingFile = join(worktreeDir, '.agentboard', 'waiting-on-human');
   const isWaiting = existsSync(waitingFile);
 
   let mutationViolations: string[];
-  let scopeGuardResult: ScopeGuardResult | undefined;
   try {
     const worktreeChanges = await listWorktreeChanges(worktreeDir);
     mutationViolations = findMutationPolicyViolations(worktreeChanges, mutationPolicy);
-    scopeGuardResult = evaluateScopeGuard(worktreeChanges, technicalScope, scopeGuardConfig, selectedRepo.key);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     await api.finishRun(runId, {
@@ -902,35 +902,6 @@ export async function executeRun(
     return;
   }
 
-  const scopeGuardOutput = scopeGuardResult ? { scope_guard: scopeGuardResult } : {};
-  if (scopeGuardResult?.status === 'warned') {
-    console.warn(`[runner] scope guard warning for run ${runId}: ${scopeGuardResult.violations.map(v => v.path).join(', ')}`);
-  }
-  if (scopeGuardResult?.status === 'failed') {
-    await api.finishRun(runId, {
-      worker: config.worker,
-      status: 'failed',
-      error: `scope guard failed: changed paths outside technical scope: ${scopeGuardResult.violations.map(v => v.path).join(', ')}`,
-      artifacts,
-      usage,
-      output: {
-        exit_code: exitCode,
-        stdout_tail: stdoutTail,
-        stderr_tail: stderrTail,
-        truncated: result.truncated,
-        timed_out: false,
-        cancelled: false,
-        mutation_policy: mutationPolicy,
-        repo_context: repoContextForOutput,
-        repo_context_hash: repoContextHashForOutput,
-        ...scopeGuardOutput,
-      },
-    });
-    await cleanupWorktree(selectedRepo, worktreeDir);
-    await releaseRunTask(api, { projectId, taskKey, worker: config.worker });
-    return;
-  }
-
   if (isWaiting) {
     let question: string;
     try {
@@ -955,7 +926,6 @@ export async function executeRun(
         mutation_policy: mutationPolicy,
         repo_context: repoContextForOutput,
         repo_context_hash: repoContextHashForOutput,
-        ...scopeGuardOutput,
       },
     });
     await cleanupWorktree(selectedRepo, worktreeDir);
@@ -981,7 +951,6 @@ export async function executeRun(
       env: childEnv,
       contextDir: join(worktreeDir, '.agentboard', 'context'),
       selectedRepoKey: selectedRepo.key,
-      repos: config.repos ?? [{ key: selectedRepo.key }],
       signal,
     });
     if (verification !== undefined) {
@@ -1009,7 +978,6 @@ export async function executeRun(
             cancelled: false,
             repo_context: repoContextForOutput,
             repo_context_hash: repoContextHashForOutput,
-            ...scopeGuardOutput,
           },
         });
         await cleanupWorktree(selectedRepo, worktreeDir);
@@ -1057,7 +1025,6 @@ export async function executeRun(
             mutation_policy: mutationPolicy,
             repo_context: repoContextForOutput,
             repo_context_hash: repoContextHashForOutput,
-            ...scopeGuardOutput,
           },
         });
         await cleanupWorktree(selectedRepo, worktreeDir);
@@ -1083,7 +1050,6 @@ export async function executeRun(
         mutation_policy: mutationPolicy,
         repo_context: repoContextForOutput,
         repo_context_hash: repoContextHashForOutput,
-        ...scopeGuardOutput,
         selected_repo: {
           key: selectedRepo.key,
           path: selectedRepo.path,
@@ -1116,7 +1082,6 @@ export async function executeRun(
         cancelled: false,
         repo_context: repoContextForOutput,
         repo_context_hash: repoContextHashForOutput,
-        ...scopeGuardOutput,
       },
     });
     await cleanupWorktree(selectedRepo, worktreeDir);

@@ -407,17 +407,11 @@ function onboardingProviderFields(provider) {
       fieldHtml('onboarding-confluence-labels', 'labels', 'text', 'agentboard') +
       '<label><span>adr sync</span><select id="onboarding-confluence-decision-sync"><option value="true">true</option><option value="false">false</option></select></label>' +
       fieldHtml('onboarding-confluence-decision-labels', 'adr labels', 'text', 'agentboard-adr') +
-      fieldHtml('onboarding-confluence-parent-operating', 'parent operating model', 'text', '00 page id') +
-      fieldHtml('onboarding-confluence-parent-business', 'parent business docs', 'text', '10 page id') +
-      fieldHtml('onboarding-confluence-parent-runbooks', 'parent runbooks', 'text', '20 page id') +
-      fieldHtml('onboarding-confluence-parent-engineering', 'parent engineering', 'text', '80 page id') +
-      fieldHtml('onboarding-confluence-parent-decisions', 'parent decisions', 'text', '90 page id') +
+      fieldHtml('onboarding-confluence-parent-id', 'publish parent page', 'text', '90 page id') +
     '</div>' +
     '<div class="catalog-panel">' +
       '<button type="button" class="secondary catalog-load" data-catalog="confluence-spaces" data-prefix="onboarding">Cargar espacios</button>' +
-      '<button type="button" class="secondary catalog-load" data-catalog="confluence-pages" data-prefix="onboarding">Cargar páginas (parents)</button>' +
       '<div id="onboarding-confluence-catalog"></div>' +
-      '<div id="onboarding-confluence-pages-catalog"></div>' +
     '</div>';
   }
   return '<div class="empty-msg">Provider form unavailable.</div>';
@@ -594,7 +588,6 @@ async function handleCatalogLoad(kind, prefix) {
   hideError(ctx.errorId);
   if (kind === 'jira-projects') return loadJiraProjectsCatalog(ctx);
   if (kind === 'confluence-spaces') return loadConfluenceSpacesCatalog(ctx);
-  if (kind === 'confluence-pages') return loadConfluencePagesCatalog(ctx);
 }
 
 async function loadJiraProjectsCatalog(ctx) {
@@ -690,38 +683,6 @@ function applyConfluenceSpaceSelection(ctx) {
   $(ctx.prefix + '-confluence-spaces').value = selected.join(',');
 }
 
-async function loadConfluencePagesCatalog(ctx) {
-  var spaces = csvValues($(ctx.prefix + '-confluence-spaces').value.trim());
-  if (!spaces.length) { showError(ctx.errorId, 'carga o escribe al menos un space key primero'); return; }
-  var data = await catalogFetch(ctx, 'confluence', 'pages', { spaceKey: spaces[0] });
-  if (!data) return;
-  renderConfluenceParentSelectors(ctx, data.options);
-}
-
-function renderConfluenceParentSelectors(ctx, options) {
-  var container = $(ctx.prefix + '-confluence-pages-catalog');
-  if (!options.length) { container.innerHTML = '<div class="empty-msg">No pages found in space.</div>'; return; }
-  var parents = [
-    ['operating', 'parent operating model'],
-    ['business', 'parent business docs'],
-    ['runbooks', 'parent runbooks'],
-    ['engineering', 'parent engineering'],
-    ['decisions', 'parent decisions']
-  ];
-  container.innerHTML = '<div class="catalog-subtitle">publish parents (página por categoría)</div>' +
-    parents.map(function(pair) {
-      return '<label><span>' + esc(pair[1]) + '</span><select class="confluence-parent-select" data-target="' +
-        ctx.prefix + '-confluence-parent-' + pair[0] + '"><option value="">— elegir —</option>' +
-        optionListHtml(options) + '</select></label>';
-    }).join('');
-  Array.prototype.forEach.call(container.querySelectorAll('.confluence-parent-select'), function(sel) {
-    sel.addEventListener('change', function() {
-      var target = $(this.dataset.target);
-      if (target) target.value = this.value;
-    });
-  });
-}
-
 function renderOnboardingReview() {
   var container = $('onboarding-review');
   if (!container) return;
@@ -788,17 +749,7 @@ async function activateOnboarding() {
     if (!createRes) return;
     if (!createRes.ok) { showError('setup-error', await errorText(createRes)); return; }
     var integration = await createRes.json();
-    var result = { integration: integration, sync: null };
-    if ((provider === 'jira' || provider === 'confluence') && integration.hasCredentials) {
-      var syncRes = await apiFetch(
-        '/v1/projects/' + encodeURIComponent(project.id) +
-          '/integrations/' + encodeURIComponent(integration.id) + '/sync',
-        { method: 'POST' }
-      );
-      if (syncRes && syncRes.ok) result.sync = await syncRes.json();
-      if (syncRes && !syncRes.ok) result.syncError = await errorText(syncRes);
-    }
-    created.push(result);
+    created.push({ integration: integration });
   }
   state.onboarding.createdIntegrations = created;
   state.onboarding.step = 4;
@@ -820,16 +771,10 @@ function renderOnboardingActivation() {
   }
   container.innerHTML = created.map(function(item) {
     var integration = item.integration || {};
-    var sync = item.sync;
-    var syncText = item.syncError
-      ? 'sync failed: ' + item.syncError
-      : sync
-        ? 'sync complete'
-        : 'created';
     return '<div class="activation-row">' +
       '<span>' + esc(providerLabel(integration.provider || '')) + '</span>' +
       '<span class="mono-dim">' + esc(integration.name || '') + '</span>' +
-      '<span class="mono-dim">' + esc(syncText) + '</span>' +
+      '<span class="mono-dim">created</span>' +
     '</div>';
   }).join('');
 }
@@ -866,8 +811,6 @@ function renderIntegrations(integrations) {
     var row = document.createElement('div');
     row.className = 'integration-row';
     row.dataset.integrationId = integration.id;
-    var supportsSync = integration.provider === 'jira' || integration.provider === 'confluence';
-    var syncDisabled = supportsSync && (!integration.enabled || !integration.hasCredentials);
     row.innerHTML =
       '<div class="integration-head">' +
         '<span>' + esc(integration.provider) + '</span>' +
@@ -888,9 +831,6 @@ function renderIntegrations(integrations) {
       '<div class="integration-actions">' +
         '<button class="integration-save">Save</button>' +
         '<button class="integration-advanced-toggle" type="button">Advanced edit</button>' +
-        (supportsSync
-          ? '<button class="integration-sync" title="Import and reconcile integration data"' + (syncDisabled ? ' disabled' : '') + '>Sync ' + esc(integration.provider) + '</button>'
-          : '') +
         '<span class="integration-result mono-dim"></span>' +
       '</div>';
     row.querySelector('.integration-edit-enabled').value = integration.enabled ? 'true' : 'false';
@@ -904,9 +844,6 @@ function integrationSummary(integration) {
     return config.projectKey ? 'Jira ' + config.projectKey : '';
   }
   if (integration.provider === 'github_prs') {
-    if (Array.isArray(config.repositories)) {
-      return config.repositories.length + ' repos';
-    }
     return config.repository || '';
   }
   if (integration.provider === 'confluence') {
@@ -957,11 +894,31 @@ async function addIntegrationFromForm() {
       ? buildConfluenceIntegrationPayload()
       : buildJiraIntegrationPayload();
   if (!built) return;
+  var config = built.config;
+  var providerInfo = (state.adapterProviders || []).find(function(item) {
+    return item.provider === provider;
+  });
+  var supportsDiscovery = providerInfo && (providerInfo.capabilities || []).indexOf('discover') !== -1;
+  if (supportsDiscovery) {
+    var discoverPayload = {
+      provider: provider,
+      config: built.config
+    };
+    if (built.credentials) discoverPayload.credentials = built.credentials;
+    var discoverRes = await apiFetch('/v1/projects/' + encodeURIComponent(project.id) + '/integrations/discover', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(discoverPayload)
+    });
+    if (!discoverRes) return;
+    if (!discoverRes.ok) { showError('integrations-error', await errorText(discoverRes)); return; }
+    var discovery = await discoverRes.json();
+    config = discovery.config || built.config;
+  }
   var payload = {
     provider: provider,
     name: $('integration-name').value.trim() || undefined,
-    config: built.config,
-    discover: true
+    config: config
   };
   if (built.credentials) payload.credentials = built.credentials;
   var res = await apiFetch('/v1/projects/' + encodeURIComponent(project.id) + '/integrations', {
@@ -973,10 +930,6 @@ async function addIntegrationFromForm() {
   if (!res.ok) { showError('integrations-error', await errorText(res)); return; }
   var integration = await res.json();
   await loadIntegrations();
-  if (provider === 'jira' && integration && integration.hasCredentials) {
-    var row = document.querySelector('.integration-row[data-integration-id="' + integration.id + '"]');
-    if (row) await syncIntegration(row);
-  }
 }
 
 function buildJiraIntegrationPayload() {
@@ -1036,13 +989,11 @@ function buildGithubPayload(prefix, errorId) {
   });
   return {
     config: {
-      repositories: [compactObject({
-        repository: repo,
-        title: $(prefix + '-github-title').value.trim(),
-        url: $(prefix + '-github-url').value.trim(),
-        description: $(prefix + '-github-description').value.trim(),
-        stateMap: {}
-      })]
+      repository: repo,
+      title: $(prefix + '-github-title').value.trim(),
+      url: $(prefix + '-github-url').value.trim(),
+      description: $(prefix + '-github-description').value.trim(),
+      stateMap: {}
     },
     credentials: Object.keys(credentials).length ? credentials : undefined
   };
@@ -1067,28 +1018,8 @@ function buildConfluencePayload(prefix, errorId) {
       },
       publish: compactObject({
         spaceKey: firstSpace,
-        parents: compactObject({
-          operatingModel: $(prefix + '-confluence-parent-operating').value.trim(),
-          businessDocs: $(prefix + '-confluence-parent-business').value.trim(),
-          runbooks: $(prefix + '-confluence-parent-runbooks').value.trim(),
-          engineering: $(prefix + '-confluence-parent-engineering').value.trim(),
-          decisions: $(prefix + '-confluence-parent-decisions').value.trim()
-        }),
-        labels: ['agentboard'],
-        artifacts: {
-          'refined-spec.md': {
-            titleTemplate: '{taskKey} refined spec',
-            publishKeyTemplate: 'task:{taskKey}:refined-spec'
-          },
-          'tech-spec.md': {
-            titleTemplate: '{taskKey} tech spec',
-            publishKeyTemplate: 'task:{taskKey}:tech-spec'
-          },
-          'technical-scope.json': {
-            titleTemplate: '{taskKey} technical scope',
-            publishKeyTemplate: 'task:{taskKey}:technical-scope'
-          }
-        }
+        parentId: $(prefix + '-confluence-parent-id').value.trim(),
+        labels: ['agentboard']
       })
     },
     credentials: Object.keys(credentials).length ? credentials : undefined
@@ -1140,55 +1071,6 @@ async function saveIntegration(row) {
   await loadIntegrations();
 }
 
-async function syncIntegration(row) {
-  hideError('integrations-error');
-  var project = selectedProject();
-  if (!project) return;
-  var button = row.querySelector('.integration-sync');
-  var resultEl = row.querySelector('.integration-result');
-  if (button) {
-    button.disabled = true;
-    button.textContent = 'Syncing...';
-  }
-  if (resultEl) resultEl.textContent = '';
-
-  var res = await apiFetch(
-    '/v1/projects/' + encodeURIComponent(project.id) +
-      '/integrations/' + encodeURIComponent(row.dataset.integrationId) +
-      '/sync',
-    { method: 'POST' }
-  );
-
-  if (button) {
-    button.disabled = false;
-    button.textContent = 'Sync ' + (row.querySelector('.integration-head span')?.textContent || 'integration');
-  }
-  if (!res) return;
-  if (!res.ok) {
-    showError('integrations-error', await errorText(res));
-    return;
-  }
-
-  var body = await res.json();
-  if (resultEl) {
-    if (body.provider === 'confluence') {
-      resultEl.textContent = 'scanned ' + body.scanned +
-        ' · upserted ' + body.upserted +
-        (body.deleted ? ' · deleted ' + body.deleted : '') +
-        (body.skipped ? ' · skipped ' + body.skipped : '');
-    } else {
-      resultEl.textContent = 'scanned ' + body.scanned +
-        ' · created ' + body.created +
-        ' · moved ' + body.moved +
-        (body.restored ? ' · restored ' + body.restored : '') +
-        (body.deleted ? ' · deleted ' + body.deleted : '') +
-        ' · unchanged ' + body.unchanged +
-        (body.skipped ? ' · skipped ' + body.skipped : '');
-    }
-  }
-  if (state.activeTab === 'tasks') loadTasks();
-}
-
 // ── Dashboard tab ────────────────────────────────────────────────────────────
 async function loadDashboard(withStream) {
   hideError('dashboard-error');
@@ -1207,7 +1089,7 @@ async function loadDashboard(withStream) {
 
 function setDashboardEmpty(message) {
   $('dashboard-summary').innerHTML = '<div class="empty-msg">' + esc(message) + '</div>';
-  ['dashboard-task-states', 'dashboard-clarifications', 'dashboard-usage-agents', 'dashboard-runs', 'dashboard-verify', 'dashboard-outbox', 'dashboard-sync']
+  ['dashboard-task-states', 'dashboard-clarifications', 'dashboard-runs', 'dashboard-verify', 'dashboard-outbox', 'dashboard-sync']
     .forEach(function(id) {
       var el = $(id);
       if (el) el.innerHTML = '<tr><td class="empty-msg">' + esc(message) + '</td></tr>';
@@ -1216,7 +1098,6 @@ function setDashboardEmpty(message) {
 
 function renderDashboard(dashboard) {
   var metrics = dashboard.metrics || {};
-  var usage = metrics.usage || {};
   $('dashboard-generated').textContent = dashboard.generatedAt ? 'generated ' + fmtTime(dashboard.generatedAt) : '';
   $('dashboard-summary').innerHTML = [
     metricTile('Runs', metrics.runsTotal),
@@ -1225,14 +1106,9 @@ function renderDashboard(dashboard) {
     metricTile('Reopens', metrics.reopens),
     metricTile('WOH open', metrics.waitingOnHumanAge ? metrics.waitingOnHumanAge.openCount : 0),
     metricTile('WOH p95', metrics.waitingOnHumanAge && metrics.waitingOnHumanAge.p95Seconds !== null ? fmtDuration(metrics.waitingOnHumanAge.p95Seconds) : '—'),
-    metricTile('Usage runs', usage.runsReported || 0),
-    metricTile('Tokens', usage.tokens && usage.tokens.total !== null ? usage.tokens.total : '—'),
-    metricTile('Cost', fmtCost(usage.cost)),
-    metricTile('Latency avg', usage.latencyMs && usage.latencyMs.average !== null ? Math.round(usage.latencyMs.average) + 'ms' : '—'),
   ].join('');
   renderDashboardTaskStates(dashboard.taskStateCounts || []);
   renderDashboardClarifications(dashboard.openClarifications || []);
-  renderDashboardUsageAgents((usage && usage.byAgentProfile) || []);
   renderDashboardRuns(dashboard.recentRuns || []);
   renderDashboardVerify(dashboard.verifyFailures || []);
   renderDashboardOutbox(dashboard.outboxIssues || []);
@@ -1246,13 +1122,6 @@ function metricTile(label, value) {
 
 function fmtRate(value) {
   return value === null || value === undefined ? '—' : Math.round(value * 100) + '%';
-}
-
-function fmtCost(cost) {
-  if (!cost) return '—';
-  if (cost.mixedCurrency) return 'mixed';
-  if (cost.amount === null || cost.amount === undefined || !cost.currency) return '—';
-  return cost.amount.toFixed ? cost.amount.toFixed(2) + ' ' + cost.currency : String(cost.amount) + ' ' + cost.currency;
 }
 
 function fmtDuration(seconds) {
@@ -1283,20 +1152,6 @@ function renderDashboardClarifications(rows) {
       '<td class="mono-dim">' + esc(fmtDuration(row.ageSeconds)) + '</td>' +
       '<td>' + chip(row.status || 'open') + '</td>' +
       '<td class="truncate">' + esc(row.question || '') + '</td>' +
-    '</tr>';
-  }).join('');
-}
-
-function renderDashboardUsageAgents(rows) {
-  var tbody = $('dashboard-usage-agents');
-  if (!rows.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty-msg">No usage reported.</td></tr>'; return; }
-  tbody.innerHTML = rows.map(function(row) {
-    return '<tr>' +
-      '<td class="truncate">' + esc(row.agentProfile) + '</td>' +
-      '<td class="mono-dim">' + esc(row.runsReported) + '</td>' +
-      '<td class="mono-dim">' + esc(row.tokens && row.tokens.total !== null ? row.tokens.total : '—') + '</td>' +
-      '<td class="mono-dim">' + esc(fmtCost(row.cost)) + '</td>' +
-      '<td class="mono-dim">' + esc(row.latencyMs && row.latencyMs.average !== null ? Math.round(row.latencyMs.average) + 'ms' : '—') + '</td>' +
     '</tr>';
   }).join('');
 }
@@ -1376,8 +1231,24 @@ function startDashboardStream(projectId) {
 if (typeof window !== 'undefined') {
   window.__agentboardTestHooks = Object.assign(window.__agentboardTestHooks || {}, {
     state: state,
+    acceptanceScopeFromSpec: acceptanceScopeFromSpec,
+    addIntegrationFromForm: addIntegrationFromForm,
+    handleCatalogLoad: handleCatalogLoad,
     loadDashboard: loadDashboard,
     loadEvents: loadEvents,
+    loadIntegrations: loadIntegrations,
+    loadSetup: loadSetup,
+    loadTasks: loadTasks,
+    loadRuns: loadRuns,
+    loadConfig: loadConfig,
+    loadMemory: loadMemory,
+    loadMemoryDocDetail: loadMemoryDocDetail,
+    loadMemoryDecisionDetail: loadMemoryDecisionDetail,
+    loadMemoryEvidenceDetail: loadMemoryEvidenceDetail,
+    onboardingNext: onboardingNext,
+    renderTaskAcceptanceScope: renderTaskAcceptanceScope,
+    retryOutboxIssue: retryOutboxIssue,
+    saveIntegration: saveIntegration,
     startDashboardStream: startDashboardStream,
   });
 }
@@ -1473,14 +1344,14 @@ async function loadTasks() {
   var tasksData = await tasksRes.json();
   var tasks = Array.isArray(tasksData) ? tasksData : (tasksData.tasks || []);
   var clarifications = await loadTaskClarifications(project.id, tasks);
-  var technicalScopes = await loadTaskTechnicalScopes(project.id, tasks);
+  var acceptanceScopes = await loadTaskAcceptanceScopes(project.id, tasks);
   var integrations = state.integrations[project.id] || [];
   if (integrationsRes && integrationsRes.ok) {
     var integrationsData = await integrationsRes.json();
     integrations = Array.isArray(integrationsData) ? integrationsData : [];
     state.integrations[project.id] = integrations;
   }
-  renderProjectTasks(projectDetail, tasks, integrations, clarifications, technicalScopes);
+  renderProjectTasks(projectDetail, tasks, integrations, clarifications, acceptanceScopes);
 }
 
 async function loadTaskClarifications(projectId, tasks) {
@@ -1501,7 +1372,7 @@ async function loadTaskClarifications(projectId, tasks) {
   return byTask;
 }
 
-async function loadTaskTechnicalScopes(projectId, tasks) {
+async function loadTaskAcceptanceScopes(projectId, tasks) {
   var entries = await Promise.all(tasks.map(async function(task) {
     var res = await apiFetch(
       '/v1/projects/' + encodeURIComponent(projectId) +
@@ -1511,10 +1382,10 @@ async function loadTaskTechnicalScopes(projectId, tasks) {
     if (!res || !res.ok) return [task.key, null];
     var payload = await res.json();
     var docs = Array.isArray(payload.docs) ? payload.docs : [];
-    var doc = docs.find(function(item) { return item && item.name === 'technical-scope.json'; });
+    var doc = docs.find(function(item) { return item && item.name === 'acceptance.json'; });
     if (!doc || typeof doc.content !== 'string') return [task.key, null];
     try {
-      return [task.key, JSON.parse(doc.content)];
+      return [task.key, acceptanceScopeFromSpec(JSON.parse(doc.content))];
     } catch (e) {
       return [task.key, null];
     }
@@ -1526,7 +1397,23 @@ async function loadTaskTechnicalScopes(projectId, tasks) {
   return byTask;
 }
 
-function renderProjectTasks(project, tasks, integrations, clarifications, technicalScopes) {
+function acceptanceScopeFromSpec(spec) {
+  var criteria = spec && Array.isArray(spec.criteria) ? spec.criteria : [];
+  var repos = [];
+  var scopes = [];
+  criteria.forEach(function(criterion) {
+    if (criterion && typeof criterion.repo === 'string' && criterion.repo.trim() && repos.indexOf(criterion.repo.trim()) === -1) {
+      repos.push(criterion.repo.trim());
+    }
+    if (criterion && typeof criterion.scope === 'string' && criterion.scope.trim() && scopes.indexOf(criterion.scope.trim()) === -1) {
+      scopes.push(criterion.scope.trim());
+    }
+  });
+  if (repos.length === 0 && scopes.length === 0) return null;
+  return { repos: repos, scopes: scopes };
+}
+
+function renderProjectTasks(project, tasks, integrations, clarifications, acceptanceScopes) {
   clearLeaseTimers();
   var container = $('workflow-columns');
   container.innerHTML = '';
@@ -1568,7 +1455,7 @@ function renderProjectTasks(project, tasks, integrations, clarifications, techni
       colBody.appendChild(makeTaskCard(
         t,
         clarifications && clarifications[t.key],
-        technicalScopes && technicalScopes[t.key],
+        acceptanceScopes && acceptanceScopes[t.key],
       ));
     });
   });
@@ -1638,7 +1525,7 @@ function workflowStateOrder(config) {
   return order;
 }
 
-function makeTaskCard(t, clarification, technicalScope) {
+function makeTaskCard(t, clarification, acceptanceScope) {
   var card = document.createElement('div');
   card.className = 'task-card';
   var leaseExpiresAt = t.claimedBy && t.leaseExpiresAt ? t.leaseExpiresAt : null;
@@ -1658,8 +1545,8 @@ function makeTaskCard(t, clarification, technicalScope) {
     '</div>';
   }
 
-  if (technicalScope) {
-    html += renderTaskTechnicalScope(technicalScope);
+  if (acceptanceScope) {
+    html += renderTaskAcceptanceScope(acceptanceScope);
   }
 
   card.innerHTML = html;
@@ -1678,20 +1565,14 @@ function makeTaskCard(t, clarification, technicalScope) {
   return card;
 }
 
-function renderTaskTechnicalScope(scope) {
-  var repos = Array.isArray(scope.affectedRepos)
-    ? scope.affectedRepos.map(function(item) { return item && item.repo; }).filter(Boolean)
-    : [];
-  var components = Array.isArray(scope.components)
-    ? scope.components.map(function(item) {
-      return item && (item.pathGlob || item.path_glob || item.path);
-    }).filter(Boolean)
-    : [];
-  if (repos.length === 0 && components.length === 0) return '';
+function renderTaskAcceptanceScope(scope) {
+  var repos = Array.isArray(scope.repos) ? scope.repos.filter(Boolean) : [];
+  var scopes = Array.isArray(scope.scopes) ? scope.scopes.filter(Boolean) : [];
+  if (repos.length === 0 && scopes.length === 0) return '';
   return '<div class="task-card-scope">' +
     '<span class="task-card-scope-label">scope</span>' +
     (repos.length ? '<span class="task-card-scope-line">repos: ' + esc(repos.join(', ')) + '</span>' : '') +
-    (components.length ? '<span class="task-card-scope-line">' + esc(components.slice(0, 2).join(', ')) + '</span>' : '') +
+    (scopes.length ? '<span class="task-card-scope-line">' + esc(scopes.slice(0, 2).join(', ')) + '</span>' : '') +
   '</div>';
 }
 
@@ -2224,7 +2105,6 @@ document.addEventListener('DOMContentLoaded', function() {
     var row = e.target.closest('.integration-row');
     if (!row) return;
     if (e.target.classList.contains('integration-save')) saveIntegration(row);
-    if (e.target.classList.contains('integration-sync')) syncIntegration(row);
     if (e.target.classList.contains('integration-advanced-toggle')) {
       var advanced = row.querySelector('.integration-advanced');
       if (advanced) advanced.classList.toggle('open');

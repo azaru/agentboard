@@ -19,7 +19,7 @@ import {
 } from '../semanticMemory.js';
 import type {
   AdapterRuntime,
-  CapabilityAdapter,
+  ContextSourceCapability,
 } from '../adapters.js';
 import type {
   Comment,
@@ -147,14 +147,12 @@ function sourcesForWorkflow(workflowConfig: unknown, extraSources: string[] = []
 
 function supportsSource(
   source: string,
-  adapter: CapabilityAdapter,
+  provider: ContextSourceProvider,
   integration: EnabledProjectIntegration | null,
   workflowConfig: unknown
 ): boolean {
-  const capability = adapter.capabilities.contextSources;
-  if (!capability) return false;
-  if (capability.sourceKeys.includes(source)) return true;
-  return capability.supports?.({ source, integration, workflowConfig }) ?? false;
+  if (provider.sourceKeys.includes(source)) return true;
+  return provider.supports?.({ source, integration, workflowConfig }) ?? false;
 }
 
 function buildRuntime(input: {
@@ -201,6 +199,14 @@ function buildRuntime(input: {
   };
 }
 
+export interface ContextSourceProvider {
+  provider: string;
+  supportsProjectIntegration: boolean;
+  sourceKeys: string[];
+  supports?: ContextSourceCapability['supports'];
+  gather: ContextSourceCapability['gather'];
+}
+
 export async function gatherContextEvidence(input: {
   db: Db;
   projectId: string;
@@ -212,7 +218,7 @@ export async function gatherContextEvidence(input: {
   contextDocs: ContextDoc[];
   comments: Comment[];
   previousRuns: Run[];
-  contextAdapters: CapabilityAdapter[];
+  contextProviders: ContextSourceProvider[];
   extraSources?: string[];
   decisionAreas?: string[];
 }): Promise<ContextEvidence[]> {
@@ -224,15 +230,12 @@ export async function gatherContextEvidence(input: {
   for (const source of sources) {
     const limit = limitForSource(source, input.workflowConfig);
     let sourceHandled = false;
-    for (const adapter of input.contextAdapters) {
-      const capability = adapter.capabilities.contextSources;
-      if (!capability) continue;
-
-      if (adapter.supportsProjectIntegration) {
-        const integrations = (await listEnabledProjectIntegrationsByProvider(input.db, adapter.provider))
+    for (const provider of input.contextProviders) {
+      if (provider.supportsProjectIntegration) {
+        const integrations = (await listEnabledProjectIntegrationsByProvider(input.db, provider.provider))
           .filter(integration => integration.project.id === input.projectId);
         for (const integration of integrations) {
-          if (!supportsSource(source, adapter, integration, input.workflowConfig)) continue;
+          if (!supportsSource(source, provider, integration, input.workflowConfig)) continue;
           sourceHandled = true;
           const started = Date.now();
           try {
@@ -249,7 +252,7 @@ export async function gatherContextEvidence(input: {
               sourceKey: source,
               subjectType: 'task',
               subjectId: input.task.id,
-              provider: adapter.provider,
+              provider: provider.provider,
               contentHash,
             });
             if (cached) {
@@ -262,7 +265,7 @@ export async function gatherContextEvidence(input: {
                 actor: input.actor,
                 payload: {
                   source,
-                  provider: adapter.provider,
+                  provider: provider.provider,
                   integrationId: integration.id,
                   count: cached.length,
                   cached: true,
@@ -271,7 +274,7 @@ export async function gatherContextEvidence(input: {
               });
               continue;
             }
-            const gathered = await capability.gather({
+            const gathered = await provider.gather({
               runtime,
               projectId: input.projectId,
               task: input.task,
@@ -294,7 +297,7 @@ export async function gatherContextEvidence(input: {
               sourceKey: source,
               subjectType: 'task',
               subjectId: input.task.id,
-              provider: adapter.provider,
+              provider: provider.provider,
               contentHash,
               evidence: truncated,
               ttlSeconds: DEFAULT_CACHE_TTL_SECONDS,
@@ -308,7 +311,7 @@ export async function gatherContextEvidence(input: {
               actor: input.actor,
               payload: {
                 source,
-                provider: adapter.provider,
+                provider: provider.provider,
                 integrationId: integration.id,
                 count: truncated.length,
                 cached: false,
@@ -324,7 +327,7 @@ export async function gatherContextEvidence(input: {
               actor: input.actor,
               payload: {
                 source,
-                provider: adapter.provider,
+                provider: provider.provider,
                 integrationId: integration.id,
                 error: err instanceof Error ? err.message : String(err),
                 durationMs: Date.now() - started,
@@ -335,7 +338,7 @@ export async function gatherContextEvidence(input: {
         continue;
       }
 
-      if (!supportsSource(source, adapter, null, input.workflowConfig)) continue;
+      if (!supportsSource(source, provider, null, input.workflowConfig)) continue;
       sourceHandled = true;
       const started = Date.now();
       try {
@@ -351,7 +354,7 @@ export async function gatherContextEvidence(input: {
           sourceKey: source,
           subjectType: 'task',
           subjectId: input.task.id,
-          provider: adapter.provider,
+          provider: provider.provider,
           contentHash,
         });
         if (cached) {
@@ -364,7 +367,7 @@ export async function gatherContextEvidence(input: {
             actor: input.actor,
             payload: {
               source,
-              provider: adapter.provider,
+              provider: provider.provider,
               count: cached.length,
               cached: true,
               durationMs: Date.now() - started,
@@ -372,7 +375,7 @@ export async function gatherContextEvidence(input: {
           });
           continue;
         }
-        const gathered = await capability.gather({
+        const gathered = await provider.gather({
           runtime,
           projectId: input.projectId,
           task: input.task,
@@ -395,7 +398,7 @@ export async function gatherContextEvidence(input: {
           sourceKey: source,
           subjectType: 'task',
           subjectId: input.task.id,
-          provider: adapter.provider,
+          provider: provider.provider,
           contentHash,
           evidence: truncated,
           ttlSeconds: DEFAULT_CACHE_TTL_SECONDS,
@@ -408,7 +411,7 @@ export async function gatherContextEvidence(input: {
           actor: input.actor,
           payload: {
             source,
-            provider: adapter.provider,
+            provider: provider.provider,
             count: truncated.length,
             cached: false,
             durationMs: Date.now() - started,
@@ -423,7 +426,7 @@ export async function gatherContextEvidence(input: {
           actor: input.actor,
           payload: {
             source,
-            provider: adapter.provider,
+            provider: provider.provider,
             error: err instanceof Error ? err.message : String(err),
             durationMs: Date.now() - started,
           },

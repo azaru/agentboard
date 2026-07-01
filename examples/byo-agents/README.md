@@ -160,8 +160,8 @@ from that ref, then it reports the same base branch so the PR opens against it.
 When `baseBranch` is omitted, the runner keeps the previous local default-branch
 detection.
 
-Profiles can also declare `capabilities[]`, and workflows can route by simple
-task type:
+Profiles can also declare `capabilities[]`, but profile selection in v1 stays
+explicit on the workflow or the run:
 
 ```yaml
 states:
@@ -169,17 +169,13 @@ states:
     on_enter:
       run_workflow: implement
       agent_profile: codex-cli
-      agent_profile_routing:
-        fallback_agent_profile: codex-cli
-        rules:
-          - task_type: bug
-            agent_profile: claude-code
-          - task_types: [feature, enhancement]
-            agent_profile: cursor-cli
 ```
 
-`task_type` is read from `workflow_config.task_type` when present; otherwise the
-resolver uses simple title/description inference such as `Bug:` or `Feature:`.
+Use `on_enter.agent_profile` when a workflow state should default to one
+profile, or pass an explicit run `agent_profile` / `agentProfileKey` when the
+caller wants to choose per run. Runner executor recipes stay local in
+`agentExecutors.*.command`; routing rules by task type are intentionally out of
+the v1 product surface.
 
 ## Recipes
 

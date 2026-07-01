@@ -1,13 +1,18 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { buildServer } from './app.js';
+import { getAdapter } from './adapters/registry.js';
+import {
+  createApiKey,
+  publishDesignDecision,
+  syncProjectIntegration,
+} from '@agentboard/core';
 import {
   createPool,
   migrate,
-  createApiKey,
-  publishDesignDecision,
-  upsertSyncedDesignDecision,
   shouldSkipIntegrationTests,
-} from '@agentboard/core';
+  upsertSyncedDesignDecision,
+} from '@agentboard/core/infra';
+import { createAdapterSyncRuntime } from './adapters/syncRuntime.js';
 import type { Pool } from 'pg';
 
 const DB_URL = process.env['DATABASE_URL'];
@@ -95,6 +100,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       { method: 'POST', url: '/v1/boards/apply' },
       { method: 'GET', url: '/v1/tasks?board=test-board' },
       { method: 'POST', url: '/v1/queues/todo/next' },
+      { method: 'GET', url: '/v1/projects/test-project/metrics' },
     ] as const) {
       const res = await app.inject({
         ...request,
@@ -177,48 +183,6 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     )).toBe(true);
   });
 
-  it('GET /v1/projects/:id/metrics — 403 when missing projects:metrics:read permission', async () => {
-    const res = await app.inject({
-      method: 'GET',
-      url: `/v1/projects/${projectId}/metrics`,
-      headers: { authorization: `Bearer ${workerToken}` },
-    });
-
-    expect(res.statusCode).toBe(403);
-  });
-
-  it('GET /v1/projects/:id/metrics — 200 with ProjectMetrics shape when authorized', async () => {
-    const projectRes = await app.inject({
-      method: 'POST',
-      url: '/v1/projects',
-      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
-      payload: JSON.stringify({ name: 'api-metrics-project', templateKey: 'software-team' }),
-    });
-    expect(projectRes.statusCode).toBe(201);
-    const metricsProjectId = JSON.parse(projectRes.body).project.id;
-
-    const res = await app.inject({
-      method: 'GET',
-      url: `/v1/projects/${metricsProjectId}/metrics`,
-      headers: { authorization: `Bearer ${adminToken}` },
-    });
-
-    expect(res.statusCode).toBe(200);
-    const metrics = JSON.parse(res.body);
-    expect(metrics).toMatchObject({
-      windowDays: 30,
-      runsTotal: 0,
-      runsReachedPr: 0,
-      runToPrRate: null,
-      prsTotal: 0,
-      prsVerifiedGreen: null,
-      verifyPassRate: null,
-      reopens: 0,
-      clarifyToPrMedianSeconds: null,
-    });
-    expect(typeof metrics.generatedAt).toBe('string');
-  });
-
   it('project task routes create, list, move, and claim within a project', async () => {
     const createRes = await app.inject({
       method: 'POST',
@@ -227,14 +191,24 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       payload: JSON.stringify({
         title: 'Project API task',
         description: 'Created without board input',
-        metadata: { repo: 'api', taskType: 'feature', components: ['backend'] },
+        metadata: {
+          automation: {
+            autoImplement: true,
+            source: { provider: 'jira', kind: 'label', value: 'agentboard-auto-implement' },
+          },
+        },
       }),
     });
     expect(createRes.statusCode).toBe(201);
     const created = JSON.parse(createRes.body);
     expect(created.state).toBe('intake');
     expect(created.projectId).toBe(projectId);
-    expect(created.metadata).toEqual({ repo: 'api', taskType: 'feature', components: ['backend'] });
+    expect(created.metadata).toEqual({
+      automation: {
+        autoImplement: true,
+        source: { provider: 'jira', kind: 'label', value: 'agentboard-auto-implement' },
+      },
+    });
     expect(created.boardId).toBeUndefined();
 
     const listRes = await app.inject({
@@ -245,17 +219,34 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     expect(listRes.statusCode).toBe(200);
     const listed = JSON.parse(listRes.body).find((task: { key: string }) => task.key === created.key);
     expect(listed.projectId).toBe(projectId);
-    expect(listed.metadata).toEqual({ repo: 'api', taskType: 'feature', components: ['backend'] });
+    expect(listed.metadata).toEqual({
+      automation: {
+        autoImplement: true,
+        source: { provider: 'jira', kind: 'label', value: 'agentboard-auto-implement' },
+      },
+    });
     expect(listed.boardId).toBeUndefined();
 
     const metadataRes = await app.inject({
       method: 'PATCH',
       url: `/v1/projects/${projectId}/tasks/${created.key}/metadata`,
       headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
-      payload: JSON.stringify({ metadata: { repo: 'web', components: ['frontend'] } }),
+      payload: JSON.stringify({
+        metadata: {
+          automation: {
+            autoImplement: true,
+            source: { provider: 'jira', kind: 'label', value: 'agentboard-autofix' },
+          },
+        },
+      }),
     });
     expect(metadataRes.statusCode).toBe(200);
-    expect(JSON.parse(metadataRes.body).metadata).toEqual({ repo: 'web', components: ['frontend'] });
+    expect(JSON.parse(metadataRes.body).metadata).toEqual({
+      automation: {
+        autoImplement: true,
+        source: { provider: 'jira', kind: 'label', value: 'agentboard-autofix' },
+      },
+    });
 
     const moveRes = await app.inject({
       method: 'POST',
@@ -294,7 +285,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       method: 'POST',
       url: `/v1/projects/${projectId}/tasks/${created.key}/move`,
       headers: { authorization: `Bearer ${adapterToken}`, 'content-type': 'application/json' },
-      payload: JSON.stringify({ to: 'clarify-business', actor: 'alice' }),
+      payload: JSON.stringify({ to: 'clarify-business' }),
     });
     expect(moveRes.statusCode).toBe(200);
 
@@ -320,7 +311,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       payload: JSON.stringify({
         title: 'Manual task',
         state: 'intake',
-        metadata: { repo: 'api' },
+        metadata: {},
       }),
     });
     expect(manualRes.statusCode).toBe(201);
@@ -333,7 +324,6 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
         title: 'Auto task',
         state: 'intake',
         metadata: {
-          repo: 'api',
           automation: {
             autoImplement: true,
             source: { provider: 'jira', kind: 'label', value: 'agentboard:auto-implement' },
@@ -351,7 +341,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       payload: JSON.stringify({
         state: 'intake',
         worker: 'project-worker',
-        metadata_filter: { automation: { autoImplement: true } },
+        metadataFilter: { automation: { autoImplement: true } },
       }),
     });
     expect(claimRes.statusCode).toBe(200);
@@ -408,7 +398,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       method: 'POST',
       url: `/v1/projects/${projectId}/tasks/${created.key}/context`,
       headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
-      payload: JSON.stringify({ name: 'spec', content: '# Project Spec', created_by: 'agent' }),
+      payload: JSON.stringify({ name: 'spec', content: '# Project Spec', createdBy: 'agent' }),
     });
     expect(contextPostRes.statusCode).toBe(201);
 
@@ -451,7 +441,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       method: 'POST',
       url: `/v1/projects/${projectId}/tasks/${created.key}/done`,
       headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
-      payload: JSON.stringify({ worker: 'project-worker', output: { ok: true } }),
+      payload: JSON.stringify({ output: { ok: true } }),
     });
     expect(doneRes.statusCode).toBe(200);
     const doneTask = JSON.parse(doneRes.body);
@@ -551,13 +541,13 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       method: 'POST',
       url: `/v1/projects/${projectA.id}/tasks/1/context`,
       headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
-      payload: JSON.stringify({ name: 'spec.md', content: 'A spec', created_by: 'alice' }),
+      payload: JSON.stringify({ name: 'spec.md', content: 'A spec', createdBy: 'alice' }),
     });
     await app.inject({
       method: 'POST',
       url: `/v1/projects/${projectB.id}/tasks/1/context`,
       headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
-      payload: JSON.stringify({ name: 'spec.md', content: 'B spec', created_by: 'bob' }),
+      payload: JSON.stringify({ name: 'spec.md', content: 'B spec', createdBy: 'bob' }),
     });
     const contextARes = await app.inject({
       method: 'GET',
@@ -636,7 +626,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       method: 'POST',
       url: `/v1/projects/${projectB.id}/tasks/1/done`,
       headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
-      payload: JSON.stringify({ worker: 'worker-b', output: { ok: true } }),
+      payload: JSON.stringify({ output: { ok: true } }),
     });
     expect(JSON.parse(doneBRes.body).state).toBe('done');
 
@@ -797,25 +787,8 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     expect(JSON.parse(afterListRes.body)).toHaveLength(beforeIntegrations.length);
   });
 
-  it('POST project integration can discover Jira project metadata and statuses', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
-      const href = String(url);
-      if (href.endsWith('/rest/api/3/project/AB')) {
-        return new Response(JSON.stringify({
-          id: '10000',
-          key: 'AB',
-          name: 'AgentBoard',
-          self: 'https://jira.example.test/rest/api/3/project/AB',
-        }), { status: 200, headers: { 'content-type': 'application/json' } });
-      }
-      if (href.endsWith('/rest/api/3/project/AB/statuses')) {
-        return new Response(JSON.stringify([
-          { statuses: [{ name: 'Backlog' }, { name: 'In Progress' }] },
-          { statuses: [{ name: 'Done' }] },
-        ]), { status: 200, headers: { 'content-type': 'application/json' } });
-      }
-      return new Response('{}', { status: 404 });
-    });
+  it('POST project integration rejects stale implicit discovery payloads', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 500 }));
 
     const res = await app.inject({
       method: 'POST',
@@ -823,8 +796,26 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
       payload: JSON.stringify({
         provider: 'jira',
-        name: 'jira-discovered',
+        config: { projectKey: 'AB' },
         discover: true,
+      }),
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(JSON.parse(res.body).error.code).toBe('bad_request');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('POST project integration persists Jira config without provider discovery', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 500 }));
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/integrations`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        provider: 'jira',
+        name: 'jira-manual',
         config: { projectKey: 'AB' },
         credentials: {
           baseUrl: 'https://jira.example.test',
@@ -836,34 +827,15 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     });
 
     expect(res.statusCode).toBe(201);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).not.toHaveBeenCalled();
     const integration = JSON.parse(res.body);
-    expect(integration.config.project).toEqual({
-      id: '10000',
-      key: 'AB',
-      name: 'AgentBoard',
-      self: 'https://jira.example.test/rest/api/3/project/AB',
-    });
-    expect(integration.config.availableStatuses).toEqual(['Backlog', 'In Progress', 'Done']);
-    expect(integration.config.statusMap).toEqual({});
+    expect(integration.config).toEqual({ projectKey: 'AB' });
     expect(integration.credentials).toBeUndefined();
     expect(integration.hasCredentials).toBe(true);
   });
 
-  it('POST project integration can discover GitHub repository metadata', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
-      const href = String(url);
-      if (href.endsWith('/repos/acme/api')) {
-        return new Response(JSON.stringify({
-          name: 'api',
-          html_url: 'https://github.com/acme/api',
-          description: 'Main backend service',
-          default_branch: 'main',
-          private: true,
-        }), { status: 200, headers: { 'content-type': 'application/json' } });
-      }
-      return new Response('{}', { status: 404 });
-    });
+  it('POST project integration persists GitHub config without provider discovery', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 500 }));
 
     const res = await app.inject({
       method: 'POST',
@@ -871,10 +843,9 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
       payload: JSON.stringify({
         provider: 'github_prs',
-        name: 'github-discovered',
-        discover: true,
+        name: 'github-manual',
         config: {
-          repositories: [{ repository: 'acme/api' }],
+          repository: 'acme/api',
         },
         credentials: {
           token: 'github-token',
@@ -884,24 +855,14 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     });
 
     expect(res.statusCode).toBe(201);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
     const integration = JSON.parse(res.body);
-    expect(integration.config.repositories).toEqual([
-      {
-        repository: 'acme/api',
-        title: 'api',
-        url: 'https://github.com/acme/api',
-        description: 'Main backend service',
-        defaultBranch: 'main',
-        private: true,
-        stateMap: {},
-      },
-    ]);
+    expect(integration.config).toEqual({ repository: 'acme/api' });
     expect(integration.credentials).toBeUndefined();
     expect(integration.hasCredentials).toBe(true);
   });
 
-  it('syncs Confluence docs, adds them to work-items, and queues publication from artifacts', async () => {
+  it('syncs Confluence docs, adds them to work-items, and queues curated decision publication', async () => {
     const calls: string[] = [];
     const createdPages: Array<Record<string, unknown>> = [];
     let createdPageSeq = 0;
@@ -980,14 +941,12 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       return new Response(JSON.stringify({ error: href }), { status: 404, headers: { 'content-type': 'application/json' } });
     });
 
-    const createIntegrationRes = await app.inject({
+    const discoverIntegrationRes = await app.inject({
       method: 'POST',
-      url: `/v1/projects/${projectId}/integrations`,
+      url: `/v1/projects/${projectId}/integrations/discover`,
       headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
       payload: JSON.stringify({
         provider: 'confluence',
-        name: 'confluence-docs',
-        discover: true,
         config: {
           spaces: ['ENG'],
           labels: ['agentboard'],
@@ -997,22 +956,28 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
           },
           publish: {
             spaceKey: 'ENG',
-            parents: {
-              operatingModel: 'parent-operating',
-              businessDocs: 'parent-business',
-              runbooks: 'parent-runbooks',
-              engineering: 'parent-engineering',
-              decisions: 'parent-decisions',
-            },
+            parentId: 'parent-docs',
             labels: ['agentboard'],
-            artifacts: {
-              'refined-spec.md': {
-                titleTemplate: '{taskKey} refined spec',
-                publishKeyTemplate: 'task:{taskKey}:refined-spec',
-              },
-            },
           },
         },
+        credentials: {
+          baseUrl: 'https://docs.example.atlassian.net',
+          email: 'agent@example.test',
+          apiToken: 'confluence-token',
+        },
+      }),
+    });
+    expect(discoverIntegrationRes.statusCode).toBe(200);
+    const discoveredIntegration = JSON.parse(discoverIntegrationRes.body);
+
+    const createIntegrationRes = await app.inject({
+      method: 'POST',
+      url: `/v1/projects/${projectId}/integrations`,
+      headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        provider: 'confluence',
+        name: 'confluence-docs',
+        config: discoveredIntegration.config,
         credentials: {
           baseUrl: 'https://docs.example.atlassian.net',
           email: 'agent@example.test',
@@ -1026,13 +991,19 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     expect(integration.config.spaces[0].key).toBe('ENG');
     expect(integration.credentials).toBeUndefined();
 
-    const syncRes = await app.inject({
-      method: 'POST',
-      url: `/v1/projects/${projectId}/integrations/${integration.id}/sync`,
-      headers: { authorization: `Bearer ${adminToken}` },
-    });
-    expect(syncRes.statusCode).toBe(200);
-    const sync = JSON.parse(syncRes.body);
+    const sync = await syncProjectIntegration(pool, {
+      projectId,
+      integrationId: integration.id,
+      runtime: createAdapterSyncRuntime(pool),
+      actor: 'test-admin',
+      syncCapabilityForProvider: provider => getAdapter(provider)?.capabilities.sync,
+    }) as {
+      provider: string;
+      scanned: number;
+      upserted: number;
+      decisionUpserted: number;
+      issues: number;
+    };
     expect(sync.provider).toBe('confluence');
     expect(sync.scanned).toBe(3);
     expect(sync.upserted).toBe(2);
@@ -1059,7 +1030,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     expect(syncedDecision.decision).toContain('server prepares contextEvidence');
 
     const publishedDecision = await publishDesignDecision(pool, projectId, 'adr-worker-context', 'test-admin');
-    expect(publishedDecision.publishJobs).toEqual([{ provider: 'confluence', integrationId: integration.id }]);
+    expect(publishedDecision.confluencePublishKey).toBe('docs:agentboard:adr:adr-worker-context');
     const decisionJobs = await pool.query<{ artifact_name: string; parent_id: string }>(
       `SELECT artifact_name, parent_id
        FROM documentation_publish_jobs
@@ -1069,8 +1040,8 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       [integration.id]
     );
     expect(decisionJobs.rows).toEqual([
-      { artifact_name: 'adr-index.md', parent_id: 'parent-decisions' },
-      { artifact_name: 'adr-worker-context.md', parent_id: 'parent-decisions' },
+      { artifact_name: 'adr-index.md', parent_id: 'parent-docs' },
+      { artifact_name: 'adr-worker-context.md', parent_id: 'parent-docs' },
     ]);
 
     const issuesRes = await app.inject({
@@ -1108,7 +1079,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
       payload: JSON.stringify({
         workflow: 'clarify',
-        workflow_config: { context_sources: ['project.docs'], output_artifact: 'refined-spec.md' },
+        workflowConfig: { context_sources: ['project.docs'], output_artifact: 'refined-spec.md' },
       }),
     });
     const run = JSON.parse(runRes.body);
@@ -1197,22 +1168,13 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     });
     expect(finishRes.statusCode).toBe(200);
 
-    await new Promise(resolve => setTimeout(resolve, 25));
-    const jobRes = await pool.query<{ status: string; publish_key: string }>(
-      `SELECT status, publish_key
+    const jobRes = await pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count
        FROM documentation_publish_jobs
-       WHERE run_id = $1
-       ORDER BY created_at DESC
-       LIMIT 1`,
+       WHERE run_id = $1`,
       [run.id]
     );
-    expect(jobRes.rows[0]?.publish_key).toBe(`task:${taskKey}:refined-spec`);
-    expect(['pending', 'running', 'succeeded']).toContain(jobRes.rows[0]?.status);
-    expect(fetchMock).toHaveBeenCalled();
-    expect(calls.some(call => call.includes('/wiki/api/v2/pages'))).toBe(true);
-    expect(createdPages.some(page =>
-      page['title'] === `${taskKey} refined spec` && page['parentId'] === 'parent-engineering'
-    )).toBe(true);
+    expect(jobRes.rows[0]?.count).toBe('0');
 
     const decisionRes = await app.inject({
       method: 'POST',
@@ -1222,26 +1184,28 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
         key: 'adr-context-orchestrator',
         title: 'Use server-side context orchestration',
         status: 'accepted',
-        decision_type: 'architecture',
-        area_keys: ['context', 'workers'],
+        decisionType: 'architecture',
+        areaKeys: ['context', 'workers'],
         context: 'Workers need curated evidence without launching extra agents.',
         decision: 'The server prepares contextEvidence before workers run.',
         consequences: 'Workers consume evidence instead of crawling sources.',
         constraints: 'No secrets in contextEvidence.',
-        source_links: ['packages/core/src/application/contextOrchestrator.ts'],
+        sourceLinks: ['packages/core/src/application/contextOrchestrator.ts'],
       }),
     });
-    expect(decisionRes.statusCode).toBe(404);
+    expect(decisionRes.statusCode).toBe(201);
 
     const publishDecisionRes = await app.inject({
       method: 'POST',
       url: `/v1/projects/${projectId}/design-decisions/adr-context-orchestrator/publish`,
       headers: { authorization: `Bearer ${adminToken}` },
     });
-    expect(publishDecisionRes.statusCode).toBe(404);
+    expect(publishDecisionRes.statusCode).toBe(200);
+    const publishDecisionBody = JSON.parse(publishDecisionRes.body);
+    expect(publishDecisionBody.confluencePublishKey).toBe('docs:agentboard:adr:adr-context-orchestrator');
   });
 
-  it('fails ADR publication explicitly when decisions parent is not configured', async () => {
+  it('publishes ADRs without a configured parent page', async () => {
     const projectRes = await app.inject({
       method: 'POST',
       url: '/v1/projects',
@@ -1260,14 +1224,11 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
       payload: JSON.stringify({
         provider: 'confluence',
-        name: 'confluence-missing-decisions-parent',
+        name: 'confluence-root-publish',
         config: {
           spaces: ['ENG'],
           publish: {
             spaceKey: 'ENG',
-            parents: {
-              engineering: 'parent-engineering',
-            },
           },
         },
       }),
@@ -1280,18 +1241,30 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       integrationId: integration.id,
       externalId: 'adr-missing-parent-source',
       key: 'adr-missing-parent',
-      title: 'Missing parent must fail',
+      title: 'Missing parent publishes at root',
       status: 'accepted',
       decisionType: 'architecture',
       areaKeys: ['memory'],
-      decision: 'Publication must fail without the decisions parent.',
+      decision: 'Publication should work at the space root when no parent is configured.',
       contentHash: 'adr-missing-parent-v1',
       actor: 'test-sync',
     });
 
-    await expect(
-      publishDesignDecision(pool, project.id, 'adr-missing-parent', 'test-admin')
-    ).rejects.toThrow('Confluence publish.parents.decisions is required');
+    const published = await publishDesignDecision(pool, project.id, 'adr-missing-parent', 'test-admin');
+    expect(published.confluencePublishKey).toBe('docs:agentboard:adr:adr-missing-parent');
+
+    const jobs = await pool.query<{ artifact_name: string; parent_id: string | null }>(
+      `SELECT artifact_name, parent_id
+       FROM documentation_publish_jobs
+       WHERE integration_id = $1
+         AND artifact_name IN ('adr-index.md', 'adr-missing-parent.md')
+       ORDER BY artifact_name`,
+      [integration.id]
+    );
+    expect(jobs.rows).toEqual([
+      { artifact_name: 'adr-index.md', parent_id: null },
+      { artifact_name: 'adr-missing-parent.md', parent_id: null },
+    ]);
   });
 
   it('worker cannot POST /v1/projects', async () => {
@@ -1507,7 +1480,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       method: 'POST',
       url: `/v1/projects/${projectId}/tasks/${key}/runs`,
       headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json' },
-      payload: JSON.stringify({ workflow: 'implement', workflow_config: { check: true } }),
+      payload: JSON.stringify({ workflow: 'implement', workflowConfig: { check: true } }),
     });
     const run = JSON.parse(runRes.body);
 
@@ -1564,7 +1537,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       payload: JSON.stringify({
         title: 'Clarify remote worker contract',
         description: 'Need a remote worker API contract.',
-        metadata: { repo: 'api' },
+        metadata: {},
       }),
     });
     expect(taskRes.statusCode).toBe(201);
@@ -1577,7 +1550,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       payload: JSON.stringify({
         name: 'existing-notes.md',
         content: 'Existing context',
-        created_by: 'tester',
+        createdBy: 'tester',
       }),
     });
     expect(contextRes.statusCode).toBe(201);
@@ -1596,8 +1569,8 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
       payload: JSON.stringify({
         workflow: 'clarify',
-        agent_profile: 'business-clarifier',
-        workflow_config: { output_artifact: 'refined-spec.md' },
+        agentProfile: 'business-clarifier',
+        workflowConfig: { output_artifact: 'refined-spec.md' },
       }),
     });
     expect(runRes.statusCode).toBe(201);
@@ -1632,16 +1605,6 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     expect(pendingRuns.some(candidate => candidate.id === run.id)).toBe(true);
     expect(pendingRuns.some(candidate => candidate.id === otherRun.id)).toBe(false);
 
-    const legacyPendingRes = await app.inject({
-      method: 'GET',
-      url: '/v1/runs/pending',
-      headers: { authorization: `Bearer ${scoped.token}` },
-    });
-    expect(legacyPendingRes.statusCode).toBe(200);
-    const legacyPendingRuns: Array<{ id: string }> = JSON.parse(legacyPendingRes.body);
-    expect(legacyPendingRuns.some(candidate => candidate.id === run.id)).toBe(true);
-    expect(legacyPendingRuns.some(candidate => candidate.id === otherRun.id)).toBe(false);
-
     const forbiddenStartRes = await app.inject({
       method: 'POST',
       url: `/v1/runs/${otherRun.id}/start`,
@@ -1667,7 +1630,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     const workItem = JSON.parse(workItemRes.body);
     expect(workItem.task.key).toBe(taskKey);
     expect(workItem.task.projectId).toBe(projectId);
-    expect(workItem.task.metadata).toEqual({ repo: 'api' });
+    expect(workItem.task.metadata).toEqual({});
     expect(workItem.task.boardId).toBeUndefined();
     expect(workItem.workflowConfig).toEqual({ output_artifact: 'refined-spec.md' });
     expect(workItem.agentProfileSnapshot.key).toBe('business-clarifier');
@@ -1750,7 +1713,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
       payload: JSON.stringify({
         workflow: 'clarify',
-        workflow_config: {
+        workflowConfig: {
           context_sources: ['project.decisions'],
           decision_areas: ['evidence-test', 'missing-area'],
           decision_limit: 5,
@@ -1772,7 +1735,11 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       sourceKey: string;
       metadata?: { key?: string };
       content: string;
-    }) => item.kind === 'decision' && item.sourceKey === 'project.decisions');
+    }) =>
+      item.kind === 'decision' &&
+      item.sourceKey === 'project.decisions' &&
+      item.metadata?.key === 'adr-worker-context-evidence'
+    );
     expect(decision?.metadata?.key).toBe('adr-worker-context-evidence');
     expect(decision?.content).toContain('Server-side contextEvidence');
 
@@ -1858,7 +1825,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       payload: JSON.stringify({
         name: 'refined-spec.md',
         content: 'Use idempotent callback processing for OAuth billing retries.',
-        created_by: 'tester',
+        createdBy: 'tester',
       }),
     });
     expect(priorContextRes.statusCode).toBe(201);
@@ -1881,7 +1848,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
       headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },
       payload: JSON.stringify({
         workflow: 'clarify',
-        workflow_config: {
+        workflowConfig: {
           context_sources: ['task.description', 'context.refined-spec', 'similar_tasks'],
           context_limit: 3,
         },

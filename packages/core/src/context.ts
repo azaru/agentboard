@@ -1,7 +1,11 @@
 import type { Db, ContextDoc } from './types.js';
 import { ConflictError, NotFoundError } from './errors.js';
 import { appendEvent } from './events.js';
-import { getProjectTask, type ProjectTaskRef } from './tasks.js';
+import type { ProjectTaskRef } from './application/taskUseCases.js';
+import {
+  queryProjectTaskRow,
+  rowToTask,
+} from './infra/pg/taskRows.js';
 
 const VERSION_INSERT_ATTEMPTS = 5;
 
@@ -26,8 +30,7 @@ export async function attachContext(
   taskLookup: ProjectTaskRef,
   doc: { name: string; content: string; createdBy: string }
 ): Promise<ContextDoc> {
-  const task = await getProjectTask(db, taskLookup);
-  if (!task) throw new NotFoundError(taskNotFoundMessage(taskLookup));
+  const task = await requireTask(db, taskLookup);
 
   for (let attempt = 0; attempt < VERSION_INSERT_ATTEMPTS; attempt++) {
     const versionRes = await db.query<{ max: number | null }>(
@@ -64,8 +67,7 @@ export async function attachContext(
 }
 
 export async function getContext(db: Db, taskLookup: ProjectTaskRef): Promise<ContextDoc[]> {
-  const task = await getProjectTask(db, taskLookup);
-  if (!task) throw new NotFoundError(taskNotFoundMessage(taskLookup));
+  const task = await requireTask(db, taskLookup);
 
   // Latest version per name
   const res = await db.query<{
@@ -79,6 +81,12 @@ export async function getContext(db: Db, taskLookup: ProjectTaskRef): Promise<Co
   );
 
   return res.rows.map(rowToContextDoc);
+}
+
+async function requireTask(db: Db, taskLookup: ProjectTaskRef) {
+  const row = await queryProjectTaskRow(db, taskLookup);
+  if (!row) throw new NotFoundError(taskNotFoundMessage(taskLookup));
+  return rowToTask(row);
 }
 
 function taskNotFoundMessage(taskLookup: ProjectTaskRef): string {

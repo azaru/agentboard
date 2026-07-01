@@ -6,7 +6,12 @@ import type {
   WorkItemTransitionJobStatus,
 } from './types.js';
 import { appendEvent } from './events.js';
-import { MAX_OUTBOX_ATTEMPTS, OUTBOX_STALE_RUNNING_INTERVAL } from './outboxIssues.js';
+import {
+  claimRetryableJobs,
+  enqueueRetryableJob,
+  markRetryableJobFailed,
+  markRetryableJobSucceeded,
+} from './retryableJobs.js';
 
 type WorkItemTransitionJobRow = {
   id: string;
@@ -99,21 +104,18 @@ export async function enqueueWorkItemTransitionJob(
   db: Db,
   input: WorkItemTransitionJobInput
 ): Promise<WorkItemTransitionJob> {
-  const res = await db.query<WorkItemTransitionJobRow>(
-    `INSERT INTO work_item_transition_jobs
-       (provider, project_id, task_id, from_state, to_state, requested_by)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING *`,
-    [
+  const job = rowToJob(await enqueueRetryableJob<WorkItemTransitionJobRow>(db, {
+    table: 'work_item_transition_jobs',
+    columns: ['provider', 'project_id', 'task_id', 'from_state', 'to_state', 'requested_by'],
+    values: [
       input.provider,
       input.projectId,
       input.taskId,
       input.fromState,
       input.toState,
       input.requestedBy,
-    ]
-  );
-  const job = rowToJob(res.rows[0]!);
+    ],
+  }));
   await appendEvent(db, {
     type: 'external_work.transition_queued',
     projectId: input.projectId,
@@ -135,29 +137,14 @@ export async function claimWorkItemTransitionJobs(
   provider: string,
   limit = 10
 ): Promise<ClaimedWorkItemTransitionJob[]> {
-  const res = await db.query<ClaimedWorkItemTransitionJobRow>(
-    `WITH selected AS (
-       SELECT id
-       FROM work_item_transition_jobs
-       WHERE provider = $1
-         AND attempts < ${MAX_OUTBOX_ATTEMPTS}
-         AND (
-           (status in ('pending', 'failed') AND next_attempt_at <= now())
-           OR (status = 'running' AND updated_at < now() - interval '${OUTBOX_STALE_RUNNING_INTERVAL}')
-         )
-       ORDER BY created_at
-       FOR UPDATE SKIP LOCKED
-       LIMIT $2
-     )
-     UPDATE work_item_transition_jobs j
-     SET status = 'running',
-         attempts = attempts + 1,
-         updated_at = now()
-     FROM selected, tasks t
-     WHERE j.id = selected.id
-       AND t.id = j.task_id
-     RETURNING
-       j.*,
+  const rows = await claimRetryableJobs<ClaimedWorkItemTransitionJobRow>(db, {
+    table: 'work_item_transition_jobs',
+    whereSql: 'provider = $1',
+    params: [provider],
+    limit,
+    fromSql: 'tasks t',
+    joinWhereSql: 'AND t.id = j.task_id',
+    returningSql: `j.*,
        t.project_id AS task_project_id,
        t.key AS task_key,
        t.title AS task_title,
@@ -171,20 +158,15 @@ export async function claimWorkItemTransitionJobs(
        t.lease_expires_at AS task_lease_expires_at,
        t.created_at AS task_created_at,
        t.updated_at AS task_updated_at`,
-    [provider, limit]
-  );
-  return res.rows.map(rowToClaimedJob);
+  });
+  return rows.map(rowToClaimedJob);
 }
 
 export async function markWorkItemTransitionJobSucceeded(db: Db, jobId: string): Promise<void> {
-  await db.query(
-    `UPDATE work_item_transition_jobs
-     SET status = 'succeeded',
-         last_error = NULL,
-         updated_at = now()
-     WHERE id = $1`,
-    [jobId]
-  );
+  await markRetryableJobSucceeded(db, {
+    table: 'work_item_transition_jobs',
+    jobId,
+  });
 }
 
 export async function markWorkItemTransitionJobFailed(
@@ -192,14 +174,5 @@ export async function markWorkItemTransitionJobFailed(
   jobId: string,
   error: string
 ): Promise<void> {
-  await db.query(
-    `UPDATE work_item_transition_jobs
-     SET status = 'failed',
-         last_error = $2,
-         next_attempt_at = now() + interval '5 minutes',
-         updated_at = now()
-     WHERE id = $1`,
-    [jobId, error]
-  );
+  await markRetryableJobFailed(db, 'work_item_transition_jobs', jobId, error);
 }
-

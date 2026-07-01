@@ -21,10 +21,11 @@ export function registerDone(program: Command, getConfig: () => Config): void {
           }
         }
         const client = apiClient(config);
-        const task = await client.completeProjectTask(requireProject(config), key, {
-          worker: config.worker,
-          output,
-        });
+        const task = await client.completeProjectTask(
+          requireProject(config),
+          key,
+          output === undefined ? {} : { output },
+        );
         if (config.json) {
           process.stdout.write(JSON.stringify(task) + '\n');
         } else {

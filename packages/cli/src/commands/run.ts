@@ -7,7 +7,8 @@ export function registerRun(program: Command, getConfig: () => Config): void {
     .description('Manually trigger a workflow run on a task')
     .requiredOption('--workflow <name>', 'Workflow name')
     .option('--config <json>', 'Workflow config JSON')
-    .action(async (key: string, opts: { workflow: string; config?: string }) => {
+    .option('--agent-profile <key>', 'Agent profile key')
+    .action(async (key: string, opts: { workflow: string; config?: string; agentProfile?: string }) => {
       const config = getConfig();
       try {
         let workflowConfig: unknown;
@@ -24,6 +25,7 @@ export function registerRun(program: Command, getConfig: () => Config): void {
         const result = await client.createProjectTaskRun(requireProject(config), key, {
           workflow: opts.workflow,
           workflowConfig,
+          agentProfile: opts.agentProfile,
         });
         if (config.json) {
           process.stdout.write(JSON.stringify(result) + '\n');

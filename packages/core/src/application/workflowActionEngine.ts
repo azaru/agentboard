@@ -2,19 +2,12 @@ import { appendEvent } from '../events.js';
 import { recordWorkflowActionRun } from '../workflowActionRuns.js';
 import { ValidationError } from '../errors.js';
 import { parseAcceptance } from '../acceptance.js';
-import {
-  parseTechnicalScope,
-  validateTechnicalScopeAcceptanceRefs,
-} from '../technicalScope.js';
-import { enqueueArtifactPublishJobs } from './publicationOutbox.js';
 import type {
   AdapterArtifact,
-  CapabilityAdapter,
 } from '../adapters.js';
 import type {
   Db,
   Run,
-  RunVerificationResult,
   Task,
 } from '../types.js';
 import type { WorkflowAction } from '../config.js';
@@ -29,16 +22,6 @@ export interface WorkflowActionContext {
   };
   onEnterActions: WorkflowAction[];
   onRunFinishedActions: WorkflowAction[];
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
-}
-
-function verificationTrust(verification: RunVerificationResult | undefined): 'self_reported' | 'attested' {
-  return verification?.trust ?? (verification?.attestation?.verified ? 'attested' : 'self_reported');
 }
 
 interface MarkdownSection {
@@ -321,20 +304,11 @@ export async function executeRunFinishedActions(
     run: Run;
     actor: string;
     status: 'succeeded' | 'failed' | 'waiting_on_human';
-    verification?: RunVerificationResult;
     artifacts: AdapterArtifact[];
     comments: Array<{ body: string }>;
     actions: WorkflowAction[];
-    artifactAdapters: CapabilityAdapter[];
   }
-): Promise<{
-  publishJobs: Array<{ provider: string; integrationId: string }>;
-  handledDocumentationPublish: boolean;
-  verifyGateFailed: boolean;
-}> {
-  const publishJobs: Array<{ provider: string; integrationId: string }> = [];
-  let handledDocumentationPublish = false;
-  let verifyGateFailed = false;
+): Promise<void> {
   const syntheticArtifactValidateAction: Extract<WorkflowAction, { type: 'artifact.validate' }> = {
     type: 'artifact.validate',
     required: [],
@@ -370,107 +344,6 @@ export async function executeRunFinishedActions(
   }
 
   for (const action of input.actions) {
-    if (action.type === 'artifact.verify') {
-      const required = action.required ?? true;
-      const verification = input.verification;
-
-      if (verification?.passed === true) {
-        await recordWorkflowActionRun(db, {
-          projectId: input.projectId,
-          taskId: input.task.id,
-          runId: input.run.id,
-          state: input.task.state,
-          actionType: action.type,
-          status: 'succeeded',
-          input: action as unknown as Record<string, unknown>,
-          output: {
-            passed: true,
-            exitCode: verification.exitCode,
-            checks: verification.checks ?? [],
-          },
-        });
-        await appendEvent(db, {
-          type: 'workflow.verify_passed',
-          projectId: input.task.projectId,
-          taskId: input.task.id,
-          runId: input.run.id,
-          actor: input.actor,
-          payload: {
-            checks: verification.checks ?? [],
-            command: verification.command ?? null,
-            exitCode: verification.exitCode,
-            reportedBy: input.actor,
-            principal: input.actor,
-            source: 'daemon',
-            trust: verificationTrust(verification),
-            attestation: verification.attestation ?? null,
-            timedOut: verification.timedOut,
-          },
-        });
-        continue;
-      }
-
-      if (required) {
-        const reason = verification ? 'verify failed' : 'missing verification';
-        await recordWorkflowActionRun(db, {
-          projectId: input.projectId,
-          taskId: input.task.id,
-          runId: input.run.id,
-          state: input.task.state,
-          actionType: action.type,
-          status: 'failed',
-          input: action as unknown as Record<string, unknown>,
-          output: {
-            passed: false,
-            reason,
-            exitCode: verification?.exitCode ?? null,
-            checks: verification?.checks ?? [],
-            stdoutTail: verification?.stdoutTail ?? null,
-            stderrTail: verification?.stderrTail ?? null,
-          },
-          error: reason,
-        });
-        await appendEvent(db, {
-          type: 'workflow.verify_failed',
-          projectId: input.task.projectId,
-          taskId: input.task.id,
-          runId: input.run.id,
-          actor: input.actor,
-          payload: {
-            checks: verification?.checks ?? [],
-            command: verification?.command ?? null,
-            exitCode: verification?.exitCode ?? null,
-            reason,
-            reportedBy: input.actor,
-            principal: input.actor,
-            source: 'daemon',
-            trust: verificationTrust(verification),
-            attestation: verification?.attestation ?? null,
-            stderrTail: verification?.stderrTail ?? null,
-            stdoutTail: verification?.stdoutTail ?? null,
-            timedOut: verification?.timedOut ?? null,
-          },
-        });
-        verifyGateFailed = true;
-        continue;
-      }
-
-      await recordWorkflowActionRun(db, {
-        projectId: input.projectId,
-        taskId: input.task.id,
-        runId: input.run.id,
-        state: input.task.state,
-        actionType: action.type,
-        status: 'skipped',
-        input: action as unknown as Record<string, unknown>,
-        output: {
-          reason: 'verify not required',
-          passed: verification?.passed ?? null,
-        },
-      });
-      continue;
-    }
-
     if (action.type === 'artifact.validate') {
       if (input.status !== 'succeeded') {
         await recordWorkflowActionRun(db, {
@@ -552,27 +425,6 @@ export async function executeRunFinishedActions(
           );
         }
       }
-      const technicalScope = artifactsByName.get('technical-scope.json');
-      if (technicalScope && action.required.includes('technical-scope.json')) {
-        try {
-          const scope = parseTechnicalScope(technicalScope.content);
-          if (acceptanceIds.size > 0) {
-            validateTechnicalScopeAcceptanceRefs(scope, acceptanceIds);
-          }
-        } catch (error: unknown) {
-          if (!(error instanceof ValidationError)) throw error;
-          const fieldPath = error.errors[0] ?? 'technical-scope.json';
-          const message = `technical-scope.json: ${fieldPath}: ${error.message}`;
-          await recordArtifactValidationFailure(
-            db,
-            input,
-            action,
-            { artifact: 'technical-scope.json', message: error.message, fieldPath },
-            message,
-            fieldPath,
-          );
-        }
-      }
       await recordWorkflowActionRun(db, {
         projectId: input.projectId,
         taskId: input.task.id,
@@ -594,94 +446,6 @@ export async function executeRunFinishedActions(
       continue;
     }
 
-    if (action.type === 'documentation.publish') {
-      handledDocumentationPublish = true;
-      if (input.status !== 'succeeded') {
-        await recordWorkflowActionRun(db, {
-          projectId: input.projectId,
-          taskId: input.task.id,
-          runId: input.run.id,
-          state: input.task.state,
-          actionType: action.type,
-          status: 'skipped',
-          input: action as unknown as Record<string, unknown>,
-          output: { reason: `run status ${input.status}` },
-        });
-        continue;
-      }
-      const names = new Set(action.artifacts ?? []);
-      const artifacts = names.size > 0
-        ? input.artifacts.filter(artifact => names.has(artifact.name))
-        : input.artifacts;
-      if (artifacts.length === 0) {
-        await recordWorkflowActionRun(db, {
-          projectId: input.projectId,
-          taskId: input.task.id,
-          runId: input.run.id,
-          state: input.task.state,
-          actionType: action.type,
-          status: 'skipped',
-          input: action as unknown as Record<string, unknown>,
-          output: { reason: 'no matching artifacts' },
-        });
-        continue;
-      }
-      for (const adapter of input.artifactAdapters) {
-        const artifactCapability = adapter.capabilities.artifacts;
-        if (!artifactCapability?.planPublication) continue;
-        const jobs = await enqueueArtifactPublishJobs(db, {
-          provider: adapter.provider,
-          projectId: input.projectId,
-          taskKey: input.task.key,
-          runId: input.run.id,
-          artifacts,
-          actor: input.actor,
-          plan: planInput => artifactCapability.planPublication!({
-            ...planInput,
-            runId: input.run.id,
-            actor: input.actor,
-          }),
-        });
-        publishJobs.push(...jobs.map(job => ({
-          provider: adapter.provider,
-          integrationId: job.integrationId,
-        })));
-      }
-      await recordWorkflowActionRun(db, {
-        projectId: input.projectId,
-        taskId: input.task.id,
-        runId: input.run.id,
-        state: input.task.state,
-        actionType: action.type,
-        status: 'succeeded',
-        input: action as unknown as Record<string, unknown>,
-        output: { publishJobs },
-      });
-      await appendEvent(db, {
-        type: 'workflow.action_succeeded',
-        projectId: input.task.projectId,
-        taskId: input.task.id,
-        runId: input.run.id,
-        actor: input.actor,
-        payload: { actionType: action.type, jobCount: publishJobs.length },
-      });
-      continue;
-    }
-
-    if (action.type === 'comment.mirror') {
-      await recordWorkflowActionRun(db, {
-        projectId: input.projectId,
-        taskId: input.task.id,
-        runId: input.run.id,
-        state: input.task.state,
-        actionType: action.type,
-        status: input.comments.length > 0 ? 'succeeded' : 'skipped',
-        input: action as unknown as Record<string, unknown>,
-        output: { commentCount: input.comments.length },
-      });
-      continue;
-    }
-
     if (action.type === 'context.prepare' || action.type === 'decision.check') {
       await recordWorkflowActionRun(db, {
         projectId: input.projectId,
@@ -693,21 +457,8 @@ export async function executeRunFinishedActions(
         input: action as unknown as Record<string, unknown>,
         output: { reason: 'work-item phase action' },
       });
-    } else {
-      await recordWorkflowActionRun(db, {
-        projectId: input.projectId,
-        taskId: input.task.id,
-        runId: input.run.id,
-        state: input.task.state,
-        actionType: String(asRecord(action)['type'] ?? 'unknown'),
-        status: 'failed',
-        input: asRecord(action),
-        error: 'Unknown workflow action',
-      });
     }
   }
-
-  return { publishJobs, handledDocumentationPublish, verifyGateFailed };
 }
 
 function validateClarificationQuestionAnalysis(markdown: string): void {

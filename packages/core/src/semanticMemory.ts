@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 import type { ContextDoc, ContextEvidence, Db, DocumentationSearchResult, Task } from './types.js';
 import type { EmbeddingProvider } from './embeddingProvider.js';
-import { OUTBOX_STALE_RUNNING_INTERVAL } from './outboxIssues.js';
+import {
+  claimRetryableJobs,
+  markRetryableJobFailed,
+  markRetryableJobSucceeded,
+} from './retryableJobs.js';
 
 const DEFAULT_CHUNK_MAX_CHARS = 1800;
 const DEFAULT_CHUNK_OVERLAP_CHARS = 200;
-const MAX_SEMANTIC_MEMORY_JOB_ATTEMPTS = 5;
-const SEMANTIC_MEMORY_RETRY_DELAY = '5 minutes';
-
 export type SemanticMemorySourceType = 'documentation_document' | 'task';
 export type SemanticMemoryIndexJobStatus = 'pending' | 'running' | 'succeeded' | 'failed';
 
@@ -286,52 +287,24 @@ export async function claimSemanticMemoryIndexJobs(
   db: Db,
   limit = 10
 ): Promise<SemanticMemoryIndexJob[]> {
-  const res = await db.query<SemanticMemoryIndexJobRow>(
-    `WITH selected AS (
-       SELECT id
-       FROM memory_embedding_jobs
-       WHERE attempts < $1
-         AND (
-           (status in ('pending', 'failed') AND next_attempt_at <= now())
-           OR (status = 'running' AND updated_at < now() - interval '${OUTBOX_STALE_RUNNING_INTERVAL}')
-         )
-       ORDER BY created_at
-       FOR UPDATE SKIP LOCKED
-       LIMIT $2
-     )
-     UPDATE memory_embedding_jobs j
-     SET status = 'running',
-         attempts = attempts + 1,
-         updated_at = now()
-     FROM selected
-     WHERE j.id = selected.id
-     RETURNING j.*`,
-    [MAX_SEMANTIC_MEMORY_JOB_ATTEMPTS, Math.min(Math.max(limit, 1), 100)]
-  );
-  return res.rows.map(rowToSemanticMemoryJob);
+  const rows = await claimRetryableJobs<SemanticMemoryIndexJobRow>(db, {
+    table: 'memory_embedding_jobs',
+    whereSql: 'TRUE',
+    params: [],
+    limit: Math.min(Math.max(limit, 1), 100),
+  });
+  return rows.map(rowToSemanticMemoryJob);
 }
 
 async function markSemanticMemoryIndexJobSucceeded(db: Db, jobId: string): Promise<void> {
-  await db.query(
-    `UPDATE memory_embedding_jobs
-     SET status = 'succeeded',
-         last_error = NULL,
-         updated_at = now()
-     WHERE id = $1`,
-    [jobId]
-  );
+  await markRetryableJobSucceeded(db, {
+    table: 'memory_embedding_jobs',
+    jobId,
+  });
 }
 
 async function markSemanticMemoryIndexJobFailed(db: Db, jobId: string, error: string): Promise<void> {
-  await db.query(
-    `UPDATE memory_embedding_jobs
-     SET status = 'failed',
-         last_error = $2,
-         next_attempt_at = now() + interval '${SEMANTIC_MEMORY_RETRY_DELAY}',
-         updated_at = now()
-     WHERE id = $1`,
-    [jobId, error]
-  );
+  await markRetryableJobFailed(db, 'memory_embedding_jobs', jobId, error);
 }
 
 async function deleteSemanticMemorySource(

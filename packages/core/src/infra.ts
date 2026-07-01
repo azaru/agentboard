@@ -1,0 +1,151 @@
+export { createPool, withTransaction } from './db.js';
+export { migrate } from './migrate.js';
+export type {
+  CommentMirrorJob,
+  Db,
+  DocumentationPublishJob,
+  PrOpenJob,
+} from './types.js';
+export { appendEvent } from './events.js';
+export { attachContext, getContext } from './context.js';
+export { addComment, listComments } from './comments.js';
+export {
+  createProject,
+  createProjectIntegration,
+  getDefaultOrganization,
+  getProjectTemplate,
+  getProjectIntegrationCredentials,
+  listEnabledProjectIntegrationsByProvider,
+  listProjectIntegrations,
+  updateProjectIntegration,
+} from './projects.js';
+export {
+  chunkSemanticText,
+  claimSemanticMemoryIndexJobs,
+  enqueueSemanticMemoryIndexJob,
+  findSimilarTasksByText,
+  findSimilarTasksSemantically,
+  hashSemanticContent,
+  indexDocumentationSemanticMemory,
+  indexTaskSemanticMemory,
+  processSemanticMemoryIndexJob,
+  processSemanticMemoryIndexJobs,
+  searchDocumentationSemantically,
+  type ChunkTextOptions,
+  type SemanticMemoryIndexJob,
+  type SemanticMemoryIndexJobStatus,
+  type SemanticMemoryIndexResult,
+  type SemanticMemorySourceType,
+  type SemanticSearchOptions,
+} from './semanticMemory.js';
+export {
+  createEmbeddingProviderFromEnv,
+  createOpenAICompatibleEmbeddingProvider,
+  EmbeddingProviderError,
+  type OpenAICompatibleEmbeddingProviderConfig,
+} from './embeddingProvider.js';
+export {
+  normalizeRunUsage,
+  outputWithNormalizedUsage,
+} from './runUsage.js';
+export {
+  evaluatePolicyGates,
+} from './policyGates.js';
+export {
+  getContextEvidenceCache,
+  setContextEvidenceCache,
+} from './contextEvidenceCache.js';
+export {
+  createPendingRun,
+  createRun,
+  finishRun,
+  getRun,
+  getRunProjectScope,
+  listRuns,
+  startRun,
+  type CreatePendingRunInput,
+  type PendingRunAgentProfile,
+} from './runs.js';
+export {
+  checkProjectTaskChecklistItem,
+  claimNextProjectTask,
+  claimProjectTask,
+  completeProjectTask,
+  createTaskForProject,
+  getProjectTask,
+  getTaskByExternal,
+  listProjectTasks,
+  moveProjectTask,
+  releaseProjectTask,
+} from './application/taskUseCases.js';
+export {
+  createDesignDecision,
+  getDesignDecision,
+  listDesignDecisions,
+  markMissingSyncedDesignDecisionsDeleted,
+  setDecisionConfluencePublishKey,
+  updateDesignDecision,
+  upsertSyncedDesignDecision,
+  type DesignDecisionInput,
+  type DesignDecisionUpdate,
+  type SyncedDesignDecisionInput,
+} from './designDecisions.js';
+export {
+  claimCommentMirrorJobs,
+  enqueueCommentMirrorJob,
+  markCommentMirrorJobFailed,
+  markCommentMirrorJobSucceeded,
+  type CommentMirrorJobInput,
+} from './commentMirrorJobs.js';
+export {
+  enqueueCommentMirrorJobsForComment,
+  type CommentMirrorPlanner,
+  type CommentMirrorPlanInput,
+} from './application/commentMirroring.js';
+export {
+  claimDocumentationPublishJobs,
+  enqueueDocumentationPublishJob,
+  getDocumentationDocument,
+  getDocumentationDocumentByPublishKey,
+  markMissingDocumentationDeleted,
+  markDocumentationPublishJobFailed,
+  markDocumentationPublishJobSucceeded,
+  searchDocumentation,
+  updateDocumentationSyncState,
+  upsertDocumentationDocument,
+  type DocumentationPublishJobInput,
+} from './documentation.js';
+export {
+  listDocumentationSyncIssues,
+  recordDocumentationSyncIssue,
+  resolveDocumentationSyncIssue,
+  resolveStaleDocumentationSyncIssues,
+  type DocumentationSyncIssueInput,
+} from './documentationSyncIssues.js';
+export {
+  claimPrOpenJobs,
+  enqueuePrOpenJob,
+  markPrOpenJobFailed,
+  markPrOpenJobSucceeded,
+  type PrOpenJobInput,
+} from './prOpenJobs.js';
+export {
+  claimWorkItemTransitionJobs,
+  enqueueWorkItemTransitionJob,
+  markWorkItemTransitionJobFailed,
+  markWorkItemTransitionJobSucceeded,
+  type WorkItemTransitionJobInput,
+} from './workItemTransitionJobs.js';
+export {
+  createRunContextEvidenceSnapshot,
+  getRunContextEvidenceSnapshot,
+  listRunContextEvidenceSnapshots,
+  recordRunDeliveredContext,
+  type RunDocumentationEvidence,
+} from './runContextEvidenceSnapshots.js';
+export {
+  ALLOW_NON_TEST_DATABASE_ENV,
+  extractDatabaseName,
+  isClearlyTestDatabase,
+  shouldSkipIntegrationTests,
+} from './integrationTestGuard.js';

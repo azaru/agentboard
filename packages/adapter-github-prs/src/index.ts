@@ -1,21 +1,18 @@
 import crypto from 'node:crypto';
 import type {
-  ArtifactPublishTaskContext,
   CapabilityAdapter,
-  ContextEvidence,
-  PrOpenJob,
-  PullRequestPlan,
-  RunHead,
+  OpenPullRequestCapability,
   Task,
   WebhookRequest,
   WebhookResponse,
   WebhookRuntime,
 } from '@agentboard/core';
 import {
-  readStateMap,
   ValidationError,
 } from '@agentboard/core';
+import { readStateMap } from '@agentboard/adapter-kit';
 import { createGitHubIssueComment, createGitHubPullRequest, getGitHubRepository } from './client.js';
+export { parseRepositoryFromRemote, planGitHubPullRequest } from './planners.js';
 export {
   githubPrExternalId,
   normalizeGitHubCommentEvent,
@@ -29,6 +26,9 @@ import {
   normalizeGitHubPullRequestEvent,
   type GitHubWebhookBody,
 } from './normalizers.js';
+import { planGitHubPullRequest } from './planners.js';
+
+type PrOpenJob = Parameters<NonNullable<OpenPullRequestCapability['openPr']>>[0]['job'];
 
 interface ResolvedGitHubPrProject {
   integrationId: string;
@@ -62,128 +62,16 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
-function repositoryConfigs(config: Record<string, unknown>): GitHubRepositoryConfig[] {
-  const repositories = Array.isArray(config['repositories'])
-    ? config['repositories']
-    : [];
-  const parsed: GitHubRepositoryConfig[] = [];
-  for (const item of repositories) {
-    const repoConfig = asRecord(item);
-    const fullName = optionalString(repoConfig['repository']) ?? optionalString(repoConfig['fullName']);
-    if (!fullName) continue;
-    parsed.push({
-      fullName,
-      title: optionalString(repoConfig['title']),
-      url: optionalString(repoConfig['url']),
-      description: optionalString(repoConfig['description']),
-      stateMap: readStateMap({ stateMap: repoConfig['stateMap'] ?? config['stateMap'] }),
-    });
-  }
-
+function repositoryConfig(config: Record<string, unknown>): GitHubRepositoryConfig | null {
   const singleRepository = optionalString(config['repository']);
-  if (singleRepository) {
-    parsed.push({
-      fullName: singleRepository,
-      title: optionalString(config['title']),
-      url: optionalString(config['url']),
-      description: optionalString(config['description']),
-      stateMap: readStateMap(config),
-    });
-  }
-
-  return parsed;
-}
-
-// Parse `owner/repo` from a git remote URL (https or ssh form, with or without .git).
-export function parseRepositoryFromRemote(remoteUrl: string | undefined): string | null {
-  if (!remoteUrl) return null;
-  const trimmed = remoteUrl.trim().replace(/\.git$/, '');
-  const sshMatch = /^git@[^:]+:(?<slug>[^/]+\/[^/]+)$/.exec(trimmed);
-  if (sshMatch?.groups) return sshMatch.groups['slug']!;
-  const httpsMatch = /^https?:\/\/[^/]+\/(?<slug>[^/]+\/[^/]+)$/.exec(trimmed);
-  if (httpsMatch?.groups) return httpsMatch.groups['slug']!;
-  return null;
-}
-
-// Resolve the configured repository (and its base branch) that matches a pushed
-// remote. Returns null when no configured repository matches.
-function resolveRepositoryForRemote(
-  config: Record<string, unknown>,
-  remoteUrl: string | undefined
-): { fullName: string; baseBranch: string } | null {
-  const repository = parseRepositoryFromRemote(remoteUrl);
-  if (!repository) return null;
-  const entries = Array.isArray(config['repositories']) ? config['repositories'] : [];
-  for (const item of entries) {
-    const repoConfig = asRecord(item);
-    const fullName = optionalString(repoConfig['repository']) ?? optionalString(repoConfig['fullName']);
-    if (fullName !== repository) continue;
-    return {
-      fullName,
-      baseBranch:
-        optionalString(repoConfig['baseBranch']) ??
-        optionalString(repoConfig['defaultBranch']) ??
-        'main',
-    };
-  }
-  const singleRepository = optionalString(config['repository']);
-  if (singleRepository === repository) {
-    return {
-      fullName: singleRepository,
-      baseBranch:
-        optionalString(config['baseBranch']) ??
-        optionalString(config['defaultBranch']) ??
-        'main',
-    };
-  }
-  return null;
-}
-
-export function planGitHubPullRequest(input: {
-  task: ArtifactPublishTaskContext;
-  integration: { id: string; config: Record<string, unknown> };
-  head: RunHead;
-  evidence?: ContextEvidence[];
-}): PullRequestPlan | null {
-  const resolved = resolveRepositoryForRemote(input.integration.config, input.head.remoteUrl);
-  if (!resolved) return null;
-  const body = [
-    `Opened by AgentBoard for task ${input.task.taskKey}.`,
-    '',
-    `Head \`${input.head.branch}\` (${input.head.sha}).`,
-    renderContextRationale(input.integration.config, input.evidence ?? []),
-  ].filter(Boolean).join('\n');
+  if (!singleRepository) return null;
   return {
-    repository: resolved.fullName,
-    baseBranch: input.head.baseBranch ?? resolved.baseBranch,
-    headBranch: input.head.branch,
-    title: `${input.task.taskKey}: ${input.task.taskTitle}`,
-    body,
+    fullName: singleRepository,
+    title: optionalString(config['title']),
+    url: optionalString(config['url']),
+    description: optionalString(config['description']),
+    stateMap: readStateMap(config),
   };
-}
-
-function rationaleLevel(config: Record<string, unknown>): 'off' | 'links-only' | 'summary' {
-  const value = config['rationaleLevel'] ?? config['prRationaleLevel'] ?? config['rationale_level'];
-  return value === 'links-only' || value === 'summary' ? value : 'off';
-}
-
-function renderContextRationale(config: Record<string, unknown>, evidence: ContextEvidence[]): string {
-  const level = rationaleLevel(config);
-  if (level === 'off' || evidence.length === 0) return '';
-  const limit = typeof config['rationaleLimit'] === 'number'
-    ? Math.min(Math.max(config['rationaleLimit'], 1), 10)
-    : 5;
-  const lines = ['', '## Context and rationale', ''];
-  for (const item of evidence.slice(0, limit)) {
-    const label = item.url ? `[${item.title}](${item.url})` : item.title;
-    const score = item.score !== undefined ? ` score:${item.score}` : '';
-    lines.push(`- ${label} (${item.kind}/${item.sourceKey}${score})`);
-    if (level === 'summary') {
-      const summary = item.content.replace(/\s+/g, ' ').trim().slice(0, 240);
-      if (summary) lines.push(`  ${summary}${item.content.length > 240 ? '...' : ''}`);
-    }
-  }
-  return lines.join('\n');
 }
 
 export async function openGitHubPullRequest(
@@ -230,19 +118,19 @@ async function resolveProject(runtime: WebhookRuntime, repository: string): Prom
   const integrations = await runtime.integrations.listEnabledByProvider('github_prs');
   for (const integration of integrations) {
     const config = asRecord(integration.config);
-    const repositoryConfig = repositoryConfigs(config).find((candidate) => candidate.fullName === repository);
-    if (!repositoryConfig) continue;
+    const configuredRepository = repositoryConfig(config);
+    if (!configuredRepository || configuredRepository.fullName !== repository) continue;
     return {
       integrationId: integration.id,
       projectId: integration.project.id,
       projectSlug: integration.project.slug,
       initialState: integration.project.config.initialState,
-      stateMap: repositoryConfig.stateMap,
+      stateMap: configuredRepository.stateMap,
       repository: {
-        fullName: repositoryConfig.fullName,
-        title: repositoryConfig.title,
-        url: repositoryConfig.url,
-        description: repositoryConfig.description,
+        fullName: configuredRepository.fullName,
+        title: configuredRepository.title,
+        url: configuredRepository.url,
+        description: configuredRepository.description,
       },
     };
   }
@@ -259,44 +147,27 @@ export async function discoverGitHubPrsConfig(
   credentials: Record<string, unknown> | null | undefined
 ): Promise<Record<string, unknown>> {
   const token = credentialString(credentials, 'token');
-  const rawRepositories = Array.isArray(config['repositories'])
-    ? config['repositories']
-    : optionalString(config['repository'])
-      ? [{ repository: optionalString(config['repository']), stateMap: config['stateMap'] }]
-      : [];
-  if (rawRepositories.length === 0) {
+  const repository = optionalString(config['repository']);
+  if (!repository) {
     throw new ValidationError(
-      'github_prs discovery requires at least one repository',
-      ['github_prs discovery requires at least one repository']
+      'github_prs discovery requires repository',
+      ['github_prs discovery requires repository']
     );
   }
 
-  const repositories = [];
-  for (const rawRepo of rawRepositories) {
-    const repoConfig = asRecord(rawRepo);
-    const repository = optionalString(repoConfig['repository']) ?? optionalString(repoConfig['fullName']);
-    if (!repository) {
-      throw new ValidationError(
-        'github_prs repository entries require repository',
-        ['github_prs repository entries require repository']
-      );
-    }
-    const repo = await getGitHubRepository(repository, token);
-    repositories.push({
-      ...repoConfig,
-      repository,
-      title: optionalString(repoConfig['title']) ?? repo.name ?? repository,
-      url: optionalString(repoConfig['url']) ?? repo.htmlUrl,
-      description: optionalString(repoConfig['description']) ?? repo.description,
-      defaultBranch: repo.defaultBranch,
-      private: repo.private,
-      stateMap: readStateMap({ stateMap: repoConfig['stateMap'] ?? config['stateMap'] }),
-    });
-  }
+  const repo = await getGitHubRepository(repository, token);
+  const nextConfig = { ...config };
+  delete nextConfig['repositories'];
 
   return {
-    ...config,
-    repositories,
+    ...nextConfig,
+    repository,
+    title: optionalString(config['title']) ?? repo.name ?? repository,
+    url: optionalString(config['url']) ?? repo.htmlUrl,
+    description: optionalString(config['description']) ?? repo.description,
+    defaultBranch: repo.defaultBranch,
+    private: repo.private,
+    stateMap: readStateMap(config),
   };
 }
 
@@ -403,6 +274,7 @@ export async function handleGitHubPrsWebhook(input: {
           scope,
           taskKey: agentBranch.taskKey,
           runIdPrefix: agentBranch.runIdPrefix,
+          targetState: logicalState,
         });
         if (verifyGate.task && !verifyGate.passed) {
           await txRuntime.workItems.recordEvent({

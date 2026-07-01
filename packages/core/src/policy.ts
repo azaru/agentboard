@@ -26,7 +26,6 @@ export async function onStateEntered(
         onEnter?: {
           runWorkflow?: string;
           agentProfile?: string;
-          agentProfileRouting?: unknown;
           workflowConfig?: Record<string, unknown>;
         }
       }>
@@ -49,7 +48,7 @@ export async function onStateEntered(
     task,
     workflow,
     workflowConfig,
-    agentProfileFallbackKey: stateConfig.onEnter.agentProfile,
+    agentProfileKey: stateConfig.onEnter.agentProfile,
     dedupKey,
     actor: 'system',
   });

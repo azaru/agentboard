@@ -4,24 +4,22 @@ import { requireProject, type Config } from '../client.js';
 
 export function registerWatch(program: Command, getConfig: () => Config): void {
   program
-    .command('watch <state>')
-    .description('Stream events for a state as NDJSON (SSE client)')
-    .action(async (state: string) => {
+    .command('watch')
+    .description('Stream task state change events as NDJSON (SSE client)')
+    .action(async () => {
       const config = getConfig();
       // watch always outputs NDJSON; --json flag is implied
-      await runWatch(config, state);
+      await runWatch(config);
     });
 }
 
-async function runWatch(config: Config, state: string): Promise<void> {
+async function runWatch(config: Config): Promise<void> {
   let lastId: string | undefined;
   const project = requireProject(config);
 
   while (true) {
     const params = new URLSearchParams({ type: 'task.state_changed' });
     params.set('project', project);
-    // filtering by state would require server support; pass it and let server decide
-    params.set('state', state);
     if (lastId !== undefined) params.set('since', lastId);
 
     const url = `${config.url}/v1/events/stream?${params.toString()}`;

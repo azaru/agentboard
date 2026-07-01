@@ -14,18 +14,18 @@ import {
   loadStableContextSourceState,
   stableContextHash,
 } from '../runContextStableHash.js';
-import { getProjectTask, moveProjectTask } from '../tasks.js';
-import { enqueueCommentMirrorJobsForComment } from './commentMirroring.js';
-import { enqueueArtifactPublishJobs } from './publicationOutbox.js';
-import { enqueuePrOpenJobs } from './pullRequestOutbox.js';
+import { getProjectTask, moveProjectTask } from './taskUseCases.js';
+import {
+  enqueueCommentMirrorJobsForComment,
+  type CommentMirrorPlanner,
+} from './commentMirroring.js';
+import { enqueuePrOpenJobs, type PullRequestPlanner } from './pullRequestOutbox.js';
 import type {
   AdapterArtifact,
-  CapabilityAdapter,
   RunHead,
 } from '../adapters.js';
 import type {
   Comment,
-  CommentMirrorJob,
   ContextDoc,
   ContextEvidence,
   Db,
@@ -39,6 +39,7 @@ import {
   contextSourcesForWorkflow,
   documentationFromEvidence,
   gatherContextEvidence,
+  type ContextSourceProvider,
 } from './contextOrchestrator.js';
 import { selectContextEvidence } from '../contextScoring.js';
 import {
@@ -49,6 +50,10 @@ import {
   workflowActionContextForTask,
 } from './workflowActionEngine.js';
 import { decideRepair } from './repairPolicy.js';
+
+export type { PullRequestPlanner } from './pullRequestOutbox.js';
+export type { CommentMirrorPlanner } from './commentMirroring.js';
+export type { ContextSourceProvider } from './contextOrchestrator.js';
 
 function resumeFromRunId(workflowConfig: unknown): string | null {
   if (workflowConfig === null || typeof workflowConfig !== 'object' || Array.isArray(workflowConfig)) return null;
@@ -63,6 +68,10 @@ function stringValue(record: Record<string, unknown>, key: string): string | nul
 
 function clarificationThreadId(taskId: string, workflow: string): string {
   return `${taskId}:${workflow}`;
+}
+
+function verificationTrust(verification: RunVerificationResult): 'self_reported' | 'attested' {
+  return verification.trust ?? (verification.attestation?.verified ? 'attested' : 'self_reported');
 }
 
 function artifactContent(artifacts: AdapterArtifact[], name: string): string | null {
@@ -245,7 +254,7 @@ export function buildTechnicalClarifySuccessComment(markdown: string): string {
       { label: 'Verification', value: verification },
     ],
     trailingLines: [
-      'Artifacts: tech-spec.md, acceptance.json, technical-scope.json',
+      'Artifacts: tech-spec.md, acceptance.json',
       'Next: Ready for implementation; claim the task from Ready to Develop.',
     ],
   });
@@ -338,7 +347,7 @@ export async function getRunWorkItem(
     taskKey: string;
     projectId: string;
     actor: string;
-    contextAdapters: CapabilityAdapter[];
+    contextProviders: ContextSourceProvider[];
   }
 ): Promise<RunWorkItem> {
   const run = await getRun(db, input.runId);
@@ -429,7 +438,7 @@ export async function getRunWorkItem(
       contextDocs,
       comments,
       previousRuns,
-      contextAdapters: input.contextAdapters,
+      contextProviders: input.contextProviders,
       extraSources: contextPrepareSources(actionContext.onEnterActions),
       decisionAreas,
     });
@@ -516,18 +525,14 @@ export async function finishRunWorkItem(
     error?: string;
     artifacts: AdapterArtifact[];
     comments: Array<{ body: string }>;
-    artifactAdapters: CapabilityAdapter[];
-    commentAdapters: CapabilityAdapter[];
+    commentPlanners: CommentMirrorPlanner[];
     head?: RunHead;
-    prAdapters?: CapabilityAdapter[];
+    prPlanners?: PullRequestPlanner[];
     verification?: RunVerificationResult;
   }
 ): Promise<{
   result: Run;
   task: Task;
-  publishJobs: Array<{ provider: string; integrationId: string }>;
-  commentMirrorJobs: CommentMirrorJob[];
-  prOpenJobs: Array<{ provider: string; integrationId: string }>;
 }> {
   const taskRef = { projectId: input.projectId, taskKey: input.taskKey };
   const task = await getProjectTask(db, taskRef);
@@ -538,22 +543,57 @@ export async function finishRunWorkItem(
     const runBeforeFinish = await getRun(tx, input.runId);
     if (!runBeforeFinish) throw new NotFoundError(`Run '${input.runId}' not found`);
     let finishedTask = task;
-    const actionResult = await executeRunFinishedActions(tx, {
+    await executeRunFinishedActions(tx, {
       projectId: input.projectId,
       task,
       run: runBeforeFinish,
       actor: input.worker,
       status: input.status,
-      verification: input.verification,
       artifacts: input.artifacts,
       comments: input.comments,
       actions: actionContext.onRunFinishedActions,
-      artifactAdapters: input.artifactAdapters,
     });
+    const verifyGateFailed = input.verification?.passed === false;
+    if (input.verification) {
+      const verification = input.verification;
+      await appendEvent(tx, {
+        type: verification.passed ? 'workflow.verify_passed' : 'workflow.verify_failed',
+        projectId: input.projectId,
+        taskId: task.id,
+        runId: input.runId,
+        actor: input.worker,
+        payload: verification.passed
+          ? {
+            checks: verification.checks ?? [],
+            command: verification.command ?? null,
+            exitCode: verification.exitCode,
+            reportedBy: input.worker,
+            principal: input.worker,
+            source: 'daemon',
+            trust: verificationTrust(verification),
+            attestation: verification.attestation ?? null,
+            timedOut: verification.timedOut,
+          }
+          : {
+            checks: verification.checks ?? [],
+            command: verification.command ?? null,
+            exitCode: verification.exitCode ?? null,
+            reason: 'verify failed',
+            reportedBy: input.worker,
+            principal: input.worker,
+            source: 'daemon',
+            trust: verificationTrust(verification),
+            attestation: verification.attestation ?? null,
+            stderrTail: verification.stderrTail ?? null,
+            stdoutTail: verification.stdoutTail ?? null,
+            timedOut: verification.timedOut ?? null,
+          },
+      });
+    }
     const stateCfg = (actionContext.workflowConfig as any).states?.[task.state];
     const repairCfg = stateCfg?.repair;
     const currentAttempt = Number((runBeforeFinish.workflowConfig as Record<string, unknown> | undefined)?.['repair_attempt'] ?? 0);
-    const decision = decideRepair({ verifyGateFailed: actionResult.verifyGateFailed, repair: repairCfg, currentAttempt });
+    const decision = decideRepair({ verifyGateFailed, repair: repairCfg, currentAttempt });
     let createdRepairRun = false;
     if (decision.action === 'create') {
       createdRepairRun = true;
@@ -599,7 +639,6 @@ export async function finishRunWorkItem(
         createdBy: input.worker,
       });
     }
-    const commentMirrorJobs: CommentMirrorJob[] = [];
     const addedComments: Array<{ id?: string; body: string }> = [];
     const commentsToAdd = [...input.comments];
     if (
@@ -617,61 +656,26 @@ export async function finishRunWorkItem(
       });
       if (added) {
         addedComments.push({ id: added.id, body: added.body });
-        commentMirrorJobs.push(...await enqueueCommentMirrorJobsForComment(tx, {
+        await enqueueCommentMirrorJobsForComment(tx, {
           task,
           comment: added,
           author: input.worker,
           body: comment.body,
-          commentAdapters: input.commentAdapters,
-        }));
-      }
-    }
-    const publishJobs: Array<{ provider: string; integrationId: string }> = [...actionResult.publishJobs];
-    if (
-      input.status === 'succeeded' &&
-      runBeforeFinish.workflow !== 'clarify' &&
-      !actionResult.handledDocumentationPublish
-    ) {
-      for (const adapter of input.artifactAdapters) {
-        const artifactCapability = adapter.capabilities.artifacts;
-        if (!artifactCapability?.planPublication) continue;
-        const jobs = await enqueueArtifactPublishJobs(tx, {
-          provider: adapter.provider,
-          projectId: input.projectId,
-          taskKey: input.taskKey,
-          runId: input.runId,
-          artifacts: input.artifacts,
-          actor: input.worker,
-          plan: planInput => artifactCapability.planPublication!({
-            ...planInput,
-            runId: input.runId,
-            actor: input.worker,
-          }),
+          commentPlanners: input.commentPlanners,
         });
-        publishJobs.push(...jobs.map(job => ({
-          provider: adapter.provider,
-          integrationId: job.integrationId,
-        })));
       }
     }
-    const prOpenJobs: Array<{ provider: string; integrationId: string }> = [];
-    if (input.status === 'succeeded' && input.head && !actionResult.verifyGateFailed) {
-      for (const adapter of input.prAdapters ?? []) {
-        const prCapability = adapter.capabilities.pullRequests;
-        if (!prCapability?.planPullRequest) continue;
-        const jobs = await enqueuePrOpenJobs(tx, {
-          provider: adapter.provider,
+    if (input.status === 'succeeded' && input.head && !verifyGateFailed) {
+      for (const planner of input.prPlanners ?? []) {
+        await enqueuePrOpenJobs(tx, {
+          provider: planner.provider,
           projectId: input.projectId,
           taskKey: input.taskKey,
           runId: input.runId,
           head: input.head,
           actor: input.worker,
-          plan: planInput => prCapability.planPullRequest!(planInput),
+          plan: planner.plan,
         });
-        prOpenJobs.push(...jobs.map(job => ({
-          provider: adapter.provider,
-          integrationId: job.integrationId,
-        })));
       }
     }
     const output = input.verification === undefined
@@ -717,13 +721,13 @@ export async function finishRunWorkItem(
       input.status === 'succeeded' &&
       target &&
       !createdRepairRun &&
-      !actionResult.verifyGateFailed
+      !verifyGateFailed
     ) {
       finishedTask = await moveProjectTask(tx, input.projectId, input.taskKey, target, {
         name: 'system',
         role: 'system',
       });
     }
-    return { result, task: finishedTask, publishJobs, commentMirrorJobs, prOpenJobs };
+    return { result, task: finishedTask };
   });
 }

@@ -25,7 +25,6 @@ describe('reference BYO agent profiles', () => {
         key,
         capability: 'implement',
         capabilities: expect.arrayContaining(['implement']),
-        executorType: 'remote_worker',
         executorKey: key,
         executorConfig: { reference: true },
       });

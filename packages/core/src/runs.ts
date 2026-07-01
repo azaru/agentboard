@@ -4,13 +4,8 @@ import { NotFoundError, ConflictError, ValidationError } from './errors.js';
 import { appendEvent } from './events.js';
 import { withTransaction } from './db.js';
 import { resolveAgentProfileForTask } from './agentProfiles.js';
-import {
-  loadStateAgentProfileRouting,
-  selectAgentProfileByRouting,
-  type AgentProfileRoutingDecision,
-} from './agentProfileRouting.js';
 import { outputWithNormalizedUsage } from './runUsage.js';
-import type { ProjectTaskRef } from './tasks.js';
+import type { ProjectTaskRef } from './application/taskUseCases.js';
 
 type RunRow = {
   id: string;
@@ -42,7 +37,6 @@ export type CreatePendingRunInput = {
   workflow: string;
   workflowConfig?: unknown;
   agentProfileKey?: string;
-  agentProfileFallbackKey?: string;
   dedupKey?: string | null;
   actor?: string;
   agentProfile?: PendingRunAgentProfile;
@@ -102,41 +96,21 @@ async function resolvePendingRunAgentProfile(
   db: Db,
   task: PendingRunTask,
   input: CreatePendingRunInput
-): Promise<PendingRunAgentProfile & { routingDecision?: AgentProfileRoutingDecision }> {
+): Promise<PendingRunAgentProfile> {
   if (input.agentProfile) return input.agentProfile;
+
   if (input.agentProfileKey) {
     const agentProfile = await resolveAgentProfileForTask(db, task.id, input.workflow, input.agentProfileKey);
     return {
       profileId: agentProfile.profileId,
       snapshot: agentProfile.snapshot,
-      routingDecision: {
-        agentProfileKey: input.agentProfileKey,
-        reason: 'explicit',
-        taskType: null,
-      },
     };
   }
 
-  const stateRouting = await loadStateAgentProfileRouting(db, {
-    projectId: task.projectId,
-    state: task.state,
-  });
-  const routingDecision = selectAgentProfileByRouting({
-    task,
-    workflowConfig: input.workflowConfig,
-    routing: stateRouting.routing,
-    fallbackAgentProfile: input.agentProfileFallbackKey ?? stateRouting.fallbackAgentProfile,
-  });
-  const agentProfile = await resolveAgentProfileForTask(
-    db,
-    task.id,
-    input.workflow,
-    routingDecision.agentProfileKey
-  );
+  const agentProfile = await resolveAgentProfileForTask(db, task.id, input.workflow);
   return {
     profileId: agentProfile.profileId,
     snapshot: agentProfile.snapshot,
-    routingDecision,
   };
 }
 
@@ -179,9 +153,6 @@ async function doCreatePendingRun(db: Db, input: CreatePendingRunInput): Promise
         dedupKey: input.dedupKey ?? null,
         ...(profileKey ? { agentProfile: profileKey } : {}),
         ...(capability ? { capability } : {}),
-        ...(agentProfile.routingDecision && agentProfile.routingDecision.reason !== 'none'
-          ? { agentProfileRouting: agentProfile.routingDecision }
-          : {}),
         ...(input.eventPayload ?? {}),
       },
     });

@@ -1,6 +1,6 @@
 import { createHash, createHmac } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { RunVerificationResult } from '@agentboard/core';
+import type { RunVerificationResult } from '@agentboard/contracts';
 import { verifyRunVerificationTrust } from './verificationAttestation.js';
 
 function stableStringify(value: unknown): string {

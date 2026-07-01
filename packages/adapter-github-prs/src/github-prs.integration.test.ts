@@ -4,29 +4,31 @@ import type { FastifyInstance } from 'fastify';
 import {
   addExternalComment,
   alignExternalWorkItemState,
-  createPool,
-  createProject,
-  createProjectIntegration,
   deleteExternalWorkItem,
   getExternalWorkItemVerificationGate,
-  getProjectIntegrationCredentials,
-  getTaskByExternal,
-  listEnabledProjectIntegrationsByProvider,
-  listComments,
   listExternalWorkItems,
-  migrate,
   moveExternalWorkItem,
   moveExternalWorkItemByKey,
   recordExternalDelivery,
   recordExternalWorkEvent,
-  resolveJiraProjectBoardMappings,
+  resolveJiraProjectMappings,
   restoreExternalWorkItem,
-  shouldSkipIntegrationTests,
   upsertExternalWorkItem,
-  withTransaction,
-  type Db,
   type WebhookRuntime,
 } from '@agentboard/core';
+import {
+  createPool,
+  createProject,
+  createProjectIntegration,
+  getProjectIntegrationCredentials,
+  getTaskByExternal,
+  listComments,
+  listEnabledProjectIntegrationsByProvider,
+  migrate,
+  shouldSkipIntegrationTests,
+  withTransaction,
+  type Db,
+} from '@agentboard/core/infra';
 import type pg from 'pg';
 import { computeSignature, githubPrsAdapter } from './index.js';
 
@@ -61,8 +63,8 @@ function createWebhookRuntime(pool: pg.Pool, db: Db = pool): WebhookRuntime {
     comments: {
       addExternal: input => addExternalComment(db, input),
     },
-    jiraBoardMappings: {
-      resolveProjectMappings: projectKey => resolveJiraProjectBoardMappings(db, projectKey),
+    jiraProjectMappings: {
+      resolveProjectMappings: projectKey => resolveJiraProjectMappings(db, projectKey),
     },
   };
 }
@@ -85,18 +87,18 @@ describe.skipIf(shouldSkipIntegrationTests())('github prs adapter integration', 
 
   beforeEach(async () => {
     await pool.query(`DELETE FROM processed_webhooks WHERE provider = 'github_prs'`);
-    const tasksOfProject = `SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.slug = 'github-prs-test-board'`;
+    const tasksOfProject = `SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.slug = 'github-prs-test-project'`;
     await pool.query(`DELETE FROM runs WHERE task_id IN (${tasksOfProject})`);
     await pool.query(`DELETE FROM comments WHERE task_id IN (${tasksOfProject})`);
     await pool.query(`DELETE FROM context_docs WHERE task_id IN (${tasksOfProject})`);
-    await pool.query(`DELETE FROM events WHERE project_id IN (SELECT id FROM projects WHERE slug = 'github-prs-test-board')`);
-    await pool.query(`DELETE FROM tasks WHERE project_id IN (SELECT id FROM projects WHERE slug = 'github-prs-test-board')`);
-    await pool.query(`DELETE FROM projects WHERE slug = 'github-prs-test-board'`);
+    await pool.query(`DELETE FROM events WHERE project_id IN (SELECT id FROM projects WHERE slug = 'github-prs-test-project')`);
+    await pool.query(`DELETE FROM tasks WHERE project_id IN (SELECT id FROM projects WHERE slug = 'github-prs-test-project')`);
+    await pool.query(`DELETE FROM projects WHERE slug = 'github-prs-test-project'`);
     const project = await createProject(pool, {
       name: 'GitHub PRs Test Project',
-      slug: 'github-prs-test-board',
+      slug: 'github-prs-test-project',
       config: {
-        name: 'github-prs-test-board',
+        name: 'github-prs-test-project',
         initialState: 'backlog',
         doneState: 'done',
         states: {
@@ -110,32 +112,17 @@ describe.skipIf(shouldSkipIntegrationTests())('github prs adapter integration', 
     await createProjectIntegration(pool, project.id, {
       provider: 'github_prs',
       config: {
-        repositories: [
-          {
-            repository: TEST_REPOSITORY,
-            title: 'Checkout Service',
-            url: `https://github.com/${TEST_REPOSITORY}`,
-            description: 'PR stream for checkout service',
-            stateMap: {
-              opened: 'in-progress',
-              reopened: 'in-progress',
-              ready_for_review: 'review',
-              merged: 'done',
-              closed: 'done',
-            },
-          },
-          {
-            repository: SECOND_REPOSITORY,
-            title: 'Second Service',
-            url: `https://github.com/${SECOND_REPOSITORY}`,
-            description: 'PR stream for second service',
-            stateMap: {
-              opened: 'review',
-              merged: 'done',
-              closed: 'done',
-            },
-          },
-        ],
+        repository: TEST_REPOSITORY,
+        title: 'Checkout Service',
+        url: `https://github.com/${TEST_REPOSITORY}`,
+        description: 'PR stream for checkout service',
+        stateMap: {
+          opened: 'in-progress',
+          reopened: 'in-progress',
+          ready_for_review: 'review',
+          merged: 'done',
+          closed: 'done',
+        },
       },
       credentials: {
         token: 'github-token',
@@ -246,16 +233,15 @@ describe.skipIf(shouldSkipIntegrationTests())('github prs adapter integration', 
     expect(task!.title).toBe('PR #7: Improve checkout');
   });
 
-  it('resolves multiple configured repositories on one integration', async () => {
+  it('ignores repositories outside the single configured integration repository', async () => {
     const res = await makeRequest('pull_request', prBodyForRepository(SECOND_REPOSITORY, 'opened', 12));
     expect(res.statusCode).toBe(200);
     const json = JSON.parse(res.body);
-    expect(json.action).toBe('task_created');
-    expect(json.state).toBe('review');
+    expect(json.action).toBe('ignored');
+    expect(json.reason).toBe('no_project');
 
     const task = await getTaskByExternal(pool, 'github_prs', `${SECOND_REPOSITORY}#12`);
-    expect(task).not.toBeNull();
-    expect(task!.state).toBe('review');
+    expect(task).toBeNull();
   });
 
   it('ready_for_review and merged move the mirrored task', async () => {

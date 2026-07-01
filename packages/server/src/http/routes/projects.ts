@@ -1,19 +1,19 @@
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
+import { ProjectCreateInputSchema } from '@agentboard/contracts';
 import {
   createProjectWithIntegrations,
   deleteProject,
   getProject,
   listProjects,
   listProjectTemplates,
-  ValidationError,
-  type CapabilityAdapter,
-  type CommentMirrorJob,
+  type CommentMirrorPlanner,
 } from '@agentboard/core';
 import { err, mapError } from '../errors.js';
-import { asRecord, parseCredentials } from '../parsers.js';
-import { toProjectDto } from '../presenters/project.js';
-import { registerProjectAdoptionRoutes } from './projectAdoption.js';
+import {
+  toProjectCreateResponseDto,
+  toProjectDto,
+} from '../presenters/project.js';
 import { registerProjectAgentProfileRoutes } from './projectAgentProfiles.js';
 import { registerProjectAuditRoutes } from './projectAudit.js';
 import { registerProjectDashboardRoutes } from './projectDashboard.js';
@@ -21,7 +21,6 @@ import { registerProjectDesignDecisionRoutes } from './projectDesignDecisions.js
 import { registerProjectDocumentationRoutes } from './projectDocumentation.js';
 import { registerProjectIntegrationRoutes } from './projectIntegrations.js';
 import { registerProjectMemoryRoutes } from './projectMemory.js';
-import { registerProjectMetricsRoutes } from './projectMetrics.js';
 import { registerProjectOutboxRoutes } from './projectOutbox.js';
 import { registerProjectTaskRoutes } from './projectTasks.js';
 import type {
@@ -37,9 +36,7 @@ export function registerProjectRoutes(
     auth: AuthPreHandlerFactory;
     getAuth: GetAuth;
     requireProjectAccess: RequireProjectAccess;
-    commentAdapters: CapabilityAdapter[];
-    processCommentMirrorJobRefs: (refs: CommentMirrorJob[]) => Promise<void>;
-    processDueWorkItemTransitionJobs: () => Promise<void>;
+    commentPlanners: CommentMirrorPlanner[];
   }
 ): void {
   const {
@@ -47,9 +44,7 @@ export function registerProjectRoutes(
     auth,
     getAuth,
     requireProjectAccess,
-    commentAdapters,
-    processCommentMirrorJobRefs,
-    processDueWorkItemTransitionJobs,
+    commentPlanners,
   } = input;
 
   app.get('/v1/project-templates', { preHandler: auth('project-templates:list') }, async () =>
@@ -57,47 +52,17 @@ export function registerProjectRoutes(
   );
 
   app.post('/v1/projects', { preHandler: auth('projects:create') }, async (req, reply) => {
-    const body = req.body as {
-      name?: unknown;
-      slug?: unknown;
-      templateKey?: unknown;
-      integrations?: unknown;
-    };
-    if (typeof body?.name !== 'string') return err(reply, 400, 'bad_request', 'name is required');
+    const parsed = ProjectCreateInputSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return err(reply, 400, 'bad_request', parsed.error.issues[0]?.message ?? 'Invalid project create input');
+    }
 
     try {
-      const parsedIntegrations = Array.isArray(body.integrations)
-        ? body.integrations.map((item) => {
-            const integration = item as {
-              provider?: unknown;
-              name?: unknown;
-              config?: unknown;
-              credentialsRef?: unknown;
-              credentials?: unknown;
-              enabled?: unknown;
-            };
-            if (typeof integration.provider !== 'string') {
-              throw new ValidationError('integration provider is required', ['integration provider is required']);
-            }
-            return {
-              provider: integration.provider,
-              name: typeof integration.name === 'string' ? integration.name : undefined,
-              config: asRecord(integration.config),
-              credentialsRef: typeof integration.credentialsRef === 'string' ? integration.credentialsRef : undefined,
-              credentials: parseCredentials(integration) ?? undefined,
-              enabled: typeof integration.enabled === 'boolean' ? integration.enabled : undefined,
-            };
-          })
-        : [];
-
       const { project, integrations } = await createProjectWithIntegrations(pool, {
-        name: body.name as string,
-        slug: typeof body.slug === 'string' ? body.slug : undefined,
-        templateKey: typeof body.templateKey === 'string' ? body.templateKey : undefined,
-        integrations: parsedIntegrations,
+        ...parsed.data,
       });
 
-      return reply.code(201).send({ project: toProjectDto(project), integrations });
+      return reply.code(201).send(toProjectCreateResponseDto({ project, integrations }));
     } catch (e) {
       return mapError(e, reply);
     }
@@ -121,22 +86,18 @@ export function registerProjectRoutes(
     return reply.code(204).send();
   });
 
-  registerProjectIntegrationRoutes(app, { pool, auth, getAuth });
+  registerProjectIntegrationRoutes(app, { pool, auth });
   registerProjectTaskRoutes(app, {
     pool,
     auth,
     getAuth,
     requireProjectAccess,
-    commentAdapters,
-    processCommentMirrorJobRefs,
-    processDueWorkItemTransitionJobs,
+    commentPlanners,
   });
   registerProjectAgentProfileRoutes(app, { pool, auth, getAuth, requireProjectAccess });
   registerProjectDocumentationRoutes(app, { pool, auth, getAuth, requireProjectAccess });
   registerProjectMemoryRoutes(app, { pool, auth, getAuth, requireProjectAccess });
-  registerProjectMetricsRoutes(app, { pool, auth, getAuth, requireProjectAccess });
   registerProjectDashboardRoutes(app, { pool, auth, getAuth, requireProjectAccess });
-  registerProjectAdoptionRoutes(app, { pool, auth, getAuth, requireProjectAccess });
   registerProjectAuditRoutes(app, { pool, auth, getAuth, requireProjectAccess });
   registerProjectOutboxRoutes(app, { pool, auth, getAuth, requireProjectAccess });
   registerProjectDesignDecisionRoutes(app, {

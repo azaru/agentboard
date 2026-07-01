@@ -2,31 +2,33 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import {
-  createPool,
-  migrate,
-  createProject,
-  createProjectIntegration,
   getExternalWorkItemVerificationGate,
-  getProjectIntegrationCredentials,
-  getTaskByExternal,
-  listEnabledProjectIntegrationsByProvider,
   addExternalComment,
   alignExternalWorkItemState,
   deleteExternalWorkItem,
   listExternalWorkItems,
-  listRuns,
   moveExternalWorkItem,
   moveExternalWorkItemByKey,
   recordExternalDelivery,
   recordExternalWorkEvent,
-  resolveJiraProjectBoardMappings,
+  resolveJiraProjectMappings,
   restoreExternalWorkItem,
-  shouldSkipIntegrationTests,
   upsertExternalWorkItem,
-  withTransaction,
-  type Db,
   type WebhookRuntime,
 } from '@agentboard/core';
+import {
+  createPool,
+  createProject,
+  createProjectIntegration,
+  getProjectIntegrationCredentials,
+  getTaskByExternal,
+  listEnabledProjectIntegrationsByProvider,
+  listRuns,
+  migrate,
+  shouldSkipIntegrationTests,
+  withTransaction,
+  type Db,
+} from '@agentboard/core/infra';
 import type pg from 'pg';
 import { jiraAdapter } from './index.js';
 
@@ -58,8 +60,8 @@ function createWebhookRuntime(pool: pg.Pool, db: Db = pool): WebhookRuntime {
     comments: {
       addExternal: input => addExternalComment(db, input),
     },
-    jiraBoardMappings: {
-      resolveProjectMappings: projectKey => resolveJiraProjectBoardMappings(db, projectKey),
+    jiraProjectMappings: {
+      resolveProjectMappings: projectKey => resolveJiraProjectMappings(db, projectKey),
     },
   };
 }
@@ -82,18 +84,18 @@ describe.skipIf(shouldSkipIntegrationTests())('jira adapter integration', () => 
   beforeEach(async () => {
     // Clean up state for this project
     await pool.query(`DELETE FROM processed_webhooks WHERE provider = 'jira'`);
-    const tasksOfProject = `SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.slug = 'jira-test-board'`;
+    const tasksOfProject = `SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.slug = 'jira-test-project'`;
     await pool.query(`DELETE FROM runs WHERE task_id IN (${tasksOfProject})`);
     await pool.query(`DELETE FROM comments WHERE task_id IN (${tasksOfProject})`);
     await pool.query(`DELETE FROM context_docs WHERE task_id IN (${tasksOfProject})`);
-    await pool.query(`DELETE FROM events WHERE project_id IN (SELECT id FROM projects WHERE slug = 'jira-test-board')`);
-    await pool.query(`DELETE FROM tasks WHERE project_id IN (SELECT id FROM projects WHERE slug = 'jira-test-board')`);
-    await pool.query(`DELETE FROM projects WHERE slug = 'jira-test-board'`);
+    await pool.query(`DELETE FROM events WHERE project_id IN (SELECT id FROM projects WHERE slug = 'jira-test-project')`);
+    await pool.query(`DELETE FROM tasks WHERE project_id IN (SELECT id FROM projects WHERE slug = 'jira-test-project')`);
+    await pool.query(`DELETE FROM projects WHERE slug = 'jira-test-project'`);
     const project = await createProject(pool, {
       name: 'Jira Test Project',
-      slug: 'jira-test-board',
+      slug: 'jira-test-project',
       config: {
-        name: 'jira-test-board',
+        name: 'jira-test-project',
         initialState: 'backlog',
         doneState: 'done',
         states: {

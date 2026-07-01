@@ -4,20 +4,22 @@ import {
   alignExternalWorkItemState,
   deleteExternalWorkItem,
   getExternalWorkItemVerificationGate,
-  getProjectIntegrationCredentials,
-  listEnabledProjectIntegrationsByProvider,
   listExternalWorkItems,
   moveExternalWorkItem,
   moveExternalWorkItemByKey,
   recordExternalDelivery,
   recordExternalWorkEvent,
-  resolveJiraProjectBoardMappings,
+  resolveJiraProjectMappings,
   restoreExternalWorkItem,
   upsertExternalWorkItem,
-  withTransaction,
-  type Db,
   type WebhookRuntime,
 } from '@agentboard/core';
+import {
+  getProjectIntegrationCredentials,
+  listEnabledProjectIntegrationsByProvider,
+  withTransaction,
+  type Db,
+} from '@agentboard/core/infra';
 
 export function createAdapterWebhookRuntime(pool: Pool, db: Db = pool): WebhookRuntime {
   return {
@@ -46,9 +48,9 @@ export function createAdapterWebhookRuntime(pool: Pool, db: Db = pool): WebhookR
     comments: {
       addExternal: input => addExternalComment(db, input),
     },
-    jiraBoardMappings: {
+    jiraProjectMappings: {
       resolveProjectMappings: projectKey =>
-        resolveJiraProjectBoardMappings(db, projectKey),
+        resolveJiraProjectMappings(db, projectKey),
     },
   };
 }

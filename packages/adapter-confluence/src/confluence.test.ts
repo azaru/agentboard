@@ -2,113 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SyncRuntime } from '@agentboard/core';
 import {
   confluenceAdapter,
-  confluenceStorageToMarkdown,
   discoverConfluenceConfig,
-  markdownToConfluenceStorage,
-  planConfluencePublication,
+  publishConfluenceJob,
   syncConfluenceIntegration,
 } from './index.js';
-
-describe('confluence document conversion', () => {
-  it('converts Confluence storage html to markdown-ish text', () => {
-    const storage = '<h1>Runbook</h1><p>Deploy &amp; verify</p><ul><li>Check logs</li><li>Notify team</li></ul>';
-    const markdown = confluenceStorageToMarkdown(storage);
-    expect(markdown).toContain('# Runbook');
-    expect(markdown).toContain('Deploy & verify');
-    expect(markdown).toContain('- Check logs');
-    expect(markdown).toContain('- Notify team');
-  });
-
-  it('converts markdown artifacts to Confluence storage html', () => {
-    const storage = markdownToConfluenceStorage('# Refined spec\n\n- one\n- two\n\nShip <carefully>');
-    expect(storage).toContain('<h1>Refined spec</h1>');
-    expect(storage).toContain('<ul><li>one</li><li>two</li></ul>');
-    expect(storage).toContain('<p>Ship &lt;carefully&gt;</p>');
-  });
-});
-
-describe('confluence publication planning', () => {
-  it('exposes publishJob instead of a DB-backed batch processor', () => {
-    const artifacts = confluenceAdapter.capabilities.artifacts;
-    expect(artifacts?.publishJob).toBeTypeOf('function');
-    expect('processPublishJobs' in (artifacts ?? {})).toBe(false);
-  });
-
-  it('plans publication without DB access', () => {
-    const plan = planConfluencePublication({
-      task: {
-        taskId: 'task-id',
-        taskKey: 'AB-42',
-        taskTitle: 'Refine checkout',
-        projectId: 'project-id',
-      },
-      integration: {
-        config: {
-          publish: {
-            spaceKey: 'ENG',
-            parents: {
-              engineering: 'engineering-parent',
-              decisions: 'decisions-parent',
-            },
-            labels: ['agentboard'],
-            artifacts: {
-              'refined-spec.md': {
-                titleTemplate: '{taskKey}: {taskTitle}',
-                publishKeyTemplate: 'task:{taskKey}:refined',
-                labels: ['spec'],
-              },
-            },
-          },
-        },
-      },
-      artifact: {
-        name: 'refined-spec.md',
-        content: '# Spec',
-      },
-      runId: 'run-id',
-    });
-
-    expect(plan).toEqual({
-      publishKey: 'task:AB-42:refined',
-      title: 'AB-42: Refine checkout',
-      spaceKey: 'ENG',
-      parentId: 'engineering-parent',
-      labels: ['agentboard', 'spec'],
-    });
-  });
-
-  it('fails artifact publication planning when engineering parent is missing', () => {
-    expect(() => planConfluencePublication({
-      task: {
-        taskId: 'task-id',
-        taskKey: 'AB-42',
-        taskTitle: 'Refine checkout',
-        projectId: 'project-id',
-      },
-      integration: {
-        config: {
-          publish: {
-            spaceKey: 'ENG',
-            parents: {
-              decisions: 'decisions-parent',
-            },
-            artifacts: {
-              'refined-spec.md': {
-                titleTemplate: '{taskKey}: {taskTitle}',
-                publishKeyTemplate: 'task:{taskKey}:refined',
-              },
-            },
-          },
-        },
-      },
-      artifact: {
-        name: 'refined-spec.md',
-        content: '# Spec',
-      },
-      runId: 'run-id',
-    })).toThrow('Confluence publish.parents.engineering is required');
-  });
-});
 
 describe('confluence discovery errors', () => {
   it('returns validation errors for non-json provider responses', async () => {
@@ -169,20 +66,27 @@ describe('confluence catalog capability', () => {
     fetchMock.mockRestore();
   });
 
-  it('resolves a space key to its pages for parent selection', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = String(input);
-      if (url.includes('/spaces?keys=')) {
-        return new Response(JSON.stringify({ results: [{ id: '99', key: 'SD' }] }), {
-          status: 200, headers: { 'content-type': 'application/json' },
+  it('lists pages as selectable parent options', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const href = String(url);
+      if (href.includes('/wiki/api/v2/spaces')) {
+        return new Response(JSON.stringify({ results: [{ id: 'space-1', key: 'SD', name: 'Software Development' }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
         });
       }
-      if (url.includes('/spaces/99/pages')) {
-        return new Response(JSON.stringify({ results: [{ id: 'p1', title: 'Operating Model', parentId: 'root' }] }), {
-          status: 200, headers: { 'content-type': 'application/json' },
+      if (href.includes('/wiki/api/v2/pages?')) {
+        return new Response(JSON.stringify({
+          results: [{ id: 'page-1', title: 'Platform ADRs', _links: { webui: '/spaces/SD/pages/page-1' } }],
+        }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
         });
       }
-      throw new Error(`unexpected url ${url}`);
+      return new Response(JSON.stringify({ error: href }), {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+      });
     });
 
     const result = await confluenceAdapter.capabilities.catalog!.listCatalog({
@@ -191,9 +95,23 @@ describe('confluence catalog capability', () => {
       credentials,
     });
 
-    expect(result.options).toEqual([{ value: 'p1', label: 'Operating Model', detail: 'root' }]);
+    expect(result.options).toEqual([{
+      value: 'page-1',
+      label: 'Platform ADRs',
+      detail: 'https://azaru.atlassian.net/wiki/spaces/SD/pages/page-1',
+    }]);
 
     fetchMock.mockRestore();
+  });
+
+  it('requires spaceKey for page cataloging', async () => {
+    await expect(confluenceAdapter.capabilities.catalog!.listCatalog({
+      resource: 'pages',
+      credentials,
+    })).rejects.toMatchObject({
+      name: 'ValidationError',
+      message: 'confluence catalog pages requires params.spaceKey',
+    });
   });
 });
 
@@ -430,6 +348,72 @@ describe('confluence sync capability', () => {
         message: 'Invalid ADR template',
       }));
       expect(runtime.documentation.markMissingDecisionsDeleted).toHaveBeenCalledWith('confluence-1', ['adr-1']);
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+});
+
+describe('confluence publish capability', () => {
+  it('normalizes a pasted /wiki/ base url when publishing a new page', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const href = String(url);
+      if (href.includes('/wiki/api/v2/spaces')) {
+        return new Response(JSON.stringify({ results: [{ id: 'space-1', key: 'ENG', name: 'Engineering' }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (href.endsWith('/wiki/api/v2/pages') && init?.method === 'POST') {
+        return new Response(JSON.stringify({
+          id: 'page-99',
+          title: 'Runbook',
+          version: { number: 1, createdAt: '2026-06-01T00:00:00.000Z' },
+          _links: { webui: '/spaces/ENG/pages/page-99' },
+        }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ error: href }), {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    try {
+      const result = await publishConfluenceJob({
+        job: {
+          artifactName: 'runbook',
+          artifactContent: '# Runbook\nHello',
+          labels: ['agentboard'],
+          parentId: 'parent-1',
+          publishKey: 'runbook',
+          runId: 'run-1',
+          spaceKey: 'ENG',
+          title: 'Runbook',
+        } as never,
+        credentials: {
+          baseUrl: 'https://azaru.atlassian.net/wiki/',
+          email: 'agent@example.test',
+          apiToken: 'token',
+        },
+      });
+
+      expect(String(fetchMock.mock.calls[0]![0])).toContain('https://azaru.atlassian.net/wiki/api/v2/spaces?');
+      expect(String(fetchMock.mock.calls[1]![0])).toBe('https://azaru.atlassian.net/wiki/api/v2/pages');
+      expect(String(fetchMock.mock.calls[1]![0])).not.toContain('/wiki/wiki');
+      expect(JSON.parse(String(fetchMock.mock.calls[1]![1]?.body))).toEqual({
+        spaceId: 'space-1',
+        status: 'current',
+        title: 'Runbook',
+        body: { representation: 'storage', value: '<h1>Runbook</h1><p>Hello</p>' },
+        parentId: 'parent-1',
+      });
+      expect(result).toMatchObject({
+        externalId: 'page-99',
+        url: 'https://azaru.atlassian.net/wiki/spaces/ENG/pages/page-99',
+      });
     } finally {
       fetchMock.mockRestore();
     }

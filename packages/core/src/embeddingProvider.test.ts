@@ -3,7 +3,7 @@ import {
   EmbeddingProviderError,
   createEmbeddingProviderFromEnv,
   createOpenAICompatibleEmbeddingProvider,
-} from './index.js';
+} from './infra.js';
 
 describe('embedding provider', () => {
   it('is disabled when env config is absent', () => {

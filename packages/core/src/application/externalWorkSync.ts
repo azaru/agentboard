@@ -6,19 +6,23 @@ import {
   createExternalTaskForProjectIfAbsent,
   getProjectTask,
   getTaskByExternal,
-  listTasks,
+  listProjectTasks,
   markTaskExternalDeleted,
   moveProjectTask,
   restoreTaskExternal,
   updateProjectTaskMetadata,
   type TaskMetadata,
   type TaskMetadataAutomation,
-} from '../tasks.js';
+} from './taskUseCases.js';
 import { InvalidTransitionError } from '../errors.js';
 import type {
   Db,
   Task,
 } from '../types.js';
+import {
+  moveTaskRowToState,
+  rowToTask,
+} from '../infra/pg/taskRows.js';
 
 export interface ExternalWorkScope {
   projectId: string;
@@ -39,44 +43,6 @@ export interface ExternalWorkItemInput {
   actor: string;
 }
 
-type TaskRow = {
-  id: string;
-  project_id: string;
-  key: string;
-  title: string;
-  description: string;
-  state: string;
-  metadata: unknown;
-  external_provider: string | null;
-  external_id: string | null;
-  external_deleted_at: Date | null;
-  claimed_by: string | null;
-  lease_expires_at: Date | null;
-  created_at: Date;
-  updated_at: Date;
-};
-
-function rowToTask(row: TaskRow): Task {
-  return {
-    id: row.id,
-    projectId: row.project_id,
-    key: row.key,
-    title: row.title,
-    description: row.description,
-    state: row.state,
-    metadata: row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
-      ? row.metadata as Record<string, unknown>
-      : {},
-    externalProvider: row.external_provider,
-    externalId: row.external_id,
-    externalDeletedAt: row.external_deleted_at,
-    claimedBy: row.claimed_by,
-    leaseExpiresAt: row.lease_expires_at,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
 type WorkflowConfigRow = {
   config: unknown;
 };
@@ -87,31 +53,45 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function stateRequiresArtifactVerify(config: unknown, state: string): boolean {
-  const workflow = asRecord(config);
-  const states = asRecord(workflow?.['states']);
-  const stateConfig = asRecord(states?.[state]);
-  if (!workflow || !states || !stateConfig) return true;
+function stateRequiresGreenVerifyPolicy(config: unknown, targetState: string | null | undefined): boolean {
+  const workflow = asRecord(config) ?? {};
+  const policyGates = asRecord(workflow['policyGates']) ?? asRecord(workflow['policy_gates']) ?? {};
+  if (policyGates['requireGreenVerify'] !== true && policyGates['require_green_verify'] !== true) {
+    return false;
+  }
 
-  const onRunFinished = asRecord(stateConfig['onRunFinished']) ?? asRecord(stateConfig['on_run_finished']);
-  const actions = Array.isArray(onRunFinished?.['actions']) ? onRunFinished['actions'] : [];
-  return actions.some((candidate) => {
-    const action = asRecord(candidate);
-    return action?.['type'] === 'artifact.verify' && action['required'] !== false;
-  });
+  const normalizedTargetState = typeof targetState === 'string' && targetState.trim().length > 0
+    ? targetState.trim()
+    : null;
+  if (!normalizedTargetState) return false;
+
+  const targetStatesValue = Array.isArray(policyGates['targetStates'])
+    ? policyGates['targetStates']
+    : Array.isArray(policyGates['target_states'])
+      ? policyGates['target_states']
+      : null;
+  const targetStates = targetStatesValue
+    ?.filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .map(value => value.trim());
+  if (targetStates && targetStates.length > 0) {
+    return targetStates.includes(normalizedTargetState);
+  }
+
+  const doneState = typeof workflow['doneState'] === 'string'
+    ? workflow['doneState']
+    : typeof workflow['done_state'] === 'string'
+      ? workflow['done_state']
+      : null;
+  return doneState === normalizedTargetState;
 }
 
 function metadataWithExternalAutomation(
-  existingMetadata: TaskMetadata,
   externalMetadata: ExternalWorkItemInput['metadata'],
 ): TaskMetadata {
-  const next = { ...existingMetadata };
   if (externalMetadata && Object.prototype.hasOwnProperty.call(externalMetadata, 'automation')) {
-    next.automation = externalMetadata['automation'];
-  } else {
-    delete next.automation;
+    return { automation: externalMetadata['automation'] };
   }
-  return next;
+  return {};
 }
 
 async function syncExternalAutomationMetadata(
@@ -119,7 +99,7 @@ async function syncExternalAutomationMetadata(
   task: Task,
   input: ExternalWorkItemInput,
 ): Promise<Task> {
-  const nextMetadata = metadataWithExternalAutomation(task.metadata, input.metadata);
+  const nextMetadata = metadataWithExternalAutomation(input.metadata);
   if (JSON.stringify(nextMetadata) === JSON.stringify(task.metadata)) return task;
   return updateProjectTaskMetadata(db, {
     projectId: input.scope.projectId,
@@ -168,7 +148,7 @@ async function createExternalWorkItemAfterLookup(
     state: input.state ?? input.scope.initialState,
     externalProvider: input.provider,
     externalId: input.externalId,
-    metadata: metadataWithExternalAutomation({}, input.metadata),
+    metadata: metadataWithExternalAutomation(input.metadata),
     actor: input.actor,
   });
   if (task) {
@@ -240,6 +220,7 @@ export async function getExternalWorkItemVerificationGate(
     scope: Pick<ExternalWorkScope, 'projectId'>;
     taskKey: string;
     runIdPrefix?: string | null;
+    targetState?: string | null;
   }
 ): Promise<{
   task: Task | null;
@@ -269,7 +250,7 @@ export async function getExternalWorkItemVerificationGate(
     'SELECT config FROM project_workflow WHERE project_id = $1',
     [input.scope.projectId]
   );
-  if (!stateRequiresArtifactVerify(workflowRes.rows[0]?.config, task.state)) {
+  if (!stateRequiresGreenVerifyPolicy(workflowRes.rows[0]?.config, input.targetState ?? task.state)) {
     return {
       task,
       passed: true,
@@ -407,8 +388,7 @@ export function listExternalWorkItems(
     provider: string;
   }
 ): Promise<Task[]> {
-  return listTasks(db, {
-    projectId: input.scope.projectId,
+  return listProjectTasks(db, input.scope.projectId, {
     externalProvider: input.provider,
   });
 }
@@ -450,11 +430,7 @@ async function forceAlignExternalWorkItemState(
   }
 ): Promise<Task> {
   const from = input.task.state;
-  const updated = await db.query<TaskRow>(
-    `UPDATE tasks SET state = $1, updated_at = now() WHERE id = $2 RETURNING *`,
-    [input.to, input.task.id]
-  );
-  const aligned = rowToTask(updated.rows[0]!);
+  const aligned = rowToTask(await moveTaskRowToState(db, input.task.id, input.to));
   await appendEvent(db, {
     type: 'task.state_changed',
     projectId: input.task.projectId,
