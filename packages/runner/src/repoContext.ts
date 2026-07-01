@@ -3,12 +3,10 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import { basename, join } from 'node:path';
 
-import type { RunnerConfig, RunnerRepoConfig } from './config.js';
-import type { TechnicalScope } from './technicalScope.js';
+import type { RunnerRepoConfig } from './config.js';
 
 export interface RepoContextConfig {
   enabled: boolean;
-  repos?: string[];
   maxFiles: number;
   maxBytesPerFile: number;
   maxTotalBytes: number;
@@ -47,14 +45,6 @@ function positiveInt(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
-function repoList(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const repos = value
-    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    .map(item => item.trim());
-  return repos.length > 0 ? [...new Set(repos)] : undefined;
-}
-
 export function resolveRepoContextConfig(workflowConfig: unknown): RepoContextConfig | undefined {
   const cfg = asRecord(workflowConfig);
   const raw = cfg['repoContext'] ?? cfg['repo_context'];
@@ -68,54 +58,23 @@ export function resolveRepoContextConfig(workflowConfig: unknown): RepoContextCo
     };
   }
   const record = asRecord(raw);
+  if (record['repos'] !== undefined) {
+    throw new Error('repo_context.repos is not supported in Phase 0; repo context always uses the selected runner repo');
+  }
   return {
     enabled: record['enabled'] !== false,
-    repos: repoList(record['repos']),
     maxFiles: positiveInt(record['maxFiles'] ?? record['max_files'], DEFAULT_MAX_FILES),
     maxBytesPerFile: positiveInt(record['maxBytesPerFile'] ?? record['max_bytes_per_file'], DEFAULT_MAX_BYTES_PER_FILE),
     maxTotalBytes: positiveInt(record['maxTotalBytes'] ?? record['max_total_bytes'], DEFAULT_MAX_TOTAL_BYTES),
   };
 }
 
-export function repoKeysForContext(
-  config: RunnerConfig,
-  repoContext: RepoContextConfig | undefined,
-  technicalScope: TechnicalScope | undefined,
-  selectedRepoKey: string,
-): string[] {
-  const configured = new Set(declaredRepos(config, selectedRepoKey).map(repo => repo.key));
-  const requested = repoContext?.repos ??
-    (technicalScope?.affectedRepos.length
-      ? technicalScope.affectedRepos.map(repo => repo.repo)
-      : [...configured]);
-  return [...new Set(requested)].filter(key => configured.has(key));
-}
-
 export function collectRepoContext(
-  config: RunnerConfig,
+  repo: RunnerRepoConfig,
   repoContext: RepoContextConfig | undefined,
-  technicalScope: TechnicalScope | undefined,
-  selectedRepoKey: string,
 ): RepoContextEntry[] {
   if (!repoContext?.enabled) return [];
-  const reposByKey = new Map(declaredRepos(config, selectedRepoKey).map(repo => [repo.key, repo]));
-  const keys = repoKeysForContext(config, repoContext, technicalScope, selectedRepoKey);
-  return keys.flatMap(key => {
-    const repo = reposByKey.get(key);
-    return repo ? [collectSingleRepoContext(repo, repoContext)] : [];
-  });
-}
-
-function declaredRepos(config: RunnerConfig, selectedRepoKey: string): RunnerRepoConfig[] {
-  return config.repos?.length
-    ? config.repos
-    : [{
-      key: selectedRepoKey,
-      path: config.repo,
-      worktrees: config.worktrees,
-      workflows: [],
-      git: config.git,
-    }];
+  return [collectSingleRepoContext(repo, repoContext)];
 }
 
 export function renderRepoContext(entries: RepoContextEntry[]): string {

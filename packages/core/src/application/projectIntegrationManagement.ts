@@ -32,8 +32,6 @@ export interface ProjectIntegrationCreateInput extends ProjectIntegrationManagem
   credentialsRef?: string;
   credentials?: Record<string, unknown>;
   enabled?: boolean;
-  discover?: boolean;
-  discoverCapabilityForProvider?(provider: string): DiscoverCapability | undefined;
 }
 
 export interface ProjectIntegrationDiscoverInput extends ProjectIntegrationManagementInput {
@@ -81,18 +79,10 @@ export async function createProjectIntegrationSettings(
   db: Db,
   input: ProjectIntegrationCreateInput,
 ): Promise<ProjectIntegration> {
-  const config = input.config ?? {};
-  const discover = input.discover === true
-    ? input.discoverCapabilityForProvider?.(input.provider)
-    : undefined;
-  const discoveredConfig = discover
-    ? await discover.discoverConfig({ config, credentials: input.credentials })
-    : config;
-
   return createProjectIntegration(db, input.projectId, {
     provider: input.provider,
     name: input.name,
-    config: discoveredConfig,
+    config: input.config ?? {},
     credentialsRef: input.credentialsRef,
     credentials: input.credentials,
     enabled: input.enabled,
@@ -239,9 +229,7 @@ function suggestGitHubPrMappings(
 ): { config: Record<string, unknown>; warnings: string[] } {
   const warnings: string[] = [];
   const nextConfig = { ...config };
-  const repositories = Array.isArray(nextConfig['repositories'])
-    ? nextConfig['repositories'].map(item => cloneRecord(asRecord(item)))
-    : [];
+  delete nextConfig['repositories'];
 
   const activeTarget = workflow.states['review']
     ? 'review'
@@ -249,39 +237,26 @@ function suggestGitHubPrMappings(
       ? 'in-progress'
       : undefined;
   const doneTarget = resolveWorkflowState(workflow, workflow.doneState) ?? resolveWorkflowState(workflow, 'done');
+  const repoName = optionalString(nextConfig['repository']) ?? 'unknown';
+  const stateMap = { ...readStateMap(nextConfig) };
 
-  for (const repository of repositories) {
-    const repoName = optionalString(repository['repository']) ?? optionalString(repository['fullName']) ?? 'unknown';
-    const stateMap = { ...readStateMap(repository) };
-
-    for (const action of ['opened', 'reopened', 'ready_for_review']) {
-      if (!stateMap[action] && activeTarget) stateMap[action] = activeTarget;
-    }
-    for (const action of ['merged', 'closed']) {
-      if (!stateMap[action] && doneTarget) stateMap[action] = doneTarget;
-    }
-
-    warnMissingMappedStates(warnings, workflow, stateMap, `github_prs repository '${repoName}' action`);
-    for (const action of ['opened', 'reopened', 'ready_for_review', 'merged', 'closed']) {
-      if (!stateMap[action]) {
-        warnings.push(`github_prs repository '${repoName}' action '${action}' is not mapped to a project workflow state`);
-      }
-    }
-
-    repository['stateMap'] = stateMap;
+  for (const action of ['opened', 'reopened', 'ready_for_review']) {
+    if (!stateMap[action] && activeTarget) stateMap[action] = activeTarget;
+  }
+  for (const action of ['merged', 'closed']) {
+    if (!stateMap[action] && doneTarget) stateMap[action] = doneTarget;
   }
 
-  if (repositories.length > 0) nextConfig['repositories'] = repositories;
+  warnMissingMappedStates(warnings, workflow, stateMap, `github_prs repository '${repoName}' action`);
+  for (const action of ['opened', 'reopened', 'ready_for_review', 'merged', 'closed']) {
+    if (!stateMap[action]) {
+      warnings.push(`github_prs repository '${repoName}' action '${action}' is not mapped to a project workflow state`);
+    }
+  }
+
+  nextConfig['stateMap'] = stateMap;
   return { config: nextConfig, warnings };
 }
-
-const CONFLUENCE_PUBLISH_PARENT_KEYS = [
-  'operatingModel',
-  'businessDocs',
-  'runbooks',
-  'engineering',
-  'decisions',
-];
 
 function warnConfluenceSetup(
   config: Record<string, unknown>,
@@ -293,18 +268,12 @@ function warnConfluenceSetup(
 
   const publish = asRecord(config['publish']);
   if (Object.keys(publish).length === 0) {
-    warnings.push('confluence publishing setup is incomplete until publish.spaceKey and publish.parents are configured');
+    warnings.push('confluence decision publishing setup is incomplete until publish.spaceKey is configured; publish.parentId is optional');
     return { config, warnings };
   }
 
   if (!optionalString(publish['spaceKey'])) {
-    warnings.push('confluence publish.spaceKey is not configured; publishing artifacts will fail until set');
-  }
-  const parents = asRecord(publish['parents']);
-  for (const key of CONFLUENCE_PUBLISH_PARENT_KEYS) {
-    if (!optionalString(parents[key])) {
-      warnings.push(`confluence publish.parents.${key} is not configured; related publishing will fail until set`);
-    }
+    warnings.push('confluence publish.spaceKey is not configured; publishing decisions will fail until set');
   }
 
   return { config, warnings };
@@ -357,8 +326,4 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : {};
-}
-
-function cloneRecord(value: Record<string, unknown>): Record<string, unknown> {
-  return { ...value };
 }

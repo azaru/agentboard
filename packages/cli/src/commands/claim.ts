@@ -2,6 +2,7 @@ import type { Command } from 'commander';
 import { apiClient, printError, getExitCode, requireProject, type Config } from '../client.js';
 import { formatKeyValue } from '../output.js';
 import { writeJson } from '../json.js';
+import { parseTtlSeconds } from './ttl.js';
 
 export function registerClaim(program: Command, getConfig: () => Config): void {
   program
@@ -11,8 +12,8 @@ export function registerClaim(program: Command, getConfig: () => Config): void {
     .action(async (key: string, opts: { ttl?: string }) => {
       const config = getConfig();
       try {
+        const ttlSeconds = parseTtlSeconds(opts.ttl);
         const client = apiClient(config);
-        const ttlSeconds = Number(opts.ttl ?? 60) * 60;
         const task = await client.claimProjectTask(
           requireProject(config),
           key,

@@ -1,24 +1,58 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createPool, migrate, parseConfig,
-  createTaskForProject, listProjectTasks, moveProjectTask, claimNextProjectTask,
-  claimProjectTask, releaseProjectTask, completeProjectTask,
-  addComment, listComments, listRuns, createRun,
-  startRun, finishRun, getProjectTask, getTaskByExternal, attachContext, getContext,
+import { parseConfig,
   applyProjectConfig, getProjectWorkflow,
-  createProject, createProjectIntegration, deleteProject, getProject, listProjectIntegrations,
-  listEnabledProjectIntegrationsByProvider, listProjects, listProjectTemplates, updateProjectIntegration,
-  getProjectIntegrationCredentials,
-  upsertDocumentationDocument, searchDocumentation,
-  processSemanticMemoryIndexJobs, findSimilarTasksSemantically,
-  enqueuePrOpenJob, claimPrOpenJobs, markPrOpenJobSucceeded,
+  deleteProject, getProject,
+  listProjects, listProjectTemplates,
   listProjectOutboxIssues, retryProjectOutboxIssue,
   createProjectWithIntegrations,
-  finishRunWorkItem, getRunContextEvidenceSnapshot, getRunWorkItem, listEvents, listWorkflowActionRuns,
-  recordRunDeliveredContext,
-  createDesignDecision, getDesignDecision, listDesignDecisions, updateDesignDecision,
+  finishRunWorkItem, getRunWorkItem, listEvents,
   upsertExternalWorkItem,
   ConflictError, InvalidTransitionError, NotFoundError, ValidationError,
-  shouldSkipIntegrationTests } from './index.js';
+  type PullRequestPlanner,
+} from './index.js';
+import {
+  addComment,
+  attachContext,
+  claimNextProjectTask,
+  claimProjectTask,
+  enqueueDocumentationPublishJob,
+  claimPrOpenJobs,
+  completeProjectTask,
+  createRun,
+  createPool,
+  createDesignDecision,
+  createProject,
+  createProjectIntegration,
+  createTaskForProject,
+  enqueuePrOpenJob,
+  finishRun,
+  findSimilarTasksSemantically,
+  getContext,
+  getDesignDecision,
+  getProjectIntegrationCredentials,
+  getTaskByExternal,
+  getProjectTask,
+  getRunContextEvidenceSnapshot,
+  listDesignDecisions,
+  listEnabledProjectIntegrationsByProvider,
+  listProjectIntegrations,
+  listProjectTasks,
+  listRuns,
+  listComments,
+  markPrOpenJobSucceeded,
+  migrate,
+  moveProjectTask,
+  recordRunDeliveredContext,
+  releaseProjectTask,
+  searchDocumentation,
+  shouldSkipIntegrationTests,
+  startRun,
+  processSemanticMemoryIndexJobs,
+  updateDesignDecision,
+  updateProjectIntegration,
+  upsertDocumentationDocument,
+} from './infra.js';
+import { listWorkflowActionRuns } from './workflowActionRuns.js';
 import type pg from 'pg';
 import type { CapabilityAdapter, EmbeddingProvider } from './index.js';
 
@@ -27,6 +61,45 @@ const taskRef = (task: { projectId: string; key: string }) => ({
   projectId: task.projectId,
   taskKey: task.key,
 });
+
+const VALID_REFINED_SPEC = `# Refined Spec
+
+## Business Objective
+Ship a clearer business workflow so product stakeholders can validate intent before engineering starts implementation.
+
+## Users/Stakeholders
+Primary users are product managers, domain reviewers, and engineers who need a shared contract before work begins.
+
+## User Stories
+As a product manager, I can review the clarified contract so that I know the implementation matches the requested outcome.
+
+## In Scope
+The scope covers the task intent, expected user-facing behavior, acceptance criteria, and the handoff into technical clarification.
+
+## Expected Behavior
+When clarification succeeds, the task should advance and preserve enough context for the next workflow to start confidently.
+
+## Non-goals
+This does not change production deployment, provider credentials, or unrelated integration behavior outside the workflow under test.
+
+## Acceptance Criteria
+The task advances to the configured next state and a pending technical clarification run is created for the same task.
+
+## Business Plan
+Validate the contract in the current workflow, advance the task, and let the next state trigger the technical clarification agent.
+
+## Inferred Answers/Evidence
+The workflow configuration declares the required artifact and the exit target, so the expected behavior is inferable from config.
+
+## Assumptions
+The worker reports success honestly and the artifact belongs to the completed business clarification run.
+
+## Rejected Interpretations
+The workflow should not remain parked in the business state after a successful run with a valid artifact.
+
+## Residual Risks/Questions
+The remaining risk is limited to downstream technical clarification, which is covered by the next pending run.
+`;
 
 describe.skipIf(shouldSkipIntegrationTests())('core integration tests', () => {
   let pool: pg.Pool;
@@ -76,6 +149,7 @@ states:
     'decision-gate-project',
     'semantic-memory-project',
     'delivered-context-project',
+    'claim-to-queue',
   ];
 
   beforeEach(async () => {
@@ -85,12 +159,13 @@ states:
     await pool.query(`DELETE FROM comments WHERE task_id IN (${tasksOfProjects})`, [TEST_SLUGS]);
     await pool.query(`DELETE FROM context_docs WHERE task_id IN (${tasksOfProjects})`, [TEST_SLUGS]);
     await pool.query(`DELETE FROM events WHERE project_id IN (SELECT id FROM projects WHERE slug = ANY($1))`, [TEST_SLUGS]);
+    await pool.query(`DELETE FROM memory_embedding_jobs WHERE project_id IN (SELECT id FROM projects WHERE slug = ANY($1))`, [TEST_SLUGS]);
     await pool.query(`DELETE FROM tasks WHERE project_id IN (SELECT id FROM projects WHERE slug = ANY($1))`, [TEST_SLUGS]);
     await pool.query(`DELETE FROM projects WHERE slug = ANY($1)`, [TEST_SLUGS]);
     await createProject(pool, { name: 'test-project', config: parseConfig(WORKFLOW_YAML).config! });
   });
 
-  // ---- project deletion cascade (migration 016) ----
+  // ---- project deletion cascade ----
   it('deleteProject cascades to tasks, runs and events', async () => {
     const project = await createProject(pool, {
       name: 'delete-cascade-project',
@@ -292,18 +367,18 @@ states:
     expect(similar[0]!.score!).toBeGreaterThan(similar[1]!.score!);
   });
 
-  it('artifact.verify failure blocks PR-open enqueue but records action and event', async () => {
+  it('failed run verification blocks PR-open enqueue and records the verify event', async () => {
     const project = await createProject(pool, {
       name: 'Verify Gate Project',
       config: parseConfig(`
 name: verify-gate-project
 initial_state: in-progress
 done_state: done
+policy_gates:
+  require_green_verify: true
+  target_states: [review]
 states:
   in-progress:
-    on_run_finished:
-      actions:
-        - type: artifact.verify
     transitions: [review]
   review:
     transitions: [done]
@@ -326,25 +401,18 @@ states:
     });
     await startRun(pool, run!.id, 'worker-1');
 
-    const prAdapters: CapabilityAdapter[] = [{
+    const prPlanners = [{
       provider: 'github_prs',
-      displayName: 'GitHub PRs',
-      kind: 'source_control',
-      supportsProjectIntegration: true,
-      capabilities: {
-        pullRequests: {
-          planPullRequest: ({ task: planTask, head }) => ({
-            repository: 'acme/api',
-            baseBranch: 'main',
-            headBranch: head.branch,
-            title: `${planTask.taskKey}: ${planTask.taskTitle}`,
-            body: 'body',
-          }),
-        },
-      },
+      plan: ({ task: planTask, head }: Parameters<PullRequestPlanner['plan']>[0]) => ({
+        repository: 'acme/api',
+        baseBranch: 'main',
+        headBranch: head.branch,
+        title: `${planTask.taskKey}: ${planTask.taskTitle}`,
+        body: 'body',
+      }),
     }];
 
-    const finished = await finishRunWorkItem(pool, {
+    await finishRunWorkItem(pool, {
       runId: run!.id,
       taskKey: task.key,
       projectId: project.id,
@@ -353,9 +421,8 @@ states:
       output: { ok: true },
       artifacts: [],
       comments: [],
-      artifactAdapters: [],
-      commentAdapters: [],
-      prAdapters,
+      commentPlanners: [],
+      prPlanners,
       head: {
         branch: `agentboard/${task.key}-${run!.id}`,
         sha: 'deadbeef',
@@ -372,22 +439,11 @@ states:
       },
     });
 
-    expect(finished.prOpenJobs).toEqual([]);
     const prJobs = await pool.query('SELECT 1 FROM pr_open_jobs WHERE run_id = $1', [run!.id]);
     expect(prJobs.rowCount).toBe(0);
 
     const actionRuns = await listWorkflowActionRuns(pool, { runId: run!.id });
-    expect(actionRuns[0]).toMatchObject({
-      actionType: 'artifact.verify',
-      status: 'failed',
-      output: {
-        passed: false,
-        reason: 'verify failed',
-        exitCode: 1,
-        stdoutTail: 'stdout',
-        stderrTail: 'stderr',
-      },
-    });
+    expect(actionRuns).toEqual([]);
 
     const event = await pool.query(
       `SELECT payload FROM events WHERE type = 'workflow.verify_failed' AND run_id = $1`,
@@ -449,11 +505,10 @@ states:
       projectId: project.id,
       worker: 'worker-1',
       status: 'succeeded',
-      artifacts: [{ name: 'refined-spec.md', content: '# Refined' }],
+      artifacts: [{ name: 'refined-spec.md', content: VALID_REFINED_SPEC }],
       comments: [],
-      artifactAdapters: [],
-      commentAdapters: [],
-      prAdapters: [],
+      commentPlanners: [],
+      prPlanners: [],
     });
 
     const moved = await getProjectTask(pool, { projectId: project.id, taskKey: task.key });
@@ -480,9 +535,6 @@ states:
   in-progress:
     on_enter:
       run_workflow: repair-implement
-    on_run_finished:
-      actions:
-        - type: artifact.verify
     repair:
       enabled: true
       max_attempts: 2
@@ -511,8 +563,7 @@ states:
         output: { ok: true },
         artifacts: [],
         comments: [],
-        artifactAdapters: [],
-        commentAdapters: [],
+        commentPlanners: [],
         verification: {
           passed: false,
           command: 'npm test',
@@ -569,9 +620,6 @@ initial_state: in-progress
 done_state: done
 states:
   in-progress:
-    on_run_finished:
-      actions:
-        - type: artifact.verify
     repair:
       enabled: true
     transitions: [done]
@@ -600,8 +648,7 @@ states:
         output: { ok: true },
         artifacts: [],
         comments: [],
-        artifactAdapters: [],
-        commentAdapters: [],
+        commentPlanners: [],
         verification: {
           passed: false,
           command: 'npm test',
@@ -676,9 +723,43 @@ states:
       body: 'body',
     });
     await pool.query(`UPDATE pr_open_jobs SET status = 'failed', attempts = 5, last_error = 'permanent boom' WHERE id = $1`, [dead.id]);
+    const memoryDead = await pool.query<{ id: string }>(
+      `UPDATE memory_embedding_jobs
+       SET reason = 'changed', status = 'failed', attempts = 5, last_error = 'embedding boom'
+       WHERE project_id = $1 AND source_type = 'task' AND source_id = $2
+       RETURNING id`,
+      [project.id, task.id]
+    );
+    const memoryJobId = memoryDead.rows[0]!.id;
+    const docsIntegration = await createProjectIntegration(pool, project.id, {
+      provider: 'confluence',
+      config: { publish: { spaceKey: 'ENG' } },
+    });
+    const docsDead = await enqueueDocumentationPublishJob(pool, {
+      projectId: project.id,
+      integrationId: docsIntegration.id,
+      runId: run!.id,
+      taskId: task.id,
+      artifactName: 'adr.md',
+      artifactContent: '# ADR',
+      artifactMimeType: 'text/markdown',
+      publishKey: 'docs:test:adr',
+      title: 'ADR test',
+      spaceKey: 'ENG',
+      parentId: 'parent-docs',
+      labels: ['adr'],
+    });
+    await pool.query(
+      `UPDATE documentation_publish_jobs
+       SET status = 'failed', attempts = 5, last_error = 'publish boom'
+       WHERE id = $1`,
+      [docsDead.id]
+    );
 
     const issues = await listProjectOutboxIssues(pool, { projectId: project.id });
     expect(issues.map(i => i.id)).toContain(dead.id);
+    expect(issues.map(i => i.id)).toContain(memoryJobId);
+    expect(issues.map(i => i.id)).toContain(docsDead.id);
     expect(issues.map(i => i.id)).not.toContain(healthy.id);
     const issue = issues.find(i => i.id === dead.id)!;
     expect(issue).toMatchObject({
@@ -689,6 +770,24 @@ states:
       taskId: task.id,
       attempts: 5,
       lastError: 'permanent boom',
+    });
+    expect(issues.find(i => i.id === memoryJobId)).toMatchObject({
+      kind: 'semantic_memory',
+      projectId: project.id,
+      provider: null,
+      integrationId: null,
+      taskId: null,
+      attempts: 5,
+      lastError: 'embedding boom',
+    });
+    expect(issues.find(i => i.id === docsDead.id)).toMatchObject({
+      kind: 'documentation_publish',
+      projectId: project.id,
+      provider: 'confluence',
+      integrationId: docsIntegration.id,
+      taskId: task.id,
+      attempts: 5,
+      lastError: 'publish boom',
     });
 
     // Retrying from a foreign project must not touch the job.
@@ -710,16 +809,45 @@ states:
 
     const row = await pool.query(`SELECT status, attempts, last_error FROM pr_open_jobs WHERE id = $1`, [dead.id]);
     expect(row.rows[0]).toMatchObject({ status: 'pending', attempts: 0, last_error: null });
+    const retriedMemory = await retryProjectOutboxIssue(pool, {
+      projectId: project.id,
+      kind: 'semantic_memory',
+      jobId: memoryJobId,
+      actor: 'admin',
+    });
+    expect(retriedMemory).toMatchObject({ id: memoryJobId, attempts: 0 });
+
+    const memoryRow = await pool.query(`SELECT status, attempts, last_error FROM memory_embedding_jobs WHERE id = $1`, [memoryJobId]);
+    expect(memoryRow.rows[0]).toMatchObject({ status: 'pending', attempts: 0, last_error: null });
+    const retriedDocs = await retryProjectOutboxIssue(pool, {
+      projectId: project.id,
+      kind: 'documentation_publish',
+      jobId: docsDead.id,
+      actor: 'admin',
+    });
+    expect(retriedDocs).toMatchObject({ id: docsDead.id, attempts: 0 });
+
+    const docsRow = await pool.query(
+      `SELECT status, attempts, last_error FROM documentation_publish_jobs WHERE id = $1`,
+      [docsDead.id]
+    );
+    expect(docsRow.rows[0]).toMatchObject({ status: 'pending', attempts: 0, last_error: null });
 
     const event = await pool.query(
       `SELECT actor, payload FROM events WHERE type = 'outbox.issue_retried' AND project_id = $1`,
       [project.id]
     );
     expect(event.rows[0]?.actor).toBe('admin');
-    expect(event.rows[0]?.payload).toMatchObject({ kind: 'pr_open', jobId: dead.id });
+    expect(event.rows.map(row => row.payload)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'pr_open', jobId: dead.id }),
+      expect.objectContaining({ kind: 'semantic_memory', jobId: memoryJobId }),
+      expect.objectContaining({ kind: 'documentation_publish', jobId: docsDead.id }),
+    ]));
 
     // Once reset, it is no longer a dead-letter.
     expect((await listProjectOutboxIssues(pool, { projectId: project.id })).map(i => i.id)).not.toContain(dead.id);
+    expect((await listProjectOutboxIssues(pool, { projectId: project.id })).map(i => i.id)).not.toContain(memoryJobId);
+    expect((await listProjectOutboxIssues(pool, { projectId: project.id })).map(i => i.id)).not.toContain(docsDead.id);
 
     await deleteProject(pool, project.slug);
     await deleteProject(pool, other.slug);
@@ -803,7 +931,7 @@ states:
     expect(template!.defaultConfig.states['clarify-technical']?.onRunFinished?.actions).toEqual([
       {
         type: 'artifact.validate',
-        required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
+        required: ['tech-spec.md', 'acceptance.json'],
         acceptance: ['acceptance.json'],
       },
     ]);
@@ -1451,13 +1579,12 @@ ${actions}
     await createTaskForProject(pool, 'test-project', {
       title: 'Manual task',
       state: 'backlog',
-      metadata: { repo: 'api' },
+      metadata: {},
     });
     const automated = await createTaskForProject(pool, 'test-project', {
       title: 'Auto task',
       state: 'backlog',
       metadata: {
-        repo: 'api',
         automation: {
           autoImplement: true,
           source: { provider: 'jira', kind: 'label', value: 'agentboard:auto-implement' },
@@ -1502,14 +1629,13 @@ ${actions}
     expect(reclaimed!.claimedBy).toBe('worker-2');
   });
 
-  it('external work sync preserves manual metadata and clears stale automation metadata', async () => {
+  it('external work sync stores only automation metadata', async () => {
     const existing = await createTaskForProject(pool, 'test-project', {
       title: 'Synced Jira task',
       state: 'backlog',
       externalProvider: 'jira',
       externalId: 'AB-77',
       metadata: {
-        repo: 'web',
         automation: {
           autoImplement: true,
           source: { provider: 'jira', kind: 'label', value: 'agentboard:auto-implement' },
@@ -1535,7 +1661,6 @@ ${actions}
       },
     });
     expect(replaced.task.metadata).toEqual({
-      repo: 'web',
       automation: {
         autoImplement: true,
         source: { provider: 'jira', kind: 'label', value: 'custom:auto-implement' },
@@ -1553,7 +1678,7 @@ ${actions}
       },
       actor: 'jira-sync',
     });
-    expect(cleared.task.metadata).toEqual({ repo: 'web' });
+    expect(cleared.task.metadata).toEqual({});
   });
 
   // ---- waiting_on_human resume on comment ----
@@ -1611,7 +1736,7 @@ ${actions}
       taskKey: task.key,
       projectId: task.projectId,
       actor: 'runner-1',
-      contextAdapters: [],
+      contextProviders: [],
     });
     const originalSnapshot = await getRunContextEvidenceSnapshot(pool, run!.id);
     expect(originalSnapshot?.metadata['stableContextHash']).toEqual(expect.any(String));
@@ -1631,7 +1756,7 @@ ${actions}
       taskKey: task.key,
       projectId: task.projectId,
       actor: 'runner-1',
-      contextAdapters: [],
+      contextProviders: [],
     });
 
     const resumeSnapshot = await getRunContextEvidenceSnapshot(pool, resumeRun!.id);
@@ -1661,7 +1786,7 @@ ${actions}
       taskKey: task.key,
       projectId: task.projectId,
       actor: 'runner-1',
-      contextAdapters: [],
+      contextProviders: [],
     });
     const originalSnapshot = await getRunContextEvidenceSnapshot(pool, run!.id);
     expect(originalSnapshot?.metadata['stableContextHash']).toEqual(expect.any(String));
@@ -1686,7 +1811,7 @@ ${actions}
       taskKey: task.key,
       projectId: task.projectId,
       actor: 'runner-1',
-      contextAdapters: [],
+      contextProviders: [],
     });
 
     const resumeSnapshot = await getRunContextEvidenceSnapshot(pool, resumeRun!.id);
@@ -1721,7 +1846,7 @@ ${actions}
       taskKey: task.key,
       projectId: project.id,
       actor: 'tester',
-      contextAdapters: [],
+      contextProviders: [],
     });
     await startRun(pool, run!.id, 'worker-1');
 

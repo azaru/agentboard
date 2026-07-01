@@ -1,10 +1,12 @@
 import type { Pool } from 'pg';
+import { processClarificationSlaBreaches } from '@agentboard/core';
 import {
   appendEvent,
   claimCommentMirrorJobs,
   claimDocumentationPublishJobs,
   claimPrOpenJobs,
   claimWorkItemTransitionJobs,
+  createEmbeddingProviderFromEnv,
   getDocumentationDocumentByPublishKey,
   getProjectIntegrationCredentials,
   listEnabledProjectIntegrationsByProvider,
@@ -16,59 +18,32 @@ import {
   markPrOpenJobSucceeded,
   markWorkItemTransitionJobFailed,
   markWorkItemTransitionJobSucceeded,
-  createEmbeddingProviderFromEnv,
   processSemanticMemoryIndexJobs,
-  processClarificationSlaBreaches,
-  type CommentMirrorJob,
   upsertDocumentationDocument,
-} from '@agentboard/core';
+} from '@agentboard/core/infra';
 import {
   adaptersWithCapability,
   getAdapter,
 } from './adapters/registry.js';
-
-export interface PublishJobRef {
-  provider: string;
-  integrationId: string;
-}
-
-export interface PrOpenJobRef {
-  provider: string;
-  integrationId: string;
-}
+import { commentMirrorPlanners } from './adapters/commentMirrorPlanners.js';
 
 export interface ApplicationEffects {
-  processCommentMirrorJobRefs: (refs: CommentMirrorJob[]) => Promise<void>;
   processDueWorkItemTransitionJobs: () => Promise<void>;
   processDuePublishJobs: () => Promise<void>;
   processDueClarificationSlaBreaches: () => Promise<void>;
   processDueCommentMirrorJobs: () => Promise<void>;
   processDuePrOpenJobs: () => Promise<void>;
   processDueSemanticMemoryJobs: () => Promise<void>;
-  processPublishJobRefs: (
-    projectId: string,
-    refs: PublishJobRef[],
-    eventContext?: { runId?: string; actor?: string }
-  ) => Promise<void>;
-  processPrOpenJobRefs: (
-    projectId: string,
-    refs: PrOpenJobRef[],
-    eventContext?: { runId?: string; actor?: string }
-  ) => Promise<void>;
 }
 
 export function createApplicationEffects(pool: Pool): ApplicationEffects {
-  const enabledIntegration = async (projectId: string, integrationId: string, provider: string) =>
-    (await listEnabledProjectIntegrationsByProvider(pool, provider))
-      .find((candidate) => candidate.project.id === projectId && candidate.id === integrationId);
-
   const processIntegrationPublishJobs = async (
     provider: string,
     integrationId: string,
     eventContext: { runId?: string; actor?: string } = {}
   ): Promise<void> => {
     const adapter = getAdapter(provider);
-    const publishJob = adapter?.capabilities.artifacts?.publishJob;
+    const publishJob = adapter?.capabilities.documentation?.publishJob;
     if (!publishJob) return;
     const integrations = await listEnabledProjectIntegrationsByProvider(pool, provider);
     const integration = integrations.find(candidate => candidate.id === integrationId);
@@ -141,21 +116,6 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
     }
   };
 
-  const processPublishJobRefs: ApplicationEffects['processPublishJobRefs'] = async (
-    projectId,
-    refs,
-    eventContext = {}
-  ) => {
-    const uniquePublishRefs = new Map(
-      refs.map(job => [`${job.provider}:${job.integrationId}`, job])
-    );
-    for (const jobRef of uniquePublishRefs.values()) {
-      const integration = await enabledIntegration(projectId, jobRef.integrationId, jobRef.provider);
-      if (!integration) continue;
-      await processIntegrationPublishJobs(jobRef.provider, integration.id, eventContext);
-    }
-  };
-
   const processCommentMirrorProvider = async (provider: string): Promise<void> => {
     const adapter = getAdapter(provider);
     const comments = adapter?.capabilities.comments;
@@ -199,13 +159,6 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
           // best-effort
         }
       }
-    }
-  };
-
-  const processCommentMirrorJobRefs: ApplicationEffects['processCommentMirrorJobRefs'] = async (refs) => {
-    const providers = new Set(refs.map(ref => ref.provider));
-    for (const provider of providers) {
-      await processCommentMirrorProvider(provider);
     }
   };
 
@@ -340,20 +293,6 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
     }
   };
 
-  const processPrOpenJobRefs: ApplicationEffects['processPrOpenJobRefs'] = async (
-    projectId,
-    refs
-  ) => {
-    const uniqueRefs = new Map(
-      refs.map(ref => [`${ref.provider}:${ref.integrationId}`, ref])
-    );
-    for (const ref of uniqueRefs.values()) {
-      const integration = await enabledIntegration(projectId, ref.integrationId, ref.provider);
-      if (!integration) continue;
-      await processIntegrationPrOpenJobs(ref.provider, integration.id);
-    }
-  };
-
   const processDuePrOpenJobs: ApplicationEffects['processDuePrOpenJobs'] = async () => {
     for (const adapter of adaptersWithCapability('pullRequests')) {
       const openPr = adapter.capabilities.pullRequests?.openPr;
@@ -366,8 +305,8 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
   };
 
   const processDuePublishJobs: ApplicationEffects['processDuePublishJobs'] = async () => {
-    for (const adapter of adaptersWithCapability('artifacts')) {
-      const publishJob = adapter.capabilities.artifacts?.publishJob;
+    for (const adapter of adaptersWithCapability('documentation')) {
+      const publishJob = adapter.capabilities.documentation?.publishJob;
       if (!publishJob) continue;
       const integrations = await listEnabledProjectIntegrationsByProvider(pool, adapter.provider);
       for (const integration of integrations) {
@@ -389,8 +328,9 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
   };
 
   const processDueClarificationSlaBreaches: ApplicationEffects['processDueClarificationSlaBreaches'] = async () => {
+    const commentAdapters = adaptersWithCapability('comments');
     await processClarificationSlaBreaches(pool, {
-      commentAdapters: adaptersWithCapability('comments'),
+      commentPlanners: commentMirrorPlanners(commentAdapters),
     });
   };
 
@@ -402,14 +342,11 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
   };
 
   return {
-    processCommentMirrorJobRefs,
     processDueClarificationSlaBreaches,
     processDueCommentMirrorJobs,
     processDuePublishJobs,
     processDuePrOpenJobs,
     processDueSemanticMemoryJobs,
     processDueWorkItemTransitionJobs,
-    processPublishJobRefs,
-    processPrOpenJobRefs,
   };
 }

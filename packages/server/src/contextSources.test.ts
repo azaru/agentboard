@@ -1,31 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  contextSourcesForWorkflow,
-  isBuiltInContextSource,
-} from '@agentboard/core';
 import { agentboardContextAdapter } from './adapters/agentboard-context.js';
 
 describe('context source helpers', () => {
-  it('reads unique context sources from workflow config', () => {
-    expect(contextSourcesForWorkflow({
-      context_sources: [
-        'task.description',
-        'project.docs',
-        'project.docs',
-        'similar_tasks',
-        '',
-        42,
-      ],
-    })).toEqual(['task.description', 'project.docs', 'similar_tasks']);
-  });
-
-  it('treats task description and context docs as built-ins', () => {
-    expect(isBuiltInContextSource('task.description')).toBe(true);
-    expect(isBuiltInContextSource('context.refined-spec')).toBe(true);
-    expect(isBuiltInContextSource('project.docs')).toBe(false);
-    expect(isBuiltInContextSource('similar_tasks')).toBe(false);
-  });
-
   it('agentboard context adapter gathers through runtime ports', async () => {
     const findSimilar = vi.fn(async () => [{
       sourceKey: 'similar_tasks',

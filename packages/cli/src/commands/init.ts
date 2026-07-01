@@ -202,7 +202,7 @@ states:
         # The agent must still inspect existing code before asking anything.
         context_sources: [task.description, context.refined-spec, project.docs, similar_tasks, project.decisions]
         decision_areas: [context, workflow-actions, adapters]
-        # repo_context: runner-local read-only repo index rendered into context.md.
+        # repo_context: runner-local read-only repo index for the selected runner repo.
         repo_context: true
         question_audit_artifact: clarification-question-analysis.md
         question_contract:
@@ -212,10 +212,9 @@ states:
           - Include a recommended answer in the question comment.
           - Explain in the audit artifact why the answer was not inferable and why it blocks progress.
         # tech-spec.md: implementation plan, component list, edge cases, acceptance criteria.
-        # technical-scope.json: machine contract for affected repos, paths, owners, risks and verification plan.
+        # acceptance.json is the machine contract; include repo/cwd/scope on each criterion when known.
         # output_artifacts: files the agent must attach before this state can close.
-        output_artifacts: [tech-spec.md, acceptance.json, technical-scope.json]
-        technical_scope_artifact: technical-scope.json
+        output_artifacts: [tech-spec.md, acceptance.json]
         output_artifact: tech-spec.md
         output_contract:
           - implementation plan
@@ -231,25 +230,13 @@ states:
     # {
     #   "schemaVersion": 2,
     #   "criteria": [
-    #     { "id": "tests-pass", "description": "Unit tests pass.", "repo": "api", "cwd": ".", "scope": "service", "check": { "type": "command", "command": "pnpm install --frozen-lockfile --offline && pnpm test" } }
+    #     { "id": "tests-pass", "description": "Unit tests pass.", "repo": "default", "cwd": ".", "scope": "service", "check": { "type": "command", "command": "pnpm install --frozen-lockfile --offline && pnpm test" } }
     #   ]
-    # }
-    # Example technical-scope.json:
-    # {
-    #   "schemaVersion": 1,
-    #   "affectedRepos": [{ "repo": "api", "reason": "API endpoint changes", "confidence": "high" }],
-    #   "components": [{ "repo": "api", "pathGlob": "packages/api/**", "type": "backend" }],
-    #   "owners": ["platform"],
-    #   "reviewers": ["tech-lead"],
-    #   "risks": ["migration risk"],
-    #   "noGoZones": ["packages/billing/legacy/**"],
-    #   "verificationPlan": [{ "acceptanceId": "tests-pass", "repo": "api", "command": "pnpm install --frozen-lockfile --offline && pnpm test" }],
-    #   "implementationNotes": "Keep changes inside packages/api."
     # }
     on_run_finished:
       actions:
         - type: artifact.validate
-          required: [tech-spec.md, acceptance.json, technical-scope.json]
+          required: [tech-spec.md, acceptance.json]
           acceptance: [acceptance.json]
     exit:
       to: ready-to-develop
@@ -264,7 +251,7 @@ states:
   # Claim semantics: \`agentboard next --claim\` is atomic (SELECT … FOR UPDATE SKIP LOCKED).
   # Two workers can never claim the same task.
   #
-  # On claim, the worker receives the distilled context: refined-spec.md + tech-spec.md + acceptance.json + technical-scope.json,
+  # On claim, the worker receives the distilled context: refined-spec.md + tech-spec.md + acceptance.json,
   # not the original raw ticket. This is the core value of the clarification pipeline.
   #
   # Lease default: 60 min, renewable by re-claiming with the same worker name.
@@ -405,8 +392,8 @@ agentboard release <KEY>
 | \`agentboard checklist <KEY> <item...>\` | Mark an exit checklist item as checked |
 | \`agentboard attach <KEY> <file> [--name <doc-name>]\` | Attach a context doc |
 | \`agentboard verify <KEY> [--workflow <name>]\` | Run configured verification and report the result |
-| \`agentboard run <KEY> --workflow <name> [--config <json>]\` | Manually trigger a workflow run |
-| \`agentboard watch <state> --json\` | Stream events as NDJSON (SSE, reconnects automatically) |
+| \`agentboard run <KEY> --workflow <name> [--config <json>] [--agent-profile <key>]\` | Manually trigger a workflow run |
+| \`agentboard watch --json\` | Stream task state change events as NDJSON (SSE, reconnects automatically) |
 | \`agentboard init [--template software-team]\` | Admin/dev: write agentboard.yaml + this worker cheat-sheet |
 
 ## Exit Codes

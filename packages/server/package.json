@@ -8,6 +8,7 @@
     "@agentboard/adapter-jira": "workspace:*",
     "@agentboard/adapter-github-prs": "workspace:*",
     "@agentboard/adapter-confluence": "workspace:*",
+    "@agentboard/contracts": "workspace:*",
     "@agentboard/core": "workspace:*",
     "@fastify/static": "^8.0.0",
     "fastify": "^5.1.0"

@@ -18,8 +18,8 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 4. La API publica de tareas es project-scoped.
    Las rutas validas son `/v1/projects/:id/tasks...`. No montar `/v1/boards...`, `/v1/tasks?board=...`, `/v1/tasks/:key...` ni `/v1/queues/:state/next` como contrato publico.
 
-5. `api-client` es dueno del contrato operativo.
-   CLI y runner consumen `packages/api-client`. El cliente tipado solo expone operaciones project-scoped para tareas; no debe reintroducir endpoints board-scoped.
+5. `@agentboard/contracts` es dueno del contrato maquina; `api-client` es wrapper tipado.
+   `packages/contracts` contiene los schemas/tipos canonicos de DTOs publicos, artifacts (con `acceptance.json` como contrato central), verification/attestation y workflow-config. `api-client` mantiene metodos, errores y reexports para consumidores, pero no reautoriza shapes. Server/CLI/runner validan e importan schemas compartidos desde `contracts`; no debe reintroducir endpoints board-scoped.
 
 6. Runner exige `task.projectId`.
    Un run sin `task.projectId` es un dato incompleto y debe fallar de forma explicita. No hay claim/release generico por key.
@@ -64,7 +64,7 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
     DTOs (`api-client`), respuestas HTTP (incluido `/v1/events`), flags de CLI y el cliente tipado no exponen `boardId`/`BoardSummary` ni identidad de board. Cualquier alcance project-scoped que el server necesite resolver (run -> project) se obtiene via funciones de `core` (`getRunProjectScope`); los helpers de auth y los route handlers no embeben SQL sobre tablas core.
 
 20. Project es dueno de su workflow y su key allocation.
-    `project_workflow (project_id, config, config_yaml, next_task_seq)` es el almacen canonico de la definicion de workflow y la secuencia de keys. `tasks` y `events` referencian `project_id` directamente. `boards` ya no existe: la migracion 013 elimino la tabla y las columnas `board_id`. Ningun codigo de producto referencia board.
+    `project_workflow (project_id, config, config_yaml, next_task_seq)` es el almacen canonico de la definicion de workflow y la secuencia de keys. `tasks` y `events` referencian `project_id` directamente desde el baseline de schema. `boards` no existe en migraciones vigentes ni en codigo de producto.
 
 21. El dominio es project-scoped end-to-end.
     `appendEvent` recibe `projectId`; `tasks.project_id`/`events.project_id` son la identidad; la unicidad de external work-items es `(project_id, external_provider, external_id)`. `getProjectWorkflow`/`applyProjectConfig` son las operaciones canonicas de workflow. Los context-sources del DSL usan `project.docs`/`project.decisions`; no hay aliases `board.*`.
@@ -75,14 +75,14 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 23. Ninguna API de task concreta opera solo con `taskKey`.
     Cualquier API publica o interna que lea, mueva, reclame, libere, complete, comente, adjunte contexto o cree runs para una task concreta usa scope de project (`ProjectTaskRef { projectId, taskKey }` o ruta `/v1/projects/:id/tasks/:key...`). `listRuns` y `listEvents` exigen `projectId` cuando filtran por `taskKey`.
 
-24. Confluence Memory V2 usa jerarquia editorial explicita.
-    La publicacion en Confluence no usa `publish.parentId` ni fallback generico. Cada proyecto configura padres explicitos en `publish.parents`: `operatingModel`, `businessDocs`, `runbooks`, `engineering` y `decisions`. ADR index y paginas ADR se publican bajo `publish.parents.decisions`; artifacts/specs tecnicos generados se publican bajo `publish.parents.engineering`. Si falta el parent requerido para una publicacion, se falla con `ValidationError`; no se publica en raiz ni en otro parent.
+24. Confluence Memory V2 ya no usa jerarquia editorial CMS.
+    Esta decision queda enmendada por #68. La configuracion vigente no usa cinco padres editoriales ni `publish.parents.*`; la publicacion curada usa como maximo un `publish.parentId` opcional y el path read/index de Confluence sigue siendo one-way.
 
 25. La capability `catalog` lista opciones seleccionables sin conocer keys.
     Complementa a `discover` (que valida/enriquece config ya conocida). `CatalogCapability.listCatalog({ resource, params, credentials })` devuelve `{ resource, options: [{ value, label, detail }] }`. Recursos vigentes: Jira `projects`; Confluence `spaces` y `pages` (parents). Igual que el resto de adapters (decision #16), el `fetch`/paginacion vive en `src/client.ts` y `src/index.ts` declara la capability y mapea payloads. La aplicacion entra por `listProjectIntegrationCatalog` (core) y la ruta `POST /v1/projects/:id/integrations/catalog` (permiso `projects:integrations:discover`). El `baseUrl` se normaliza con `normalizeAtlassianBaseUrl` antes de cualquier request.
 
 26. Borrar un project cascada a todo lo que cuelga de el.
-    `deleteProject` ejecuta `DELETE FROM projects` y la migracion `016` garantiza `on delete cascade` desde `projects` hacia `tasks` y desde `tasks` hacia `runs`/`context_docs`/`comments`, mas FK con cascade en `events.project_id`. La ruta `DELETE /v1/projects/:id` (permiso `projects:delete`, solo `admin`) es la unica puerta; la UI exige confirmacion explicita antes de invocarla.
+    `deleteProject` ejecuta `DELETE FROM projects` y el baseline de schema garantiza `on delete cascade` desde `projects` hacia `tasks` y desde `tasks` hacia `runs`/`context_docs`/`comments`, mas FK con cascade en `events.project_id`. La ruta `DELETE /v1/projects/:id` (permiso `projects:delete`, solo `admin`) es la unica puerta; la UI exige confirmacion explicita antes de invocarla.
 
 27. El wizard de Setup es el unico onboarding guiado y no tiene API propia.
     El flujo `Project -> Integrations -> Connect -> Review -> Activate` reutiliza endpoints project-scoped existentes (`POST /v1/projects`, `/integrations/catalog`, `/integrations/discover`, `/integrations`, `/integrations/:id/sync`); no se crea ninguna ruta `onboarding`. Reglas de UX que el wizard debe preservar: el paso Connect se renderiza incrementalmente para no perder lo tecleado al alternar proveedores o navegar atras; discovery y activacion bloquean los botones mientras corren; la pantalla de Activate se muestra como resumen antes de saltar a Tasks/Memory; los pasos completados son navegables hacia atras salvo despues de activar.
@@ -105,8 +105,8 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 33. El webhook de PR abierto respeta el verify verde del run antes de mover tareas de agente a review.
     Para branches `agentboard/<taskKey>-<runId>`, el adapter `github_prs` consulta el port `workItems.verificationGate` antes de llamar a `moveByKey` y pasa el prefijo de `runId` extraido de la rama. Core implementa el gate leyendo el ultimo evento `workflow.verify_passed`/`workflow.verify_failed` asociado al run cuyo UUID sin guiones empieza por ese prefijo; para el flujo atendido, `agentboard verify` reporta la rama actual y el evento guarda `payload.runIdPrefix` para que el mismo gate funcione aunque no exista un run headless. Sin evento verde para ese run/prefijo, o con fallo mas reciente, se emite `workflow.verify_blocked` y no cambia el estado interno. El adapter sigue DB-free; los runtimes de server/sync exponen el port.
 
-34. La adopcion del CLI atendido se mide como proyeccion del event log.
-    No hay tabla ni telemetria paralela para B1. Los clientes que reclaman trabajo marcan `task.claimed.payload.source`: `attended-cli` para CLI/skill, `daemon` para runner headless y ausencia como `unknown`. `GET /v1/projects/:id/adoption` proyecta esos eventos junto con verify atendidos y memoria acumulada (docs/ADRs), siempre project-scoped.
+34. (Sustituida por #74) La adopcion del CLI atendido se media como proyeccion del event log.
+    La parte que sigue vigente es conservar `task.claimed.payload.source` como dato bruto de eventos (`attended-cli`, `daemon` o ausencia como `unknown`). La ruta publica de adoption queda retirada por #74.
 
 35. La indexacion semantica es la excepcion explicita al freeze de nuevos jobs manuales.
     La epica 08 requiere un cuarto efecto async y dispara la evaluacion job-lib-vs-outbox. Veredicto MVP: mantenerlo Postgres-native y estrecho con `memory_embedding_jobs` + `FOR UPDATE SKIP LOCKED`, sin Redis/Kafka ni vector store externo, porque el volumen esperado todavia no justifica graphile-worker/pg-boss/River. Las escrituras solo encolan; el provider BYO se llama fuera del hot path y un fallo del provider marca el job retryable sin borrar embeddings existentes, conservando fallback lexical/full-text. Esta excepcion no abre la puerta a mas outboxes genericos: si memoria semantica necesita prioridades, scheduled retries avanzados, observabilidad de workers o throughput alto, el siguiente paso es migrar este job a una job-lib Postgres-native antes de crear otro worker casero.
@@ -117,8 +117,8 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 37. La primera policy enterprise es explicita y se enforcea en core al cambiar estado.
     `policy_gates` no es un DSL generico: solo compone `require_green_verify`, `require_human_approval` y `target_states` (default `done_state`). `moveProjectTask` evalua la policy antes de mutar estado, lee el ultimo `workflow.verify_passed/failed` del event log y considera aprobacion humana al actor no automatizado de la transicion. Cada evaluacion activa emite `policy.allowed` o `policy.blocked` con razones/evidencia. AgentBoard no hace merge fisico ni sustituye el reviewer externo; gobierna el estado interno.
 
-38. Multi-repo vive en el runner; el server solo recibe el `head.remoteUrl`.
-    `runner.yaml` puede declarar `repos[]` con `path`, `worktrees`, `git` y selectors por workflow/task metadata. La auth de git sigue local al runner y cada run abre worktree desde el repo seleccionado; `AGENTBOARD_REPO_KEY/PATH/REASON`, `context.md` y `runs.output.selected_repo` documentan la decision. El server/adapters no reciben credenciales nuevas: el PR outbox sigue casando integraciones por `head.remoteUrl`.
+38. (Sustituida por #69) La seleccion de repo sigue siendo responsabilidad del runner; el server solo recibe el `head.remoteUrl`.
+    El detalle multi-repo original queda retirado por #69. La parte que sigue vigente es el borde de confianza: la auth de git sigue local al runner, el server/adapters no reciben credenciales nuevas y el PR outbox sigue casando integraciones por `head.remoteUrl`.
 
 39. Audit export es una proyeccion project-scoped del event log.
     No hay tabla de auditoria paralela ni job de export para el MVP. `exportProjectAuditEvents` proyecta `events` a `actor`, `action`, `target`, `result` y `payload`; `GET /v1/projects/:id/audit` queda protegido por `projects:audit:export` solo para `admin` y por `requireProjectAccess`. Workers/adapters siguen pudiendo operar sus rutas, pero no exportar auditoria.
@@ -129,26 +129,26 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
 41. BYO-agent se resuelve por contrato shell y comandos locales del runner.
     Core solo almacena perfiles `remote_worker` y snapshots con `executorKey`; no conoce Claude, Codex, Cursor ni OpenHands como integraciones. `runner.yaml` puede declarar `agentExecutors.<executorKey>.command` y el runner usa ese comando para el mismo workflow cuando el perfil del run lo pide, manteniendo `workflows.<workflow>.command` como fallback. Los secretos, sesiones y provider flags viven en el host del cliente; AgentBoard solo entrega `AGENTBOARD_*`, `.agentboard/context.md`, artifacts y verify. Las recetas versionadas son ejemplos copiables, no plugins ni adapters core.
 
-42. Routing y usage son proyecciones declarativas, no telemetria paralela.
-    Los perfiles mantienen `capability` historico y anaden `capabilities[]` con vocabulario cerrado para routing. El workflow DSL solo permite `agent_profile_routing` por `task_type` con fallback; no hay rules engine ni scoring oculto. El usage (`tokens`, `cost`, `latencyMs`, `source`) viene del agente BYO en `usage` o `.agentboard/usage.json`, se normaliza en `run.output.usage` y se proyecta por `run.usage_reported` en metricas. AgentBoard no estima coste ni tokens; si hay moneda mixta, no agrega un total falso.
+42. Usage es una proyeccion declarativa, no telemetria paralela.
+    Los perfiles mantienen `capability` historico y `capabilities[]` como vocabulario descriptivo del perfil, no como rules engine de producto. La seleccion dinamica por routing queda retirada por #66; se usa perfil explicito del estado/run. El usage (`tokens`, `cost`, `latencyMs`, `source`) viene del agente BYO en `usage` o `.agentboard/usage.json`, se normaliza en `run.output.usage` y se proyecta por `run.usage_reported` en metricas. AgentBoard no estima coste ni tokens; si hay moneda mixta, no agrega un total falso.
 
 43. El dashboard es un agregado de control plane, no BI en el frontend.
     `/v1/projects/:id/dashboard` vive en application layer y entrega paneles ya preparados: metricas, conteos por estado, runs recientes, verify failures, outbox dead-letters y sync issues. La ruta es admin-only, project-scoped y reutiliza metricas/outbox/memory existentes. La UI estatica solo renderiza el agregado y se refresca via `/events/stream?project=...`; no calcula reglas de dominio ni consulta tablas indirectamente desde handlers.
 
-44. Verify self-reported es baseline; verify atestado es el modo auditable enterprise.
-    La topologia #28 se mantiene: git, agente y verify corren en el runner del cliente. Por defecto, `workflow.verify_passed/failed` se registra con `payload.trust='self_reported'`, `source` y `principal/reportedBy`; esto es suficiente para Team y deja claro el limite de auditoria. Para entornos regulados, el runner puede firmar el `RunVerificationResult` con HMAC-SHA256 (`verificationAttestation.keyId/secret` en `runner.yaml`) y el server solo marca `payload.trust='attested'` si valida la firma contra `AGENTBOARD_VERIFY_ATTESTATION_KEYS` (JSON `{ keyId: secret }`). Las policy gates pueden exigir `policy_gates.verify_trust: attested`; un verify verde self-reported no cuenta para esa policy. No hay re-ejecucion server-side ni traslado de secretos/git auth al control plane.
+44. Verify self-reported es baseline; verify atestado es evidencia auditable, no gate configurable v1.
+    La topologia #28 se mantiene: git, agente y verify corren en el runner del cliente. Por defecto, `workflow.verify_passed/failed` se registra con `payload.trust='self_reported'`, `source` y `principal/reportedBy`; esto es suficiente para Team y deja claro el limite de auditoria. Para entornos regulados, el runner puede firmar el `RunVerificationResult` con HMAC-SHA256 (`verificationAttestation.keyId/secret` en `runner.yaml`) y el server solo marca `payload.trust='attested'` si valida la firma contra `AGENTBOARD_VERIFY_ATTESTATION_KEYS` (JSON `{ keyId: secret }`). Phase 0 corta `policy_gates.verify_trust`: la atestacion queda como dato de auditoria en eventos/runs, pero las policy gates v1 solo componen `require_green_verify`, `require_human_approval` y `target_states`. No hay re-ejecucion server-side ni traslado de secretos/git auth al control plane.
 
-45. `technical-scope.json` es el contrato maquina de la salida tecnica de clarify.
-    `tech-spec.md` sigue siendo la narrativa humana y `acceptance.json` sigue siendo el contrato de verificacion; `technical-scope.json` (`schemaVersion: 1`) declara repos afectados, componentes repo/path, owners/reviewers, riesgos, zonas no-go, plan de verificacion referenciando acceptance ids e implementationNotes. Core lo valida dentro de `artifact.validate` cuando el workflow lo requiere. El runner puede usarlo como selector declarativo de repo solo despues de metadata de tarea, workflow_config y mapping de workflow, y `scopeGuard` (`warn`/`fail`) compara cambios contra componentes/no-go zones sin convertirse en rules engine generico. La UI solo proyecta el alcance ya adjuntado; no calcula producto ni sustituye revision humana.
+45. `acceptance.json` es el unico contrato maquina de clarify.
+    `tech-spec.md` sigue siendo la narrativa humana y `acceptance.json` (`schemaVersion: 2`) concentra el contrato verificable: criterios con `id`, `description`, `check` y, cuando aplica, `repo`/`cwd`/`scope`. Phase 0 corta `technical-scope.json` y `scopeGuard`: no hay artifact maquina paralelo para afectados, owners, no-go zones ni verification plan duplicado. La UI y el runner proyectan alcance desde los criterios de acceptance, no desde otro contrato. El concepto de no-go zones queda fuera de v1 hasta que haya una decision nueva y producto claro.
 
 46. Las aclaraciones abiertas tienen SLA declarativo y se escalan via comment mirror.
     `clarify_sla` vive en el estado del workflow (`warn_after`, `escalate_after`, `notify`) y no muta estado: solo proyecta antiguedad/owner esperado y emite `clarification.sla_breached`. La identidad de una pregunta abierta es el run que la abrio (`openedRunId`), no solo `threadId`, porque el mismo workflow puede abrir ciclos posteriores. El barrido se ejecuta en el scheduler/outbox-worker existente antes de comment mirror; crea un comentario `system` idempotente y reusa `comment_mirror_jobs`. No hay broker, scheduler ni job type nuevo.
 
 47. `acceptance.json` v2 expresa repo/cwd/scope; verify ejecuta solo el repo seleccionado.
-    Core acepta `schemaVersion: 1` por compatibilidad y promueve `schemaVersion: 2` para nuevos artifacts con `repo`, `cwd` relativo y `scope` opcionales por criterio. `VerificationCheck` propaga `repo`, `cwd`, `command` y `scope`. El runner/CLI validan repo keys y bloquean `cwd` que escape del repo; un criterio de un repo configurado pero no seleccionado falla claro y bloquea el verify. No se preparan worktrees extra aqui: la ejecucion real multi-repo queda para 012.
+    Core acepta `schemaVersion: 1` por compatibilidad y promueve `schemaVersion: 2` para nuevos artifacts con `repo`, `cwd` relativo y `scope` opcionales por criterio. `VerificationCheck` propaga `repo`, `cwd`, `command` y `scope`. El runner/CLI validan repo keys y bloquean `cwd` que escape del repo; un criterio de un repo configurado pero no seleccionado falla claro y bloquea el verify. Phase 0 conserva este contrato, pero con un unico repo seleccionable por run.
 
 48. `repo_context` es evidencia read-only local del runner para clarify.
-    El workflow puede activar `repo_context` en `workflow_config`; el runner inspecciona solo repos declarados en `runner.yaml` y renderiza arbol/root files acotados en `.agentboard/context.md`, junto con hashes por repo y un `repoContextHash` combinado en `.agentboard/run.json`, `runs.output.repo_context` y `runs.output.repo_context_hash`. No hay credenciales, paths persistentes ni clones en el server. Si `technical-scope.json` ya declara repos, filtra por esos repos; si no, `repo_context: true` usa los repos configurados con limites estrictos.
+    El workflow puede activar `repo_context` en `workflow_config`; el runner inspecciona el repo seleccionado en `runner.yaml` y renderiza arbol/root files acotados en `.agentboard/context.md`, junto con hashes del repo y un `repoContextHash` en `.agentboard/run.json`, `runs.output.repo_context` y `runs.output.repo_context_hash`. No hay credenciales, paths persistentes ni clones en el server.
 
 49. Los adapters separan normalizacion pura de orquestacion con side effects.
     Jira y GitHub PRs mantienen clientes HTTP, auth, dedupe de deliveries, transacciones y llamadas a `workItems`/`comments` en `index.ts`; la interpretacion de payloads vive en `src/normalizers.ts` por provider. Los normalizers producen snapshots/planes puros (issue/comment/status/PR/agent-branch) testeables sin runtime. No se introduce runtime nuevo, DB access desde adapters ni plumbing outbox adicional.
@@ -184,7 +184,112 @@ Este archivo local guarda decisiones vigentes para no reabrirlas.
     En localhost no se puede depender de webhooks publicos de Jira, asi que `syncProjectIntegration` debe tener paridad con `comment_created`: ademas de issues/estado, Jira sync lee comentarios paginados por issue, descarta ecos `[agentboard]`, deduplica por `externalCommentId` y los inserta via `comments.addExternal`. Esa insercion usa la misma policy que los webhooks (`maybeResumeClarificationFromComment`), por lo que una respuesta humana en Jira crea un run `pending` con `resume_from` cuando el ultimo run esta `waiting_on_human`. Sin este camino, el boton Sync puede parecer correcto pero no desbloquea clarify.
 
 60. Clarify no publica artifacts por fallback implicito.
-    La publicacion de artifacts debe ser una accion explicita del workflow (`documentation.publish`) y nunca un efecto colateral del fallback historico de `finishRunWorkItem`. Los runs `clarify` adjuntan `refined-spec.md`, `tech-spec.md`, `acceptance.json` y `technical-scope.json` como ContextDocs internos y espejan comentarios a Jira; Confluence queda para documentacion posterior/curada. El fallback implicito tampoco corre para finishes no `succeeded`, para evitar que un fallback `failed` publique artifacts que el propio workflow rechazo.
+    La publicacion de artifacts debe ser una accion explicita del workflow (`documentation.publish`) y nunca un efecto colateral del fallback historico de `finishRunWorkItem`. Los runs `clarify` adjuntan `refined-spec.md`, `tech-spec.md` y `acceptance.json` como ContextDocs internos y espejan comentarios a Jira; Confluence queda para documentacion posterior/curada. El fallback implicito tampoco corre para finishes no `succeeded`, para evitar que un fallback `failed` publique artifacts que el propio workflow rechazo.
+
+61. Los refactors de arquitectura exigen auditoria de consumidores antes de ejecutar.
+    Un roadmap/refactor no esta completo si enumera productores pero omite consumidores. Antes de cambiar contratos, rutas, artifacts de workflow, jobs/outbox, eventos SSE, integraciones, memoria, run evidence o read-models de project/task, hay que auditar con `rg`/lectura real todos los consumidores: server routes, `api-client`, CLI, runner, adapters, workers, tests y `/ui`. El plan debe decir como migra o corta cada consumidor. Si un consumidor se deja fuera por decision, esa decision debe quedar explicita y testeable.
+
+62. La UI de control plane es consumidor de contrato de primera clase.
+    Mientras exista `packages/server/public/app.js`, no es "static glue": es la app admin servida en `/ui` y consume setup, integrations/catalog/discover, dashboard, tasks, memory, outbox retry, SSE y config. Cualquier cambio de DTO/ruta/read-model que afecte esas superficies debe actualizarla o protegerla con tests. La direccion objetivo es reemplazar la UI estatica por una app React + TypeScript + Vite servida en el mismo `/ui`, consumiendo `@agentboard/api-client` y `@agentboard/contracts`; los archivos estaticos se borran solo tras paridad por pantallas.
+
+63. Delivered context, SSE y outbox retry son superficies cross-package.
+    Delivered context/run evidence es contrato auditable entre runner, server, `api-client`, CLI y UI. `/v1/events/stream` es contrato compartido de UI y CLI. Outbox issue retry no se "aparca" sin decidir si sobrevive como tooling interno o se corta de API/UI. Learning candidates queda decidido por #70; `technical-scope.json` queda cortado por #45.
+
+64. Las acciones genericas `artifact.verify` y `documentation.publish` salen del workflow DSL v1.
+    Verify sigue siendo core, pero entra por eventos explicitos de run/CLI atendido (`workflow.verify_passed/failed`) y por `policy_gates.require_green_verify`; repair, PR gating y auto-advance se apoyan en ese verify explicito, no en una accion configurable. La publicacion tambien sigue, pero solo por flujos curados/explicitos (ADR/decision publish APIs, `documentation_publish_jobs`, outbox y application effects); esto reemplaza la parte de #60 que hacia de `documentation.publish` una accion del workflow.
+
+65. El harness de evaluacion de semantic memory es tooling de desarrollo, no contrato de producto.
+    La indexacion, embeddings, retrieval y fallback lexical siguen siendo moat/product code en `core`; el helper de `recall@k` y su CLI viven bajo `scripts/` como utilidad manual/autonoma y no se exportan desde `@agentboard/core` ni desde APIs publicas.
+
+66. La seleccion de perfil por routing sale del DSL y de la superficie de producto v1.
+    Esta decision enmienda la #42: se retiran `agent_profile_routing`, `fallback_agent_profile` y cualquier inferencia por `task_type`/titulo desde workflow DSL, DTOs admin y `run.created`. El control BYO-agent se mantiene via `on_enter.agent_profile`, seleccion explicita por run (`agent_profile`/`agentProfileKey`) y recetas locales de `agentExecutors`; las `capabilities[]` siguen existiendo como vocabulario/perfil, no como rules engine de producto.
+
+67. El coste se conserva por run y sale del dashboard agregado de producto.
+    `RunUsage.cost`, `RunUsageCostSchema`, el parseo de `finishRun`, `.agentboard/usage.json`, `api-client` y las pruebas de run usage siguen siendo el dato bruto auditable. Lo que se corta del producto es la proyeccion agregada del dashboard (`ProjectUsageMetrics` / `ProjectUsageByAgentProfile` y la UI `/ui`): no se expone `cost` ni `mixedCurrency`, porque antes de PMF inducian KPIs financieros falsos al mezclar monedas o resumir costes sin contexto contable.
+
+68. Phase 0 corta la jerarquía CMS de Confluence a un solo `publish.parentId` opcional.
+    Esta decision enmienda #24, #60 y #64. Se elimina la jerarquia fija `publish.parents.{operatingModel,businessDocs,runbooks,engineering,decisions}` del contrato de integracion y se reemplaza por `publish.parentId` opcional. Los flujos curados que siguen vivos (ADR/design-decision publish y `documentation_publish_jobs` para artifacts retenidos) usan ese unico parent cuando existe; si no existe, publican en la raiz/top-level del space. Se preserva el path one-way de read/index sync de Confluence (`spaces`, `labels`, `decisionSync`, docs upsert, design-decision sync y catalog `spaces/pages`). El catalog `pages` sigue existiendo para seleccionar ese parent unico. La publicacion sigue fuera del workflow DSL generico: solo vive en APIs/jobs/application flows explicitos.
+
+69. Phase 0 corta la orquestacion multi-repo del runner a un solo repo configurado.
+    Esta decision sustituye la parte operativa multi-repo de #38 y aterriza #47/#48 en el slice actual. `runner.yaml` vuelve a `repo`, `worktrees` y `git` top-level; se retiran `repos[]`, `defaultRepo`, ownership por workflow, `workflow.repo`, seleccion por metadata de task, `workflow_config` y cualquier seleccion de repo desde artifacts. `executeRun` siempre usa el repo configurado con key estable `default`, pero sigue registrando `selected_repo`/metadata del run para auditoria y para que `verify` sepa cual fue el repo seleccionado. `acceptance.json` v2 mantiene `repo`, `cwd` y `scope` por criterio, y verify sigue fallando claro cuando un criterio nombra un repo distinto del seleccionado. `repo_context` sigue siendo evidencia read-only local del runner, pero solo del repo seleccionado.
+
+70. Phase 0 corta learning candidates del producto y del contrato publico.
+    No se esconden detras de feature flags ni config temporal. Se eliminan el comando CLI `learn`, los DTOs/schemas exportados, los metodos de `api-client`, las rutas `/v1/projects/:id/learning-candidates...`, los permisos RBAC, la logica core asociada y la pantalla/editor de `/ui`. La memoria semantica y el read/index de documentacion siguen siendo moat-aligned; capturar feedback como candidato de aprendizaje solo vuelve con una decision nueva y una superficie de producto deliberada.
+
+71. Publicar una decision devuelve la decision, no refs internas de outbox.
+    `POST /v1/projects/:id/design-decisions/:key/publish`, `publishProjectDesignDecision` y `publishDesignDecision` encolan la publicacion curada en Confluence, pero el contrato de respuesta es la `DesignDecision` actualizada. `integration` y `publishJobs` son plumbing interno del worker/outbox y no forman parte del contrato publico.
+
+72. Los adapters no planifican publicacion generica de artifacts.
+    Tras cortar `documentation.publish` del workflow DSL, tambien se elimina `planPublication`, la capability generica `artifacts` y el helper `enqueueArtifactPublishJobs`. La unica publicacion de documentacion que queda en v1 es explicita y curada desde casos de uso de aplicacion (por ejemplo publicar ADR/design decisions), que encolan directamente `documentation_publish_jobs`; los adapters de documentacion solo ejecutan `publishJob` sobre jobs ya decididos.
+
+73. GitHub PRs es single-repository por integracion en Phase 0.
+    La configuracion vigente usa `github_prs.config.repository` top-level con `stateMap`, `defaultBranch`, `title`, `url` y `description` top-level. Se corta `config.repositories[]`, incluyendo discovery, setup UI, webhook resolution y PR planning multi-repo. Un webhook de un repo distinto al configurado se ignora como `no_project`; si vuelve la necesidad multi-repo, exige una decision nueva alineada con la estrategia post-beachhead.
+
+74. Adoption metrics sale de la superficie publica v1.
+    Se conserva el dato bruto `source` en eventos de claim/verify para auditoria y analisis futuro, pero se eliminan `ProjectAdoption`, `GET /v1/projects/:id/adoption`, el permiso RBAC `projects:adoption:read`, el metodo de `api-client` y la proyeccion core dedicada. Antes de PMF, adoption como metrica agregada induce producto extra y no ayuda al loop principal; si vuelve, debe hacerlo como una superficie deliberada de reporting.
+
+75. El read-model publico de workflow usa camelCase; el DSL YAML usa snake_case.
+    `on_enter`, `on_run_finished`, `claim_to` y nombres snake_case similares pertenecen al DSL YAML y a `WorkflowDslSchema`. Las respuestas publicas (`ProjectSummary`, templates y api-client) exponen el workflow normalizado con `onEnter`, `onRunFinished` y `claimTo`; no se mantienen aliases snake_case en DTOs de lectura.
+
+76. Los wrappers de aplicacion sin politica no son frontera valida.
+    Una capa bajo `core/application` solo se conserva si agrega politica, transaccion, orquestacion, efectos o un contrato de caso de uso. Los wrappers que solo renombran funciones y reordenan argumentos aumentan superficie sin aportar arquitectura. `agentProfileManagement` se elimina: las rutas HTTP llaman directamente a `listAgentProfiles`, `createAgentProfile` y `updateAgentProfile`, que ya son el caso de uso canonico para perfiles BYO-agent.
+
+77. El barrel publico de core no exporta helpers internos de jobs.
+    `@agentboard/core` puede exportar casos de uso, tipos de dominio y primitivas operativas deliberadas, pero no helpers de aplicacion que solo existen para que otro caso de uso coordine outbox interno. `enqueuePrOpenJobs` queda como detalle de `runUseCases`/`pullRequestOutbox`; los consumidores publicos deben usar las superficies de run/worker o los job primitives canonicos, no encolar planes de PR saltandose el caso de uso.
+
+78. Las migraciones vigentes nacen project-native.
+    Como no hay produccion ni contrato de compatibilidad, el baseline SQL no crea `boards` ni columnas `board_id` para borrarlas despues. `001_init.sql` crea organizaciones, projects, `project_workflow`, tasks, eventos, runs, integraciones y cascadas ya en el modelo vigente. Las migraciones transicionales board-to-project se eliminan; cualquier base local antigua debe recrearse desde cero en vez de arrastrar compatibilidad historica.
+
+79. Los tipos de DB salen por `@agentboard/core/infra`, no por el barrel publico.
+    `Db` es un alias de infraestructura (`pg.Pool | pg.PoolClient`) y no forma parte del contrato de dominio/aplicacion de `@agentboard/core`. Los consumidores que construyen runtimes con conexiones Postgres lo importan desde `@agentboard/core/infra`; el barrel raiz no expone tipos `pg`.
+
+80. Los runtimes no nombran `board` para mapeos Jira.
+    Jira tiene projects y issues; AgentBoard ya no tiene boards. El runtime de webhooks usa `jiraProjectMappings`, `JiraProjectMapping` y `resolveJiraProjectMappings`; no se mantienen aliases `jiraBoardMappings` ni nombres `JiraProjectBoardMapping`.
+
+81. Las primitivas de tablas de jobs salen por `@agentboard/core/infra`.
+    `claim*Jobs`, `enqueue*Job` y `mark*Job*` para comment mirror, PR open, transiciones externas y publication jobs son operativa de worker/infra. El barrel raiz de `@agentboard/core` conserva casos de uso y tipos compartidos, pero no expone primitivas ejecutables para manipular tablas retryable directamente; los composition roots y tests de infraestructura usan `@agentboard/core/infra`.
+
+82. Escribir eventos es infraestructura; leerlos puede ser API publica.
+    `appendEvent` sale del barrel raiz de `@agentboard/core` y se expone solo por `@agentboard/core/infra`, porque insertar eventos desde workers/effects es una primitiva operativa que puede saltarse casos de uso. `listEvents` permanece en el barrel raiz mientras exista la ruta publica/SSE de eventos, ya que leer el stream es contrato de producto y no una capacidad para mutar el log.
+
+83. Los helpers crudos de documentacion no salen por el barrel publico.
+    El contrato publico de documentacion de `@agentboard/core` son `searchProjectDocumentation` y `getProjectDocumentationDocument`. Los helpers directos de tabla (`upsertDocumentationDocument`, `searchDocumentation`, `getDocumentationDocument*`, `markMissingDocumentationDeleted`, `updateDocumentationSyncState`) quedan en `@agentboard/core/infra` para runtimes, workers y seeds de tests; asi los consumidores no se saltan accidentalmente los casos de uso de aplicacion.
+
+84. Las escrituras de sync issues de documentacion son runtime infra.
+    La superficie publica para ver problemas de memoria/documentacion es `listProjectMemorySyncIssues`. Los helpers directos sobre `documentation_sync_issues` (`recordDocumentationSyncIssue`, `resolveDocumentationSyncIssue`, `resolveStaleDocumentationSyncIssues` y la query cruda `listDocumentationSyncIssues`) no salen por el barrel raiz; quedan en `@agentboard/core/infra` para adapters y tests de runtime.
+
+85. Comentarios, contexto adjunto y snapshots crudos son persistencia infra.
+    El barrel raiz expone los casos de uso de tarea/run (`listTaskComments`, `addTaskCommentAndQueueMirrors`, `getTaskContextDocs`, `attachTaskContextDoc`, `recordRunDeliveredContextWork`, `getProjectRunEvidence`). Los helpers directos de tablas (`addComment`, `listComments`, `attachContext`, `getContext`, `createRunContextEvidenceSnapshot`, `getRunContextEvidenceSnapshot`, `listRunContextEvidenceSnapshots`, `recordRunDeliveredContext`) quedan en `@agentboard/core/infra` para tests y plumbing interno.
+
+86. Las primitivas crudas de runs no son API publica.
+    El barrel raiz conserva los casos de uso de run (`listRunItems`, `getRunById`, `getRunWorkItem`, `startRunWork`, `finishRunWorkItem`, `recordRunDeliveredContextWork`) y no exporta operaciones directas de tabla/estado (`createRun`, `createPendingRun`, `getRun`, `getRunProjectScope`, `listRuns`, `startRun`, `finishRun`). Esas primitivas quedan en `@agentboard/core/infra` para auth interno, tests y plumbing controlado.
+
+87. Las operaciones crudas de tasks salen del barrel raiz.
+    El contrato publico de tareas en `@agentboard/core` son los casos de uso de `taskOperations` (`createProjectTask`, `listProjectTaskItems`, `getTaskDetail`, `moveTaskInProject`, `checkTaskChecklistItem`, claims/releases/completion work, comentarios/contexto y creacion de runs). Las funciones directas de `tasks.ts` quedan en `@agentboard/core/infra`; el root conserva los tipos de tarea necesarios para adapters y DTOs, pero no permite saltarse los casos de uso desde consumidores externos.
+
+88. Action-run log y cache de evidence son persistencia infra.
+    `recordWorkflowActionRun`, `listWorkflowActionRuns`, `getContextEvidenceCache` y `setContextEvidenceCache` no son casos de uso publicos. Son tablas auxiliares que soportan motores de workflow/contexto y tests; salen del barrel raiz y quedan bajo `@agentboard/core/infra`.
+
+89. Las operaciones crudas de design decisions salen del barrel raiz.
+    El root conserva `DECISION_STATUSES` y `DECISION_TYPES` como vocabulario compartido y expone gestion/publicacion mediante casos de uso (`createProjectDesignDecision`, `listProjectDesignDecisions`, `publishDesignDecision`). Las funciones directas de `designDecisions.ts`, incluyendo sync desde Confluence y setters de publish key, quedan bajo `@agentboard/core/infra`.
+
+90. Credenciales y listado enabled de integraciones son runtime infra.
+    `getProjectIntegrationCredentials` y `listEnabledProjectIntegrationsByProvider` exponen material operativo para adapters/workers. Las rutas publicas usan casos de uso de integraciones/proyectos; estos helpers salen del barrel raiz y quedan bajo `@agentboard/core/infra`.
+
+91. La mutacion cruda de proyectos/integraciones no sale del barrel raiz.
+    El root conserva lectura/provisioning de producto (`getProject`, `listProjects`, `listProjectTemplates`, `createProjectWithIntegrations`, `deleteProject`) y las rutas de integraciones usan `projectIntegrationManagement`. Las funciones directas de seed/mutacion (`createProject`, `createProjectIntegration`, `listProjectIntegrations`, `updateProjectIntegration`, `getDefaultOrganization`, `getProjectTemplate`) quedan bajo `@agentboard/core/infra`.
+
+92. Semantic memory sigue siendo producto, pero sus primitivas directas son infra.
+    La superficie de producto es recuperar contexto/documentacion mediante casos de uso (`gatherContextEvidence`, `searchProjectDocumentation`, memoria de proyecto). Las funciones directas de chunking/indexado/jobs/busqueda vectorial de `semanticMemory.ts` exponen DB + embedding provider + job loop; quedan bajo `@agentboard/core/infra` para workers, motores internos y tests.
+
+93. Encolar mirrors directamente no es API publica.
+    `addTaskCommentAndQueueMirrors` es el caso de uso publico para comentar y planificar mirrors de forma consistente. `enqueueCommentMirrorJobsForComment` permite saltarse esa politica y tocar outbox directamente; queda bajo `@agentboard/core/infra` para motores internos y tests.
+
+94. Factories concretos de embeddings son infraestructura.
+    El root puede exponer el port type `EmbeddingProvider`, pero `createEmbeddingProviderFromEnv`, `createOpenAICompatibleEmbeddingProvider`, `EmbeddingProviderError` y la config concreta OpenAI-compatible pertenecen a wiring/runtime. Esos exports quedan en `@agentboard/core/infra`.
+
+95. Helpers DB-coupled de policy y run usage no salen del root.
+    El root expone tipos puros de policy gates desde `domain/policyGates`; el helper `evaluatePolicyGates` consulta eventos y queda en `@agentboard/core/infra`. `normalizeRunUsage`/`outputWithNormalizedUsage` son parsing interno de persistencia de runs y tambien quedan bajo `infra`.
 
 ## Deuda Activa
 

@@ -110,8 +110,7 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
             'Include a recommended answer in the question comment.',
             'Explain in the audit artifact why the answer was not inferable and why it blocks progress.',
           ],
-          output_artifacts: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
-          technical_scope_artifact: 'technical-scope.json',
+          output_artifacts: ['tech-spec.md', 'acceptance.json'],
           output_artifact: 'tech-spec.md',
           output_contract: [
             'implementation plan',
@@ -130,7 +129,7 @@ const SOFTWARE_TEAM_TEMPLATE_CONFIG: WorkflowConfig = {
         actions: [
           {
             type: 'artifact.validate',
-            required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
+            required: ['tech-spec.md', 'acceptance.json'],
             acceptance: ['acceptance.json'],
           },
         ],

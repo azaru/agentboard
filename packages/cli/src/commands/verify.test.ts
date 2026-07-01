@@ -13,7 +13,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('node:child_process', () => ({ execFile: mocks.execFile }));
 vi.mock('node:fs', () => ({ readFileSync: mocks.readFileSync }));
-vi.mock('@agentboard/runner/config', () => ({ loadConfig: mocks.loadConfig }));
+vi.mock('@agentboard/runner/config', () => ({
+  DEFAULT_RUNNER_REPO_KEY: 'default',
+  loadConfig: mocks.loadConfig,
+}));
 vi.mock('@agentboard/runner/verify', () => ({
   runVerification: mocks.runVerification,
   signVerificationResult: mocks.signVerificationResult,
@@ -59,7 +62,6 @@ describe('verify command', () => {
     expect(process.exitCode).toBe(VERIFICATION_FAILED_EXIT_CODE);
     expect(mocks.runVerification).toHaveBeenCalledWith(expect.objectContaining({
       selectedRepoKey: 'default',
-      repos: [{ key: 'default' }],
     }));
     expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({
       branch: 'agentboard/T-1-1234abcd',
@@ -102,13 +104,7 @@ describe('verify command', () => {
   });
 
   it('passes the selected repo from run metadata to attended verification', async () => {
-    mocks.loadConfig.mockReturnValue({
-      ...runnerConfig(),
-      repos: [
-        { key: 'api', path: '/repo/api', worktrees: '/tmp/wt/api', workflows: [], git: runnerConfig().git },
-        { key: 'web', path: '/repo/web', worktrees: '/tmp/wt/web', workflows: [], git: runnerConfig().git },
-      ],
-    });
+    mocks.loadConfig.mockReturnValue(runnerConfig());
     mocks.readFileSync.mockReturnValue(JSON.stringify({ selected_repo: { key: 'web' } }));
     mocks.runVerification.mockResolvedValue({
       passed: true,
@@ -126,7 +122,6 @@ describe('verify command', () => {
 
     expect(mocks.runVerification).toHaveBeenCalledWith(expect.objectContaining({
       selectedRepoKey: 'web',
-      repos: [{ key: 'api' }, { key: 'web' }],
     }));
   });
 

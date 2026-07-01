@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  enqueueCommentMirrorJobsForComment,
-  type CapabilityAdapter,
+  type CommentMirrorPlanner,
   type Comment,
-  type Db,
   type Task,
 } from './index.js';
+import {
+  enqueueCommentMirrorJobsForComment,
+} from './infra.js';
+import type { Db } from './types.js';
 
 describe('comment mirror application helpers', () => {
   it('queues mirror jobs only for adapters that accept the comment', async () => {
@@ -70,30 +72,14 @@ describe('comment mirror application helpers', () => {
       externalId: null,
       createdAt: now,
     };
-    const adapters: CapabilityAdapter[] = [
+    const planners: CommentMirrorPlanner[] = [
       {
         provider: 'jira',
-        displayName: 'Jira',
-        kind: 'work_items',
-        supportsProjectIntegration: true,
-        capabilities: {
-          comments: {
-            canMirror: () => true,
-            mirror: async () => {},
-          },
-        },
+        canMirror: () => true,
       },
       {
         provider: 'github_prs',
-        displayName: 'GitHub PRs',
-        kind: 'source_control',
-        supportsProjectIntegration: true,
-        capabilities: {
-          comments: {
-            canMirror: () => false,
-            mirror: async () => {},
-          },
-        },
+        canMirror: () => false,
       },
     ];
 
@@ -102,7 +88,7 @@ describe('comment mirror application helpers', () => {
       comment,
       author: comment.author,
       body: comment.body,
-      commentAdapters: adapters,
+      commentPlanners: planners,
     });
 
     expect(jobs.map(job => job.provider)).toEqual(['jira']);

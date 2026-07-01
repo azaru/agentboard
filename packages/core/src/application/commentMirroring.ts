@@ -1,8 +1,5 @@
 import type pg from 'pg';
 import type {
-  CapabilityAdapter,
-} from '../adapters.js';
-import type {
   Comment,
   CommentMirrorJob,
   Db,
@@ -12,14 +9,19 @@ import { addComment } from '../comments.js';
 import { withTransaction } from '../db.js';
 import { NotFoundError } from '../errors.js';
 import { enqueueCommentMirrorJob } from '../commentMirrorJobs.js';
-import { getProjectTask, type ProjectTaskRef } from '../tasks.js';
+import { getProjectTask, type ProjectTaskRef } from './taskUseCases.js';
 
 export interface CommentMirrorPlanInput {
   task: Task;
   comment: Comment;
   author: string;
   body: string;
-  commentAdapters: CapabilityAdapter[];
+  commentPlanners: CommentMirrorPlanner[];
+}
+
+export interface CommentMirrorPlanner {
+  provider: string;
+  canMirror(input: { task: Task; author: string }): Promise<boolean> | boolean;
 }
 
 export interface AddTaskCommentResult {
@@ -33,11 +35,10 @@ export async function enqueueCommentMirrorJobsForComment(
   input: CommentMirrorPlanInput
 ): Promise<CommentMirrorJob[]> {
   const jobs: CommentMirrorJob[] = [];
-  for (const adapter of input.commentAdapters) {
-    const comments = adapter.capabilities.comments;
-    if (!comments || !(await comments.canMirror({ task: input.task, author: input.author }))) continue;
+  for (const planner of input.commentPlanners) {
+    if (!(await planner.canMirror({ task: input.task, author: input.author }))) continue;
     jobs.push(await enqueueCommentMirrorJob(db, {
-      provider: adapter.provider,
+      provider: planner.provider,
       taskId: input.task.id,
       commentId: input.comment.id,
       author: input.author,
@@ -53,7 +54,7 @@ async function addTaskCommentInTransaction(
     author: string;
     body: string;
     externalId?: string;
-    commentAdapters: CapabilityAdapter[];
+    commentPlanners: CommentMirrorPlanner[];
   }
 ): Promise<AddTaskCommentResult> {
   const task = await getProjectTask(tx, input);
@@ -71,7 +72,7 @@ async function addTaskCommentInTransaction(
     comment,
     author: input.author,
     body: input.body,
-    commentAdapters: input.commentAdapters,
+    commentPlanners: input.commentPlanners,
   });
   return { comment, task, mirrorJobs };
 }
@@ -82,7 +83,7 @@ export async function addTaskCommentAndQueueMirrors(
     author: string;
     body: string;
     externalId?: string;
-    commentAdapters: CapabilityAdapter[];
+    commentPlanners: CommentMirrorPlanner[];
   }
 ): Promise<AddTaskCommentResult> {
   if ('totalCount' in db) {

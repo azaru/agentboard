@@ -3,9 +3,14 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { Command } from 'commander';
-import { loadConfig, type RunnerConfig, type WorkflowConfig } from '@agentboard/runner/config';
+import {
+  DEFAULT_RUNNER_REPO_KEY,
+  loadConfig,
+  type RunnerConfig,
+  type WorkflowConfig,
+} from '@agentboard/runner/config';
 import { runVerification, signVerificationResult } from '@agentboard/runner/verify';
-import type { RunVerificationResult } from '@agentboard/api-client';
+import type { RunVerificationResult } from '@agentboard/contracts';
 import {
   apiClient,
   CliError,
@@ -34,7 +39,7 @@ export function registerVerify(program: Command, getConfig: () => Config): void 
         const { name, workflow } = selectWorkflow(runnerConfig, opts.workflow);
         const project = requireProject(config);
         const branch = await requireReportableAgentboardBranch(process.cwd(), key);
-        const selectedRepoKey = readSelectedRepoKey(process.cwd()) ?? selectedRepoKeyForWorkflow(runnerConfig, name, workflow);
+        const selectedRepoKey = readSelectedRepoKey(process.cwd()) ?? DEFAULT_RUNNER_REPO_KEY;
         const verification = await runVerification({
           verifyCommand: workflow.verifyCommand,
           verifyTimeoutMs: (
@@ -54,7 +59,6 @@ export function registerVerify(program: Command, getConfig: () => Config): void 
           },
           contextDir: join(process.cwd(), '.agentboard', 'context'),
           selectedRepoKey,
-          repos: runnerConfig.repos?.map(repo => ({ key: repo.key })) ?? (selectedRepoKey ? [{ key: selectedRepoKey }] : undefined),
         });
 
         if (verification === undefined) {
@@ -91,13 +95,6 @@ function readSelectedRepoKey(cwd: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function selectedRepoKeyForWorkflow(config: RunnerConfig, workflowName: string, workflow: WorkflowConfig): string | undefined {
-  return workflow.repo ??
-    config.repos?.find(repo => repo.workflows.includes(workflowName))?.key ??
-    config.defaultRepo ??
-    (config.repos ? undefined : 'default');
 }
 
 async function currentGitBranch(cwd: string): Promise<string | undefined> {

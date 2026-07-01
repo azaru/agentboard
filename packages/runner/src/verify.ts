@@ -1,8 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { parseAcceptance } from '@agentboard/core';
-import type { RunVerificationResult, VerificationCheck } from '@agentboard/api-client';
+import {
+  parseAcceptance,
+  type AcceptanceCriterion,
+  type RunVerificationResult,
+  type VerificationCheck,
+} from '@agentboard/contracts';
 
 import type { CommandResult } from './executor.js';
 import { runCommand } from './executor.js';
@@ -16,23 +20,8 @@ export interface RunVerificationInput {
   cwd: string;
   env: Record<string, string>;
   contextDir: string;
-  selectedRepoKey?: string;
-  repos?: Array<{ key: string }>;
+  selectedRepoKey: string;
   signal?: AbortSignal;
-}
-
-interface AcceptanceCriterion {
-  id?: string;
-  description: string;
-  repo?: string;
-  cwd?: string;
-  scope?: string;
-  check: {
-    type: string;
-    command?: string;
-    name?: string;
-    instructions?: string;
-  };
 }
 
 export function buildVerificationResult(
@@ -67,14 +56,20 @@ export function readAcceptanceCriteria(contextDir: string): AcceptanceCriterion[
   }
 }
 
-function criterionRepo(criterion: AcceptanceCriterion, selectedRepoKey?: string): string | undefined {
-  return criterion.repo ?? selectedRepoKey;
+function criterionRepo(criterion: AcceptanceCriterion, selectedRepoKey: string): string {
+  return ('repo' in criterion ? criterion.repo : undefined) ?? selectedRepoKey;
 }
 
-function knownRepoKeys(input: RunVerificationInput): Set<string> {
-  const keys = new Set((input.repos ?? []).map(repo => repo.key));
-  if (input.selectedRepoKey) keys.add(input.selectedRepoKey);
-  return keys;
+function criterionCwd(criterion: AcceptanceCriterion): string | undefined {
+  return 'cwd' in criterion ? criterion.cwd : undefined;
+}
+
+function criterionScope(criterion: AcceptanceCriterion): string | undefined {
+  return 'scope' in criterion ? criterion.scope : undefined;
+}
+
+function criterionCommand(criterion: AcceptanceCriterion): string | undefined {
+  return criterion.check.type === 'command' ? criterion.check.command : undefined;
 }
 
 function resolveCriterionCwd(baseCwd: string, criterionCwd: string | undefined): string {
@@ -92,10 +87,10 @@ function resolveCriterionCwd(baseCwd: string, criterionCwd: string | undefined):
 
 function checkContext(criterion: AcceptanceCriterion, input: RunVerificationInput): Pick<VerificationCheck, 'repo' | 'cwd' | 'command' | 'scope'> {
   return {
-    ...(criterionRepo(criterion, input.selectedRepoKey) ? { repo: criterionRepo(criterion, input.selectedRepoKey) } : {}),
-    cwd: criterion.cwd ?? '.',
-    ...(criterion.check.command ? { command: criterion.check.command } : {}),
-    ...(criterion.scope ? { scope: criterion.scope } : {}),
+    repo: criterionRepo(criterion, input.selectedRepoKey),
+    cwd: criterionCwd(criterion) ?? '.',
+    ...(criterionCommand(criterion) ? { command: criterionCommand(criterion) } : {}),
+    ...(criterionScope(criterion) ? { scope: criterionScope(criterion) } : {}),
   };
 }
 
@@ -151,23 +146,10 @@ export async function runVerification(
   }
 
   const checks: VerificationCheck[] = [];
-  const repoKeys = knownRepoKeys(input);
   for (const criterion of criteria) {
     const repo = criterionRepo(criterion, input.selectedRepoKey);
     const context = checkContext(criterion, input);
-    if (repo && repoKeys.size > 0 && !repoKeys.has(repo)) {
-      checks.push({
-        id: criterion.id,
-        name: criterion.description,
-        passed: false,
-        status: 'failed',
-        type: criterion.check.type as VerificationCheck['type'],
-        ...context,
-        details: `Repo '${repo}' is not configured for verification`,
-      });
-      continue;
-    }
-    if (repo && input.selectedRepoKey && repo !== input.selectedRepoKey) {
+    if (repo !== input.selectedRepoKey) {
       checks.push({
         id: criterion.id,
         name: criterion.description,
@@ -181,9 +163,9 @@ export async function runVerification(
     }
 
     if (criterion.check.type === 'command') {
-      let criterionCwd: string;
+      let resolvedCriterionCwd: string;
       try {
-        criterionCwd = resolveCriterionCwd(input.cwd, criterion.cwd);
+        resolvedCriterionCwd = resolveCriterionCwd(input.cwd, criterionCwd(criterion));
       } catch (error: unknown) {
         checks.push({
           id: criterion.id,
@@ -198,7 +180,7 @@ export async function runVerification(
       }
       const criterionResult = await runCommand({
         command: criterion.check.command ?? '',
-        cwd: criterionCwd,
+        cwd: resolvedCriterionCwd,
         env: input.env,
         timeoutMs: input.verifyTimeoutMs,
         graceMs: input.graceMs,

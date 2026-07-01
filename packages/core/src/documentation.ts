@@ -9,7 +9,12 @@ import { NotFoundError, ValidationError } from './errors.js';
 import { appendEvent } from './events.js';
 import { createEmbeddingProviderFromEnv, type EmbeddingProvider } from './embeddingProvider.js';
 import { withTransaction } from './db.js';
-import { MAX_OUTBOX_ATTEMPTS, OUTBOX_STALE_RUNNING_INTERVAL } from './outboxIssues.js';
+import {
+  claimRetryableJobs,
+  enqueueRetryableJob,
+  markRetryableJobFailed,
+  markRetryableJobSucceeded,
+} from './retryableJobs.js';
 import {
   enqueueSemanticMemoryIndexJob,
   searchDocumentationSemantically,
@@ -367,29 +372,40 @@ export async function enqueueDocumentationPublishJob(
   db: Db,
   input: DocumentationPublishJobInput
 ): Promise<DocumentationPublishJob> {
-  const res = await db.query<DocumentationPublishJobRow>(
-    `INSERT INTO documentation_publish_jobs (
-       project_id, integration_id, run_id, task_id, artifact_name, artifact_content,
-       artifact_mime_type, publish_key, title, space_key, parent_id, labels
-     )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-     RETURNING *`,
-    [
-      input.projectId,
-      input.integrationId,
-      input.runId ?? null,
-      input.taskId ?? null,
-      input.artifactName,
-      input.artifactContent,
-      input.artifactMimeType ?? null,
-      input.publishKey,
-      input.title,
-      input.spaceKey,
-      input.parentId ?? null,
-      JSON.stringify(input.labels ?? []),
-    ]
-  );
-  const job = rowToPublishJob(res.rows[0]!);
+  const job = rowToPublishJob(await enqueueRetryableJob<DocumentationPublishJobRow>(
+    db,
+    {
+      table: 'documentation_publish_jobs',
+      columns: [
+        'project_id',
+        'integration_id',
+        'run_id',
+        'task_id',
+        'artifact_name',
+        'artifact_content',
+        'artifact_mime_type',
+        'publish_key',
+        'title',
+        'space_key',
+        'parent_id',
+        'labels',
+      ],
+      values: [
+        input.projectId,
+        input.integrationId,
+        input.runId ?? null,
+        input.taskId ?? null,
+        input.artifactName,
+        input.artifactContent,
+        input.artifactMimeType ?? null,
+        input.publishKey,
+        input.title,
+        input.spaceKey,
+        input.parentId ?? null,
+        JSON.stringify(input.labels ?? []),
+      ],
+    }
+  ));
   await appendEvent(db, {
     type: 'documentation.publish_queued',
     taskId: input.taskId ?? undefined,
@@ -410,30 +426,13 @@ export async function claimDocumentationPublishJobs(
   integrationId: string,
   limit = 10
 ): Promise<DocumentationPublishJob[]> {
-  const res = await db.query<DocumentationPublishJobRow>(
-    `WITH selected AS (
-       SELECT id
-       FROM documentation_publish_jobs
-       WHERE integration_id = $1
-         AND attempts < ${MAX_OUTBOX_ATTEMPTS}
-         AND (
-           (status in ('pending', 'failed') AND next_attempt_at <= now())
-           OR (status = 'running' AND updated_at < now() - interval '${OUTBOX_STALE_RUNNING_INTERVAL}')
-         )
-       ORDER BY created_at
-       FOR UPDATE SKIP LOCKED
-       LIMIT $2
-     )
-     UPDATE documentation_publish_jobs j
-     SET status = 'running',
-         attempts = attempts + 1,
-         updated_at = now()
-     FROM selected
-     WHERE j.id = selected.id
-     RETURNING j.*`,
-    [integrationId, limit]
-  );
-  return res.rows.map(rowToPublishJob);
+  const rows = await claimRetryableJobs<DocumentationPublishJobRow>(db, {
+    table: 'documentation_publish_jobs',
+    whereSql: 'integration_id = $1',
+    params: [integrationId],
+    limit,
+  });
+  return rows.map(rowToPublishJob);
 }
 
 export async function markDocumentationPublishJobSucceeded(
@@ -441,15 +440,12 @@ export async function markDocumentationPublishJobSucceeded(
   jobId: string,
   confluencePageId: string
 ): Promise<void> {
-  await db.query(
-    `UPDATE documentation_publish_jobs
-     SET status = 'succeeded',
-         confluence_page_id = $2,
-         last_error = NULL,
-         updated_at = now()
-     WHERE id = $1`,
-    [jobId, confluencePageId]
-  );
+  await markRetryableJobSucceeded(db, {
+    table: 'documentation_publish_jobs',
+    jobId,
+    extraSetSql: 'confluence_page_id = $2',
+    params: [confluencePageId],
+  });
 }
 
 export async function markDocumentationPublishJobFailed(
@@ -457,13 +453,5 @@ export async function markDocumentationPublishJobFailed(
   jobId: string,
   error: string
 ): Promise<void> {
-  await db.query(
-    `UPDATE documentation_publish_jobs
-     SET status = 'failed',
-         last_error = $2,
-         next_attempt_at = now() + interval '5 minutes',
-         updated_at = now()
-     WHERE id = $1`,
-    [jobId, error]
-  );
+  await markRetryableJobFailed(db, 'documentation_publish_jobs', jobId, error);
 }

@@ -37,30 +37,23 @@ function stringArray(value: unknown): string[] {
 
 function publishConfig(integration: EnabledProjectIntegration): {
   spaceKey: string;
-  decisionsParentId: string;
+  parentId?: string;
   labels: string[];
 } {
   const config = asRecord(integration.config);
   const publish = asRecord(config['publish']);
-  const parents = asRecord(publish['parents']);
   const spaceKey = typeof publish['spaceKey'] === 'string' && publish['spaceKey'].trim()
     ? publish['spaceKey'].trim()
     : undefined;
   if (!spaceKey) {
     throw new ValidationError('Confluence publish spaceKey is required', ['Confluence publish spaceKey is required']);
   }
-  const decisionsParentId = typeof parents['decisions'] === 'string' && parents['decisions'].trim()
-    ? parents['decisions'].trim()
+  const parentId = typeof publish['parentId'] === 'string' && publish['parentId'].trim()
+    ? publish['parentId'].trim()
     : undefined;
-  if (!decisionsParentId) {
-    throw new ValidationError(
-      'Confluence publish.parents.decisions is required',
-      ['Confluence publish.parents.decisions is required']
-    );
-  }
   return {
     spaceKey,
-    decisionsParentId,
+    parentId,
     labels: stringArray(publish['labels']),
   };
 }
@@ -141,11 +134,7 @@ export async function publishDesignDecision(
   projectId: string,
   key: string,
   actor: string,
-): Promise<{
-  decision: DesignDecision;
-  integration: EnabledProjectIntegration;
-  publishJobs: Array<{ provider: string; integrationId: string }>;
-}> {
+): Promise<DesignDecision> {
   const publish = async (tx: pg.PoolClient) => {
     const decision = await getDesignDecision(tx, projectId, key);
     if (!decision) {
@@ -170,7 +159,7 @@ export async function publishDesignDecision(
       publishKey,
       title: `ADR - ${decision.key} - ${decision.title}`,
       spaceKey: indexDoc?.spaceKey ?? config.spaceKey,
-      parentId: config.decisionsParentId,
+      parentId: config.parentId,
       labels: [...new Set(['agentboard', 'current', 'adr', ...config.labels, ...decision.areaKeys])],
     });
 
@@ -184,17 +173,13 @@ export async function publishDesignDecision(
       publishKey: ADR_INDEX_PUBLISH_KEY,
       title: '90 - ADR / decisiones',
       spaceKey: indexDoc?.spaceKey ?? config.spaceKey,
-      parentId: config.decisionsParentId,
+      parentId: config.parentId,
       labels: [...new Set(['agentboard', 'current', 'adr', ...config.labels])],
     });
 
     const updatedDecision = await setDecisionConfluencePublishKey(tx, projectId, key, publishKey, actor);
 
-    return {
-      decision: updatedDecision,
-      integration,
-      publishJobs: [{ provider: 'confluence', integrationId: integration.id }],
-    };
+    return updatedDecision;
   };
 
   if ('totalCount' in db) {

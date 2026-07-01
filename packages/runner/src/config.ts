@@ -1,12 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { parse as parseYaml } from 'yaml';
-
-import { type TechnicalScope } from './technicalScope.js';
 
 export interface WorkflowConfig {
   command: string;
-  repo?: string;
   mutationPolicy?: MutationPolicy;
   timeoutSeconds?: number;
   graceSeconds?: number;
@@ -40,7 +37,6 @@ export interface RunnerRepoConfig {
   key: string;
   path: string;
   worktrees: string;
-  workflows: string[];
   git: RunnerGitConfig;
 }
 
@@ -59,8 +55,6 @@ export interface RunnerConfig {
   worker: string;
   project?: string;
   repo: string;
-  repos?: RunnerRepoConfig[];
-  defaultRepo?: string;
   worktrees: string;
   poll_interval_seconds: number;
   max_parallel: number;
@@ -77,16 +71,12 @@ export interface RunnerConfig {
   git: RunnerGitConfig;
 }
 
-export interface RunnerRepoSelection {
-  repo: RunnerRepoConfig;
-  reason: 'task_metadata' | 'workflow_config' | 'workflow' | 'technical_scope' | 'default';
-}
-
 export type WorkflowExecutionConfig = WorkflowConfig & {
   commandSource: 'workflow' | 'agent_executor';
   agentExecutorKey?: string;
 };
 
+export const DEFAULT_RUNNER_REPO_KEY = 'default';
 export const DEFAULT_BRANCH_TEMPLATE = 'agentboard/{taskKey}-{runId}';
 export const DEFAULT_COMMIT_MESSAGE_TEMPLATE =
   '{taskKey}: {taskTitle}\n\nAgentBoard run {runId} ({workflow}).';
@@ -113,16 +103,6 @@ function defaultMutationPolicy(workflowName: string): MutationPolicy {
 function parseMutationPolicy(value: unknown, workflowName: string): MutationPolicy {
   if (value === undefined) return defaultMutationPolicy(workflowName);
   return value as MutationPolicy;
-}
-
-function parseWorkflowList(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value
-      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-      .map(item => item.trim());
-  }
-  if (typeof value === 'string' && value.trim()) return [value.trim()];
-  return [];
 }
 
 function defaultGitConfig(gitConfig: Record<string, unknown> = {}): RunnerGitConfig {
@@ -208,10 +188,6 @@ export function validate(parsed: unknown): RunnerConfig {
     errors.push('project must be a non-empty string');
   }
 
-  if (obj.defaultRepo !== undefined && typeof obj.defaultRepo !== 'string') {
-    errors.push('defaultRepo must be a string');
-  }
-
   const topLevelRepoPath = optionalTrimmedString(obj.repo);
   const topLevelWorktrees = optionalTrimmedString(obj.worktrees);
 
@@ -226,10 +202,6 @@ export function validate(parsed: unknown): RunnerConfig {
   } else if (topLevelWorktrees && !isAbsolute(topLevelWorktrees)) {
     errors.push('worktrees must be an absolute path');
   }
-
-  const repoConfigs = new Map<string, RunnerRepoConfig>();
-  let defaultRepo = optionalTrimmedString(obj.defaultRepo) ?? 'default';
-  let defaultReposDeclared = 0;
 
   if (
     obj.poll_interval_seconds !== undefined &&
@@ -267,8 +239,8 @@ export function validate(parsed: unknown): RunnerConfig {
         if (!wfCfg.command || typeof wfCfg.command !== 'string') {
           errors.push(`workflow "${name}": command is required and must be a string`);
         }
-        if (wfCfg.repo !== undefined && typeof wfCfg.repo !== 'string') {
-          errors.push(`workflow "${name}": repo must be a string`);
+        if (wfCfg.repo !== undefined) {
+          errors.push(`workflow "${name}": repo is not supported in Phase 0; the runner always uses the single configured repo`);
         }
         if (
           wfCfg.mutationPolicy !== undefined &&
@@ -437,113 +409,19 @@ export function validate(parsed: unknown): RunnerConfig {
   }
 
   if (obj.repos !== undefined) {
-    if (!Array.isArray(obj.repos)) {
-      errors.push('repos must be an array');
-    } else {
-      for (const [index, rawRepo] of obj.repos.entries()) {
-        if (typeof rawRepo !== 'object' || rawRepo === null || Array.isArray(rawRepo)) {
-          errors.push(`repos[${index}] must be an object`);
-          continue;
-        }
-        const repo = rawRepo as Record<string, unknown>;
-        const key = optionalTrimmedString(repo['key']) ?? optionalTrimmedString(repo['id']) ?? '';
-        const path = optionalTrimmedString(repo['path']) ?? '';
-        const worktrees = optionalTrimmedString(repo['worktrees']);
-        if (!key) errors.push(`repos[${index}].key is required and must be a string`);
-        if (!path) errors.push(`repos[${index}].path is required and must be a string`);
-        if (path && !isAbsolute(path)) errors.push(`repos[${index}].path must be an absolute path`);
-        if (worktrees && !isAbsolute(worktrees)) errors.push(`repos[${index}].worktrees must be an absolute path`);
-        if (!worktrees && !topLevelWorktrees) {
-          errors.push(`repos[${index}].worktrees is required when top-level worktrees is not configured`);
-        }
-        if (key && repoConfigs.has(key)) errors.push(`repos[${index}].key '${key}' is duplicated`);
-        if (repo['default'] !== undefined && typeof repo['default'] !== 'boolean') {
-          errors.push(`repos[${index}].default must be a boolean`);
-        }
-        if (repo['default'] === true) {
-          defaultReposDeclared += 1;
-          defaultRepo = key || defaultRepo;
-        }
-        const workflows = parseWorkflowList(repo['workflows'] ?? repo['workflow']);
-        if (
-          repo['workflows'] !== undefined &&
-          (!Array.isArray(repo['workflows']) ||
-            (repo['workflows'] as unknown[]).some(item => typeof item !== 'string' || !item.trim()))
-        ) {
-          errors.push(`repos[${index}].workflows must be an array of non-empty strings`);
-        }
-        if (
-          repo['workflow'] !== undefined &&
-          (typeof repo['workflow'] !== 'string' || !repo['workflow'].trim())
-        ) {
-          errors.push(`repos[${index}].workflow must be a non-empty string`);
-        }
-        let repoGitConfig: Record<string, unknown> = {};
-        if (repo['git'] !== undefined) {
-          if (typeof repo['git'] !== 'object' || repo['git'] === null || Array.isArray(repo['git'])) {
-            errors.push(`repos[${index}].git must be an object`);
-          } else {
-            repoGitConfig = repo['git'] as Record<string, unknown>;
-            validateGitConfig(errors, repoGitConfig, `repos[${index}].git`);
-          }
-        }
-        if (key && path) {
-          repoConfigs.set(key, {
-            key,
-            path,
-            worktrees: worktrees ?? (topLevelWorktrees ? join(topLevelWorktrees, key) : ''),
-            workflows,
-            git: defaultGitConfig({ ...gitConfig, ...repoGitConfig }),
-          });
-        }
-      }
-    }
+    errors.push('repos[] is not supported in Phase 0; configure top-level repo/worktrees/git instead');
   }
 
-  if (defaultReposDeclared > 1) {
-    errors.push('only one repos[] entry can set default: true');
+  if (obj.defaultRepo !== undefined) {
+    errors.push('defaultRepo is not supported in Phase 0; the runner always uses the single configured repo');
   }
 
-  if (repoConfigs.size === 0 && topLevelRepoPath) {
-    if (!topLevelWorktrees) {
-      errors.push('worktrees is required and must be a string when repo is configured');
-    }
-    repoConfigs.set(defaultRepo, {
-      key: defaultRepo,
-      path: topLevelRepoPath,
-      worktrees: topLevelWorktrees ?? '',
-      workflows: [],
-      git: defaultGitConfig(gitConfig),
-    });
+  if (!topLevelRepoPath) {
+    errors.push('repo is required and must be a string');
   }
 
-  if (repoConfigs.size === 0) {
-    errors.push('repo is required and must be a string when repos[] is not configured');
-  }
-
-  if (!repoConfigs.has(defaultRepo) && repoConfigs.size > 0) {
-    errors.push(`defaultRepo '${defaultRepo}' is not declared in repos`);
-  }
-
-  const workflowOwners = new Map<string, string>();
-  for (const repo of repoConfigs.values()) {
-    for (const workflow of repo.workflows) {
-      const owner = workflowOwners.get(workflow);
-      if (owner && owner !== repo.key) {
-        errors.push(`workflow '${workflow}' is declared for multiple repos`);
-      }
-      workflowOwners.set(workflow, repo.key);
-    }
-  }
-
-  if (obj.workflows && typeof obj.workflows === 'object') {
-    for (const [name, cfg] of Object.entries(obj.workflows as Record<string, unknown>)) {
-      if (typeof cfg !== 'object' || cfg === null) continue;
-      const repoKey = (cfg as Record<string, unknown>)['repo'];
-      if (typeof repoKey === 'string' && repoKey.trim() && !repoConfigs.has(repoKey.trim())) {
-        errors.push(`workflow "${name}": repo '${repoKey}' is not declared in repos`);
-      }
-    }
+  if (!topLevelWorktrees) {
+    errors.push('worktrees is required and must be a string');
   }
 
   if (errors.length > 0) {
@@ -564,7 +442,6 @@ export function validate(parsed: unknown): RunnerConfig {
     const wfCfg = cfg as Record<string, unknown>;
     workflows[name] = {
       command: wfCfg.command as string,
-      repo: typeof wfCfg.repo === 'string' ? wfCfg.repo : undefined,
       mutationPolicy: parseMutationPolicy(wfCfg.mutationPolicy, name),
       timeoutSeconds: typeof wfCfg.timeoutSeconds === 'number' ? wfCfg.timeoutSeconds : undefined,
       graceSeconds: typeof wfCfg.graceSeconds === 'number' ? wfCfg.graceSeconds : undefined,
@@ -579,10 +456,8 @@ export function validate(parsed: unknown): RunnerConfig {
     token,
     worker: obj.worker as string,
     project: runnerProject,
-    repo: repoConfigs.get(defaultRepo)?.path ?? topLevelRepoPath ?? '',
-    repos: [...repoConfigs.values()],
-    defaultRepo,
-    worktrees: repoConfigs.get(defaultRepo)?.worktrees ?? topLevelWorktrees ?? '',
+    repo: topLevelRepoPath ?? '',
+    worktrees: topLevelWorktrees ?? '',
     poll_interval_seconds:
       typeof obj.poll_interval_seconds === 'number' ? obj.poll_interval_seconds : 5,
     max_parallel: typeof obj.max_parallel === 'number' ? obj.max_parallel : 1,
@@ -597,82 +472,12 @@ export function validate(parsed: unknown): RunnerConfig {
   };
 }
 
-export function resolveRepoForWorkflow(config: RunnerConfig, workflow: string): RunnerRepoConfig {
-  return selectRunnerRepo(config, { workflow }).repo;
-}
-
-function repoKeyFromRecord(record: Record<string, unknown>): string | undefined {
-  return optionalTrimmedString(record['runnerRepo']) ??
-    optionalTrimmedString(record['repo']) ??
-    optionalTrimmedString(record['repository']);
-}
-
-function repoKeyFromTask(task: unknown): string | undefined {
-  const taskRecord = asRecord(task);
-  return repoKeyFromRecord(asRecord(taskRecord['metadata']));
-}
-
-function resolveRepoByKey(config: RunnerConfig, key: string, workflow: string): RunnerRepoConfig {
-  const repos = config.repos ?? [{
-    key: config.defaultRepo ?? 'default',
+export function configuredRunnerRepo(config: RunnerConfig): RunnerRepoConfig {
+  return {
+    key: DEFAULT_RUNNER_REPO_KEY,
     path: config.repo,
     worktrees: config.worktrees,
-    workflows: [],
     git: config.git,
-  }];
-  const repo = repos.find(candidate => candidate.key === key);
-  if (!repo) {
-    throw new Error(`Repo '${key}' for workflow '${workflow}' is not configured`);
-  }
-  return repo;
-}
-
-export function selectRunnerRepo(
-  config: RunnerConfig,
-  input: { workflow: string; workflowConfig?: unknown; task?: unknown; technicalScope?: TechnicalScope },
-): RunnerRepoSelection {
-  const taskRepo = repoKeyFromTask(input.task);
-  if (taskRepo) {
-    return {
-      repo: resolveRepoByKey(config, taskRepo, input.workflow),
-      reason: 'task_metadata',
-    };
-  }
-
-  const workflowConfigRepo = repoKeyFromRecord(asRecord(input.workflowConfig));
-  if (workflowConfigRepo) {
-    return {
-      repo: resolveRepoByKey(config, workflowConfigRepo, input.workflow),
-      reason: 'workflow_config',
-    };
-  }
-
-  const workflowRepo = optionalTrimmedString(config.workflows[input.workflow]?.repo);
-  if (workflowRepo) {
-    return {
-      repo: resolveRepoByKey(config, workflowRepo, input.workflow),
-      reason: 'workflow',
-    };
-  }
-
-  const repoForWorkflow = config.repos?.find(repo => repo.workflows.includes(input.workflow));
-  if (repoForWorkflow) {
-    return {
-      repo: repoForWorkflow,
-      reason: 'workflow',
-    };
-  }
-
-  if (input.technicalScope?.repo) {
-    return {
-      repo: resolveRepoByKey(config, input.technicalScope.repo, input.workflow),
-      reason: 'technical_scope',
-    };
-  }
-
-  return {
-    repo: resolveRepoByKey(config, config.defaultRepo ?? 'default', input.workflow),
-    reason: 'default',
   };
 }
 

@@ -1,6 +1,11 @@
 import type { Db, PrOpenJob, PrOpenJobStatus } from './types.js';
 import { appendEvent } from './events.js';
-import { MAX_OUTBOX_ATTEMPTS, OUTBOX_STALE_RUNNING_INTERVAL } from './outboxIssues.js';
+import {
+  claimRetryableJobs,
+  enqueueRetryableJob,
+  markRetryableJobFailed,
+  markRetryableJobSucceeded,
+} from './retryableJobs.js';
 
 type PrOpenJobRow = {
   id: string;
@@ -68,14 +73,22 @@ export async function enqueuePrOpenJob(
   db: Db,
   input: PrOpenJobInput
 ): Promise<PrOpenJob> {
-  const inserted = await db.query<PrOpenJobRow>(
-    `INSERT INTO pr_open_jobs
-       (provider, integration_id, project_id, task_id, run_id, repository,
-        head_branch, head_sha, base_branch, title, body)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-     ON CONFLICT (integration_id, head_branch) DO NOTHING
-     RETURNING *`,
-    [
+  const { row, inserted } = await enqueueRetryableJob<PrOpenJobRow>(db, {
+    table: 'pr_open_jobs',
+    columns: [
+      'provider',
+      'integration_id',
+      'project_id',
+      'task_id',
+      'run_id',
+      'repository',
+      'head_branch',
+      'head_sha',
+      'base_branch',
+      'title',
+      'body',
+    ],
+    values: [
       input.provider,
       input.integrationId,
       input.projectId,
@@ -87,22 +100,18 @@ export async function enqueuePrOpenJob(
       input.baseBranch,
       input.title,
       input.body,
-    ]
-  );
-
-  const insertedRow = inserted.rows[0];
-  const row = insertedRow ?? (await db.query<PrOpenJobRow>(
-    `SELECT *
+    ],
+    onConflictDoNothing: true,
+    conflictColumns: ['integration_id', 'head_branch'],
+    selectExistingSql: `SELECT *
      FROM pr_open_jobs
      WHERE integration_id = $1 AND head_branch = $2`,
-    [input.integrationId, input.headBranch]
-  )).rows[0];
-  if (!row) {
-    throw new Error(`Failed to enqueue pr open job for integration '${input.integrationId}'`);
-  }
+    selectExistingParams: [input.integrationId, input.headBranch],
+    includeInsertMetadata: true,
+  });
 
   const job = rowToJob(row);
-  if (insertedRow) {
+  if (inserted) {
     await appendEvent(db, {
       type: 'pr.open_queued',
       projectId: input.projectId,
@@ -126,30 +135,13 @@ export async function claimPrOpenJobs(
   integrationId: string,
   limit = 10
 ): Promise<PrOpenJob[]> {
-  const res = await db.query<PrOpenJobRow>(
-    `WITH selected AS (
-       SELECT id
-       FROM pr_open_jobs
-       WHERE integration_id = $1
-         AND attempts < ${MAX_OUTBOX_ATTEMPTS}
-         AND (
-           (status in ('pending', 'failed') AND next_attempt_at <= now())
-           OR (status = 'running' AND updated_at < now() - interval '${OUTBOX_STALE_RUNNING_INTERVAL}')
-         )
-       ORDER BY created_at
-       FOR UPDATE SKIP LOCKED
-       LIMIT $2
-     )
-     UPDATE pr_open_jobs j
-     SET status = 'running',
-         attempts = attempts + 1,
-         updated_at = now()
-     FROM selected
-     WHERE j.id = selected.id
-     RETURNING j.*`,
-    [integrationId, limit]
-  );
-  return res.rows.map(rowToJob);
+  const rows = await claimRetryableJobs<PrOpenJobRow>(db, {
+    table: 'pr_open_jobs',
+    whereSql: 'integration_id = $1',
+    params: [integrationId],
+    limit,
+  });
+  return rows.map(rowToJob);
 }
 
 export async function markPrOpenJobSucceeded(
@@ -157,16 +149,12 @@ export async function markPrOpenJobSucceeded(
   jobId: string,
   result: { number: number; url: string }
 ): Promise<void> {
-  await db.query(
-    `UPDATE pr_open_jobs
-     SET status = 'succeeded',
-         last_error = NULL,
-         external_pr_number = $2,
-         external_pr_url = $3,
-         updated_at = now()
-     WHERE id = $1`,
-    [jobId, result.number, result.url]
-  );
+  await markRetryableJobSucceeded(db, {
+    table: 'pr_open_jobs',
+    jobId,
+    extraSetSql: 'external_pr_number = $2,\n         external_pr_url = $3',
+    params: [result.number, result.url],
+  });
 }
 
 export async function markPrOpenJobFailed(
@@ -174,13 +162,5 @@ export async function markPrOpenJobFailed(
   jobId: string,
   error: string
 ): Promise<void> {
-  await db.query(
-    `UPDATE pr_open_jobs
-     SET status = 'failed',
-         last_error = $2,
-         next_attempt_at = now() + interval '5 minutes',
-         updated_at = now()
-     WHERE id = $1`,
-    [jobId, error]
-  );
+  await markRetryableJobFailed(db, 'pr_open_jobs', jobId, error);
 }

@@ -2,11 +2,21 @@ import { appendEvent } from '../events.js';
 import { enqueuePrOpenJob } from '../prOpenJobs.js';
 import { getRunContextEvidenceSnapshot } from '../runContextEvidenceSnapshots.js';
 import type {
-  ArtifactPublishTaskContext,
+  AdapterTaskContext,
   PullRequestPlan,
   RunHead,
 } from '../adapters.js';
 import type { ContextEvidence, Db, PrOpenJob } from '../types.js';
+
+export interface PullRequestPlanner {
+  provider: string;
+  plan(input: {
+    task: AdapterTaskContext;
+    integration: { id: string; config: Record<string, unknown> };
+    head: RunHead;
+    evidence: ContextEvidence[];
+  }): PullRequestPlan | null;
+}
 
 export async function enqueuePrOpenJobs(
   db: Db,
@@ -17,12 +27,7 @@ export async function enqueuePrOpenJobs(
     runId: string;
     head: RunHead;
     actor: string;
-    plan: (input: {
-      task: ArtifactPublishTaskContext;
-      integration: { id: string; config: Record<string, unknown> };
-      head: RunHead;
-      evidence: ContextEvidence[];
-    }) => PullRequestPlan | null;
+    plan: PullRequestPlanner['plan'];
   }
 ): Promise<PrOpenJob[]> {
   const taskRes = await db.query<{
@@ -37,7 +42,7 @@ export async function enqueuePrOpenJobs(
   );
   if (taskRes.rows.length === 0) return [];
   const taskRow = taskRes.rows[0]!;
-  const task: ArtifactPublishTaskContext = {
+  const task: AdapterTaskContext = {
     taskId: taskRow.id,
     taskKey: input.taskKey,
     taskTitle: taskRow.title,

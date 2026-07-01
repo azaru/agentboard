@@ -5,24 +5,26 @@ import {
   deleteExternalWorkItem,
   getExternalWorkItemVerificationGate,
   listExternalWorkItems,
-  markMissingSyncedDesignDecisionsDeleted,
-  markMissingDocumentationDeleted,
   moveExternalWorkItem,
   moveExternalWorkItemByKey,
-  recordDocumentationSyncIssue,
   recordExternalWorkEvent,
   recordIntegrationEvent,
+  restoreExternalWorkItem,
+  upsertExternalWorkItem,
+  type SyncRuntime,
+} from '@agentboard/core';
+import {
+  markMissingSyncedDesignDecisionsDeleted,
+  markMissingDocumentationDeleted,
+  recordDocumentationSyncIssue,
   resolveDocumentationSyncIssue,
   resolveStaleDocumentationSyncIssues,
-  restoreExternalWorkItem,
   updateDocumentationSyncState,
   upsertDocumentationDocument,
   upsertSyncedDesignDecision,
-  upsertExternalWorkItem,
   withTransaction,
   type Db,
-  type SyncRuntime,
-} from '@agentboard/core';
+} from '@agentboard/core/infra';
 
 export function createAdapterSyncRuntime(pool: Pool, db: Db = pool): SyncRuntime {
   return {

@@ -161,6 +161,75 @@ describe('jira outbound work item transitions', () => {
     fetchMock.mockRestore();
   });
 
+  it('prefers configured status order when multiple Jira statuses map to the same logical state', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        fields: { status: { name: 'Business Clarify' } },
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        transitions: [
+          { id: '51', name: 'Ready for Engineering', to: { name: 'Ready for Engineering' } },
+        ],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    const result = await jiraAdapter.capabilities.workItems!.transition!({
+      task: {
+        id: 'task-1',
+        projectId: 'project-1',
+        key: '1',
+        title: 'Task',
+        description: '',
+        state: 'ready-to-develop',
+        metadata: {},
+        externalProvider: 'jira',
+        externalId: 'SCRUM-5',
+        externalDeletedAt: null,
+        claimedBy: null,
+        leaseExpiresAt: null,
+        createdAt: new Date('2026-06-29T10:00:00Z'),
+        updatedAt: new Date('2026-06-29T10:00:00Z'),
+      },
+      from: 'clarify-technical',
+      to: 'ready-to-develop',
+      integration: {
+        id: 'integration-1',
+        projectId: 'project-1',
+        provider: 'jira',
+        name: 'Jira',
+        config: {
+          projectKey: 'SCRUM',
+          statusMap: {
+            'Ready to develop': 'ready-to-develop',
+            'Ready for Engineering': 'ready-to-develop',
+          },
+          statusOrder: ['Ready for Engineering', 'Ready to develop'],
+        },
+        credentialsRef: null,
+        hasCredentials: true,
+        enabled: true,
+        createdAt: new Date('2026-06-29T10:00:00Z'),
+        updatedAt: new Date('2026-06-29T10:00:00Z'),
+        project: {
+          id: 'project-1',
+          slug: 'tickets',
+          name: 'tickets',
+          organizationId: 'org-1',
+          config: { name: 'tickets', initialState: 'intake', doneState: 'done', states: {} },
+        },
+      },
+      credentials: { baseUrl: 'https://azaru.atlassian.net', email: 'a@b.test', apiToken: 'tok' },
+    });
+
+    expect(result).toEqual({ action: 'transitioned', externalStatus: 'Ready for Engineering' });
+    expect(fetchMock.mock.calls[2]![1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ transition: { id: '51' } }),
+    });
+
+    fetchMock.mockRestore();
+  });
+
   it('matches Jira transition status names case-insensitively', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response(JSON.stringify({

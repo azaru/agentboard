@@ -1,4 +1,20 @@
 import type pg from 'pg';
+import type {
+  ContextEvidence,
+  DeliveredContextFile,
+  DocumentationEvidence,
+} from '@agentboard/contracts';
+
+export type {
+  ContextEvidence,
+  ContextEvidenceKind,
+  DeliveredContextFile,
+  DocumentationEvidence,
+  RunVerificationResult,
+  VerificationAttestation,
+  VerificationCheck,
+  VerificationTrustLevel,
+} from '@agentboard/contracts';
 
 export type TaskState = string; // kebab-case logical state id
 
@@ -42,8 +58,6 @@ export interface ProjectIntegration {
   updatedAt: Date;
 }
 
-export type AgentExecutorType = 'remote_worker';
-
 export type AgentProfileCapability =
   | 'clarify'
   | 'implement'
@@ -61,7 +75,6 @@ export interface AgentProfile {
   name: string;
   capability: string;
   capabilities: AgentProfileCapability[];
-  executorType: AgentExecutorType;
   executorKey: string;
   executorConfig: Record<string, unknown>;
   promptTemplate: string;
@@ -77,7 +90,6 @@ export interface AgentProfileSnapshot {
   name: string;
   capability: string;
   capabilities: AgentProfileCapability[];
-  executorType: AgentExecutorType;
   executorKey: string;
   executorConfig: Record<string, unknown>;
   promptTemplate: string;
@@ -89,10 +101,6 @@ export interface RunUsage {
     input?: number;
     output?: number;
     total?: number;
-  };
-  cost?: {
-    amount: number;
-    currency: string;
   };
   latencyMs?: number;
   source?: string;
@@ -272,68 +280,6 @@ export interface DocumentationSearchResult {
   content: string;
 }
 
-export type ContextEvidenceKind =
-  | 'documentation'
-  | 'decision'
-  | 'task'
-  | 'repo'
-  | 'issue'
-  | 'pull_request'
-  | 'artifact'
-  | 'other';
-
-export interface ContextEvidence {
-  sourceKey: string;
-  provider: string;
-  integrationId?: string;
-  kind: ContextEvidenceKind;
-  id?: string;
-  title: string;
-  url?: string;
-  content: string;
-  score?: number;
-  rawScore?: number;
-  normalizedScore?: number;
-  scoreReasons?: string[];
-  metadata?: Record<string, unknown>;
-}
-
-export interface VerificationCheck {
-  id?: string;
-  name: string;
-  passed: boolean;
-  status?: 'passed' | 'failed' | 'skipped';
-  type?: 'command' | 'test' | 'manual';
-  repo?: string;
-  cwd?: string;
-  command?: string;
-  scope?: string;
-  details?: string;
-}
-
-export type VerificationTrustLevel = 'self_reported' | 'attested';
-
-export interface VerificationAttestation {
-  type: 'hmac_sha256';
-  keyId: string;
-  payloadHash: string;
-  signature: string;
-  verified?: boolean;
-}
-
-export interface RunVerificationResult {
-  passed: boolean;
-  trust?: VerificationTrustLevel;
-  attestation?: VerificationAttestation;
-  command?: string;
-  exitCode?: number;
-  timedOut?: boolean;
-  stdoutTail?: string;
-  stderrTail?: string;
-  durationMs?: number;
-  checks?: VerificationCheck[];
-}
-
 export type DocumentationPublishJobStatus = 'pending' | 'running' | 'succeeded' | 'failed';
 
 export interface DocumentationPublishJob {
@@ -433,14 +379,7 @@ export interface RunContextEvidenceSnapshot {
   taskId: string;
   sourceKeys: string[];
   evidence: ContextEvidence[];
-  documentation: Array<{
-    id: string;
-    title: string;
-    url: string;
-    spaceKey: string;
-    score: number;
-    content: string;
-  }>;
+  documentation: DocumentationEvidence[];
   metadata: Record<string, unknown>;
   renderedContext: string | null;
   renderedContextHash: string | null;
@@ -449,14 +388,6 @@ export interface RunContextEvidenceSnapshot {
   renderedContextRecordedAt: Date | null;
   deliveredContextFiles: DeliveredContextFile[];
   createdAt: Date;
-}
-
-export interface DeliveredContextFile {
-  path: string;
-  content: string;
-  hash: string;
-  bytes: number;
-  tokensEstimate: number;
 }
 
 export type WorkflowActionStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped';

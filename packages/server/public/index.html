@@ -80,7 +80,7 @@
         <section class="wizard-step-panel" data-step="2">
           <div class="wizard-step-head">
             <div class="wizard-step-title">Connect providers</div>
-            <div class="wizard-step-desc">Enter credentials and config. Use the catalog buttons to pick projects, spaces and parent pages instead of typing IDs by hand.</div>
+            <div class="wizard-step-desc">Enter credentials and config. Use the catalog buttons to pick projects and spaces instead of typing IDs by hand.</div>
           </div>
           <div id="onboarding-connect-cards" class="wizard-connect-grid"></div>
         </section>
@@ -219,31 +219,13 @@
             <input id="integration-confluence-decision-labels" type="text" placeholder="agentboard-adr">
           </label>
           <label>
-            <span>parent operating model</span>
-            <input id="integration-confluence-parent-operating" type="text" placeholder="00 page id">
-          </label>
-          <label>
-            <span>parent business docs</span>
-            <input id="integration-confluence-parent-business" type="text" placeholder="10 page id">
-          </label>
-          <label>
-            <span>parent runbooks</span>
-            <input id="integration-confluence-parent-runbooks" type="text" placeholder="20 page id">
-          </label>
-          <label>
-            <span>parent engineering</span>
-            <input id="integration-confluence-parent-engineering" type="text" placeholder="80 page id">
-          </label>
-          <label>
-            <span>parent decisions</span>
-            <input id="integration-confluence-parent-decisions" type="text" placeholder="90 page id">
+            <span>publish parent page</span>
+            <input id="integration-confluence-parent-id" type="text" placeholder="90 page id">
           </label>
         </div>
         <div class="catalog-panel">
           <button type="button" class="secondary catalog-load" data-catalog="confluence-spaces" data-prefix="integration">Cargar espacios</button>
-          <button type="button" class="secondary catalog-load" data-catalog="confluence-pages" data-prefix="integration">Cargar páginas (parents)</button>
           <div id="integration-confluence-catalog"></div>
-          <div id="integration-confluence-pages-catalog"></div>
         </div>
       </div>
       <button id="integration-add">Add Integration</button>
@@ -267,13 +249,6 @@
           <table>
             <thead><tr><th>Task</th><th>Owner</th><th>Age</th><th>Status</th><th>Question</th></tr></thead>
             <tbody id="dashboard-clarifications"><tr><td colspan="5" class="empty-msg">Loading…</td></tr></tbody>
-          </table>
-        </section>
-        <section>
-          <div class="section-title">Usage By Agent</div>
-          <table>
-            <thead><tr><th>Agent</th><th>Runs</th><th>Tokens</th><th>Cost</th><th>Latency</th></tr></thead>
-            <tbody id="dashboard-usage-agents"><tr><td colspan="5" class="empty-msg">Loading…</td></tr></tbody>
           </table>
         </section>
         <section>

@@ -3,8 +3,8 @@ import {
   createProjectIntegrationSettings,
   discoverProjectIntegrationSettings,
   listProjectIntegrationCatalog,
-  type Db,
 } from './index.js';
+import type { Db } from './types.js';
 
 function projectQuery(now: Date) {
   return vi.fn(async (sql: string) => {
@@ -32,13 +32,9 @@ describe('project integration management use cases', () => {
     vi.unstubAllEnvs();
   });
 
-  it('discovers provider config before creating an integration', async () => {
+  it('creates an integration without draining provider discovery', async () => {
     vi.stubEnv('AGENTBOARD_CREDENTIALS_KEY', '01234567890123456789012345678901');
     const now = new Date('2026-06-23T10:00:00Z');
-    const discoverConfig = vi.fn(async () => ({
-      projectKey: 'AB',
-      discovered: true,
-    }));
     const query = vi.fn(async (sql: string, params?: unknown[]) => {
       if (sql.includes('FROM projects')) {
         return {
@@ -97,22 +93,16 @@ describe('project integration management use cases', () => {
       provider: 'jira',
       config: { projectKey: 'raw' },
       credentials: { apiToken: 'secret' },
-      discover: true,
-      discoverCapabilityForProvider: () => ({ discoverConfig }),
     });
 
-    expect(discoverConfig).toHaveBeenCalledWith({
-      config: { projectKey: 'raw' },
-      credentials: { apiToken: 'secret' },
-    });
-    expect(integration.config).toEqual({ projectKey: 'AB', discovered: true });
+    expect(integration.config).toEqual({ projectKey: 'raw' });
     expect(query).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO project_integrations'),
       expect.arrayContaining([
         'project-id',
         'jira',
         'jira',
-        JSON.stringify({ projectKey: 'AB', discovered: true }),
+        JSON.stringify({ projectKey: 'raw' }),
       ])
     );
   });
@@ -197,13 +187,9 @@ describe('project integration management use cases', () => {
   it('suggests GitHub PR mappings against the project workflow', async () => {
     const now = new Date('2026-06-23T10:00:00Z');
     const discoverConfig = vi.fn(async () => ({
-      repositories: [
-        {
-          repository: 'acme/api',
-          title: 'api',
-          stateMap: { opened: 'custom-review' },
-        },
-      ],
+      repository: 'acme/api',
+      title: 'api',
+      stateMap: { opened: 'custom-review' },
     }));
     const query = vi.fn(async (sql: string) => {
       if (sql.includes('FROM projects')) {
@@ -239,11 +225,11 @@ describe('project integration management use cases', () => {
     const result = await discoverProjectIntegrationSettings(db, {
       projectId: 'project',
       provider: 'github_prs',
-      config: { repositories: [{ repository: 'acme/api' }] },
+      config: { repository: 'acme/api' },
       discoverCapabilityForProvider: () => ({ discoverConfig }),
     });
 
-    expect((result.config.repositories as Array<{ stateMap: Record<string, string> }>)[0]!.stateMap).toEqual({
+    expect(result.config.stateMap).toEqual({
       opened: 'custom-review',
       reopened: 'review',
       ready_for_review: 'review',

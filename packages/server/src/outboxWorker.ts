@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Pool } from 'pg';
-import { createPool } from '@agentboard/core';
+import { createPool } from '@agentboard/core/infra';
 import { createApplicationEffects } from './applicationEffects.js';
 import { startOutboxScheduler } from './outboxScheduler.js';
 

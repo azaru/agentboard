@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
-import { getRunProjectScope, verifyToken } from '@agentboard/core';
+import { verifyToken } from '@agentboard/core';
+import { getRunProjectScope } from '@agentboard/core/infra';
 import { err } from './errors.js';
 
 export type Role = 'admin' | 'worker' | 'adapter';
@@ -16,7 +17,7 @@ export type AuthInfo = {
 
 type AuthenticatedRequest = FastifyRequest & { auth: AuthInfo };
 
-const ALLOWED: Record<string, Role[]> = {
+export const ROUTE_PERMISSIONS = {
   'adapter-providers:list': ['admin', 'worker', 'adapter'],
   'project-templates:list': ['admin', 'worker', 'adapter'],
   'projects:create': ['admin'],
@@ -27,7 +28,6 @@ const ALLOWED: Record<string, Role[]> = {
   'projects:integrations:create': ['admin'],
   'projects:integrations:discover': ['admin'],
   'projects:integrations:update': ['admin'],
-  'projects:integrations:sync': ['admin'],
   'projects:tasks:create': ['admin', 'adapter'],
   'projects:tasks:list': ['admin', 'worker', 'adapter'],
   'projects:tasks:get': ['admin', 'worker', 'adapter'],
@@ -50,8 +50,6 @@ const ALLOWED: Record<string, Role[]> = {
   'projects:documentation:get': ['admin', 'worker', 'adapter'],
   'projects:memory:sync-issues': ['admin'],
   'projects:dashboard:read': ['admin'],
-  'projects:metrics:read': ['admin'],
-  'projects:adoption:read': ['admin'],
   'projects:audit:export': ['admin'],
   'projects:outbox:list': ['admin'],
   'projects:outbox:retry': ['admin'],
@@ -59,6 +57,9 @@ const ALLOWED: Record<string, Role[]> = {
   'projects:run-evidence:get': ['admin'],
   'projects:design-decisions:list': ['admin', 'worker', 'adapter'],
   'projects:design-decisions:get': ['admin', 'worker', 'adapter'],
+  'projects:design-decisions:create': ['admin'],
+  'projects:design-decisions:update': ['admin'],
+  'projects:design-decisions:publish': ['admin'],
   'projects:agent-profiles:list': ['admin', 'worker', 'adapter'],
   'projects:agent-profiles:create': ['admin'],
   'projects:agent-profiles:update': ['admin'],
@@ -70,36 +71,46 @@ const ALLOWED: Record<string, Role[]> = {
   'runs:finish': ['admin', 'worker'],
   'events:list': ['admin', 'worker', 'adapter'],
   'events:stream': ['admin', 'worker', 'adapter'],
-};
+} as const satisfies Record<string, readonly Role[]>;
+
+export type RoutePermission = keyof typeof ROUTE_PERMISSIONS;
+
+export type AuthPreHandlerFactory = (
+  routeKey: RoutePermission,
+  allowQueryToken?: boolean
+) => (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 
 export function createAuthHelpers(pool: Pool) {
-  const auth = (
-    routeKey: string,
-    allowQueryToken = false
-  ) => async (req: FastifyRequest, reply: FastifyReply) => {
-    let token: string | undefined;
-
-    const header = req.headers['authorization'];
-    if (typeof header === 'string' && header.startsWith('Bearer ')) {
-      token = header.slice(7);
+  const auth: AuthPreHandlerFactory = (routeKey, allowQueryToken = false) => {
+    const allowed = ROUTE_PERMISSIONS[routeKey];
+    if (!allowed) {
+      throw new Error(`Unknown route permission '${String(routeKey)}'`);
     }
 
-    if (!token && allowQueryToken) {
-      const q = req.query as Record<string, string>;
-      if (typeof q['token'] === 'string') token = q['token'];
-    }
+    return async (req: FastifyRequest, reply: FastifyReply) => {
+      let token: string | undefined;
 
-    if (!token) return err(reply, 401, 'unauthorized', 'Missing token');
+      const header = req.headers['authorization'];
+      if (typeof header === 'string' && header.startsWith('Bearer ')) {
+        token = header.slice(7);
+      }
 
-    const identity = await verifyToken(pool, token);
-    if (!identity) return err(reply, 401, 'unauthorized', 'Invalid token');
+      if (!token && allowQueryToken) {
+        const q = req.query as Record<string, string>;
+        if (typeof q['token'] === 'string') token = q['token'];
+      }
 
-    const allowed = ALLOWED[routeKey] ?? (['admin', 'worker', 'adapter'] as Role[]);
-    if (!allowed.includes(identity.role as Role)) {
-      return err(reply, 403, 'forbidden', 'Insufficient role');
-    }
+      if (!token) return err(reply, 401, 'unauthorized', 'Missing token');
 
-    (req as AuthenticatedRequest).auth = identity;
+      const identity = await verifyToken(pool, token);
+      if (!identity) return err(reply, 401, 'unauthorized', 'Invalid token');
+
+      if (!(allowed as readonly Role[]).includes(identity.role as Role)) {
+        return err(reply, 403, 'forbidden', 'Insufficient role');
+      }
+
+      (req as AuthenticatedRequest).auth = identity;
+    };
   };
 
   const getAuth = (req: FastifyRequest) => (req as AuthenticatedRequest).auth;

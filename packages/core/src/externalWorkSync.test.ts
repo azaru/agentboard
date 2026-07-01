@@ -9,7 +9,7 @@ describe('external work verification gate', () => {
   it('scopes agent branch verification to the matching run prefix', async () => {
     const db = fakeDb([
       { rows: [taskRow()] },
-      { rows: [{ config: workflowConfig({ verify: true }) }] },
+      { rows: [{ config: workflowConfig({ requireGreenVerify: true, targetStates: ['review'] }) }] },
       { rows: [{ type: 'workflow.verify_passed' }] },
     ]);
 
@@ -17,6 +17,7 @@ describe('external work verification gate', () => {
       scope: { projectId: 'project-1' },
       taskKey: 'SOFT-1',
       runIdPrefix: '1234abcd',
+      targetState: 'review',
     });
 
     expect(gate).toMatchObject({
@@ -34,7 +35,7 @@ describe('external work verification gate', () => {
   it('blocks agent branch verification when the matching run has no verify event', async () => {
     const db = fakeDb([
       { rows: [taskRow()] },
-      { rows: [{ config: workflowConfig({ verify: true }) }] },
+      { rows: [{ config: workflowConfig({ requireGreenVerify: true, targetStates: ['review'] }) }] },
       { rows: [] },
     ]);
 
@@ -42,6 +43,7 @@ describe('external work verification gate', () => {
       scope: { projectId: 'project-1' },
       taskKey: 'SOFT-1',
       runIdPrefix: '1234abcd',
+      targetState: 'review',
     })).resolves.toMatchObject({
       passed: false,
       reason: 'missing_run_verification',
@@ -49,16 +51,17 @@ describe('external work verification gate', () => {
     });
   });
 
-  it('passes without looking for verify events when the current state does not require artifact.verify', async () => {
+  it('passes without looking for verify events when the target state is outside the verify policy gate', async () => {
     const db = fakeDb([
       { rows: [taskRow()] },
-      { rows: [{ config: workflowConfig({ verify: false }) }] },
+      { rows: [{ config: workflowConfig({ requireGreenVerify: true, targetStates: ['done'] }) }] },
     ]);
 
     await expect(getExternalWorkItemVerificationGate(db, {
       scope: { projectId: 'project-1' },
       taskKey: 'SOFT-1',
       runIdPrefix: '1234abcd',
+      targetState: 'review',
     })).resolves.toMatchObject({
       passed: true,
       reason: 'verify_not_required',
@@ -69,11 +72,9 @@ describe('external work verification gate', () => {
 });
 
 describe('external work metadata sync', () => {
-  it('preserves manual task metadata and replaces only automation metadata', async () => {
+  it('replaces only automation metadata', async () => {
     const existing = taskRow({
       metadata: {
-        repo: 'web',
-        components: ['api'],
         automation: {
           autoImplement: true,
           source: { provider: 'jira', kind: 'label', value: 'old' },
@@ -82,8 +83,6 @@ describe('external work metadata sync', () => {
     });
     const updated = taskRow({
       metadata: {
-        repo: 'web',
-        components: ['api'],
         automation: {
           autoImplement: true,
           source: { provider: 'jira', kind: 'label', value: 'agentboard:auto-implement' },
@@ -119,7 +118,6 @@ describe('external work metadata sync', () => {
   it('removes prior automation metadata when the adapter no longer sends it', async () => {
     const existing = taskRow({
       metadata: {
-        repo: 'web',
         automation: {
           autoImplement: true,
           source: { provider: 'jira', kind: 'label', value: 'agentboard:auto-implement' },
@@ -127,9 +125,7 @@ describe('external work metadata sync', () => {
       },
     });
     const updated = taskRow({
-      metadata: {
-        repo: 'web',
-      },
+      metadata: {},
     });
     const db = fakeDb([
       { rows: [existing] },
@@ -147,8 +143,8 @@ describe('external work metadata sync', () => {
     });
 
     expect(synced.action).toBe('unchanged');
-    expect(synced.task.metadata).toEqual({ repo: 'web' });
-    expect(JSON.parse(String(db.query.mock.calls[2]?.[1]?.[0]))).toEqual({ repo: 'web' });
+    expect(synced.task.metadata).toEqual({});
+    expect(JSON.parse(String(db.query.mock.calls[2]?.[1]?.[0]))).toEqual({});
   });
 });
 
@@ -196,14 +192,17 @@ function eventRow() {
   };
 }
 
-function workflowConfig(input: { verify: boolean }) {
+function workflowConfig(input: { requireGreenVerify: boolean; targetStates?: string[] }) {
   return {
+    doneState: 'done',
     states: {
       'in-progress': {
-        onRunFinished: input.verify
-          ? { actions: [{ type: 'artifact.verify' }] }
-          : { actions: [{ type: 'comment.mirror' }] },
+        onRunFinished: { actions: [{ type: 'artifact.validate', required: ['acceptance.json'] }] },
       },
+    },
+    policyGates: {
+      requireGreenVerify: input.requireGreenVerify,
+      targetStates: input.targetStates,
     },
   };
 }

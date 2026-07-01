@@ -49,18 +49,7 @@ describe('project dashboard aggregate', () => {
           return { rows: [{ config: { doneState: 'done', states: { review: { transitions: ['done'] } } } }] };
         }
         if (sql.includes('type = ANY')) {
-          return { rows: [{
-            id: 'event-usage',
-            occurred_at: now,
-            type: 'run.usage_reported',
-            task_id: 'task-1',
-            run_id: 'run-1',
-            payload: {
-              agentProfile: 'codex-cli',
-              executorKey: 'codex-cli',
-              usage: { tokens: { total: 10 }, cost: { amount: 0.1, currency: 'USD' }, latencyMs: 100 },
-            },
-          }] };
+          return { rows: [] };
         }
         if (sql.includes('FROM tasks') && sql.includes('GROUP BY state')) {
           return { rows: [{ state: 'ready', count: '2' }] };
@@ -112,11 +101,6 @@ describe('project dashboard aggregate', () => {
     });
     expect(dashboard.recentRuns[0]).toMatchObject({ id: 'run-1', taskKey: '1', agentProfile: 'codex-cli' });
     expect(dashboard.verifyFailures[0]).toMatchObject({ id: 'event-verify', runId: 'run-1' });
-    expect(dashboard.metrics.usage).toMatchObject({
-      runsReported: 1,
-      tokens: { total: 10 },
-      cost: { amount: 0.1, currency: 'USD', mixedCurrency: false },
-      latencyMs: { average: 100 },
-    });
+    expect('usage' in dashboard.metrics).toBe(false);
   });
 });

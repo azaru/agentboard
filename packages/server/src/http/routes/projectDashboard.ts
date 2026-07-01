@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
+import { ProjectDashboardQuerySchema } from '@agentboard/contracts';
 import { getProject, getProjectDashboard } from '@agentboard/core';
 import { err, mapError } from '../errors.js';
+import { toProjectDashboardDto } from '../presenters/projectDashboard.js';
 import type {
   AuthPreHandlerFactory,
   GetAuth,
@@ -21,20 +23,18 @@ export function registerProjectDashboardRoutes(
 
   app.get('/v1/projects/:id/dashboard', { preHandler: auth('projects:dashboard:read') }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const q = req.query as { windowDays?: string };
+    const parsedQuery = ProjectDashboardQuerySchema.safeParse(req.query ?? {});
+    if (!parsedQuery.success) return err(reply, 400, 'bad_request', 'Invalid dashboard query');
     const identity = getAuth(req);
     const project = await getProject(pool, id);
     if (!project) return err(reply, 404, 'not_found', `Project '${id}' not found`);
     if (!requireProjectAccess(identity, project.id, reply)) return;
-    const windowDays = q.windowDays !== undefined ? Number(q.windowDays) : undefined;
-    if (windowDays !== undefined && (!Number.isFinite(windowDays) || windowDays <= 0)) {
-      return err(reply, 400, 'bad_request', 'windowDays must be a positive number');
-    }
     try {
-      return await getProjectDashboard(pool, {
+      const dashboard = await getProjectDashboard(pool, {
         projectId: project.id,
-        windowDays,
+        windowDays: parsedQuery.data.windowDays,
       });
+      return toProjectDashboardDto(dashboard);
     } catch (e) {
       return mapError(e, reply);
     }

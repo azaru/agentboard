@@ -1,10 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { AuthInfo } from '../auth.js';
+import type { AuthInfo, AuthPreHandlerFactory } from '../auth.js';
 
-export type AuthPreHandlerFactory = (
-  routeKey: string,
-  allowQueryToken?: boolean
-) => (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+export type { AuthPreHandlerFactory } from '../auth.js';
 
 export type GetAuth = (req: FastifyRequest) => AuthInfo;
 
@@ -13,9 +10,3 @@ export type RequireProjectAccess = (
   projectId: string,
   reply: FastifyReply
 ) => boolean;
-
-export type ProcessPublishJobRefs = (
-  projectId: string,
-  refs: Array<{ provider: string; integrationId: string }>,
-  eventContext?: { runId?: string; actor?: string }
-) => Promise<void>;

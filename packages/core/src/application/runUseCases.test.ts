@@ -28,7 +28,6 @@ const mocks = vi.hoisted(() => ({
   decisionCheckAreas: vi.fn(),
   recordWorkItemActions: vi.fn(),
   enqueueCommentMirrorJobsForComment: vi.fn(),
-  enqueueArtifactPublishJobs: vi.fn(),
   enqueuePrOpenJobs: vi.fn(),
   decideRepair: vi.fn(),
 }));
@@ -41,7 +40,7 @@ vi.mock('../runs.js', () => ({
   startRun: vi.fn(),
 }));
 
-vi.mock('../tasks.js', () => ({
+vi.mock('./taskUseCases.js', () => ({
   getProjectTask: mocks.getProjectTask,
   moveProjectTask: mocks.moveProjectTask,
 }));
@@ -91,10 +90,6 @@ vi.mock('./workflowActionEngine.js', () => ({
 
 vi.mock('./commentMirroring.js', () => ({
   enqueueCommentMirrorJobsForComment: mocks.enqueueCommentMirrorJobsForComment,
-}));
-
-vi.mock('./publicationOutbox.js', () => ({
-  enqueueArtifactPublishJobs: mocks.enqueueArtifactPublishJobs,
 }));
 
 vi.mock('./pullRequestOutbox.js', () => ({
@@ -224,11 +219,7 @@ describe('finishRunWorkItem clarification events', () => {
       status: 'running',
       workflowConfig: { audience: 'business' },
     });
-    mocks.executeRunFinishedActions.mockResolvedValue({
-      publishJobs: [],
-      handledDocumentationPublish: false,
-      verifyGateFailed: false,
-    });
+    mocks.executeRunFinishedActions.mockResolvedValue(undefined);
     mocks.decideRepair.mockReturnValue({ action: 'none' });
     mocks.addComment.mockResolvedValue({
       id: 'comment-question',
@@ -245,7 +236,6 @@ describe('finishRunWorkItem clarification events', () => {
       finishedAt: new Date('2026-06-29T10:00:00Z'),
     });
     mocks.enqueueCommentMirrorJobsForComment.mockResolvedValue([]);
-    mocks.enqueueArtifactPublishJobs.mockResolvedValue([]);
     mocks.enqueuePrOpenJobs.mockResolvedValue([]);
     mocks.moveProjectTask.mockResolvedValue({ ...task(), state: 'clarify-technical' });
   });
@@ -260,8 +250,7 @@ describe('finishRunWorkItem clarification events', () => {
       error: 'Needs billing context',
       artifacts: [],
       comments: [{ body: 'Which billing region should we use?' }],
-      artifactAdapters: [],
-      commentAdapters: [],
+      commentPlanners: [],
     });
 
     expect(mocks.appendEvent).toHaveBeenCalledWith(expect.anything(), {
@@ -305,8 +294,7 @@ describe('finishRunWorkItem clarification events', () => {
       status: 'succeeded',
       artifacts: [{ name: 'refined-spec.md', content: '# Spec' }],
       comments: [],
-      artifactAdapters: [],
-      commentAdapters: [],
+      commentPlanners: [],
     });
 
     expect(mocks.moveProjectTask).toHaveBeenCalledWith(expect.anything(), 'project-1', '1', 'clarify-technical', {
@@ -333,14 +321,10 @@ describe('finishRunWorkItem clarification events', () => {
       status: 'succeeded',
       artifacts: [{ name: 'tech-spec.md', content: '# Tech Spec' }],
       comments: [],
-      artifactAdapters: [{
-        provider: 'confluence',
-        capabilities: { artifacts: { planPublication: vi.fn() } },
-      }] as never,
-      commentAdapters: [],
+      commentPlanners: [],
     });
 
-    expect(mocks.enqueueArtifactPublishJobs).not.toHaveBeenCalled();
+    expect(mocks.executeRunFinishedActions).toHaveBeenCalledOnce();
   });
 
   it('does not implicitly publish artifacts for failed runs', async () => {
@@ -367,14 +351,39 @@ describe('finishRunWorkItem clarification events', () => {
       error: 'verification failed',
       artifacts: [{ name: 'debug.md', content: '# Debug' }],
       comments: [],
-      artifactAdapters: [{
-        provider: 'confluence',
-        capabilities: { artifacts: { planPublication: vi.fn() } },
-      }] as never,
-      commentAdapters: [],
+      commentPlanners: [],
     });
 
-    expect(mocks.enqueueArtifactPublishJobs).not.toHaveBeenCalled();
+    expect(mocks.executeRunFinishedActions).toHaveBeenCalledOnce();
+  });
+
+  it('does not implicitly publish artifacts for succeeded non-clarify runs', async () => {
+    mocks.getRun.mockResolvedValueOnce({
+      ...run(),
+      id: 'run-current',
+      workflow: 'implement',
+      status: 'running',
+    });
+    mocks.finishRun.mockResolvedValue({
+      ...run(),
+      id: 'run-current',
+      workflow: 'implement',
+      status: 'succeeded',
+      finishedAt: new Date('2026-06-29T10:00:00Z'),
+    });
+
+    await finishRunWorkItem({} as never, {
+      runId: 'run-current',
+      taskKey: '1',
+      projectId: 'project-1',
+      worker: 'runner-1',
+      status: 'succeeded',
+      artifacts: [{ name: 'implementation-notes.md', content: '# Notes' }],
+      comments: [],
+      commentPlanners: [],
+    });
+
+    expect(mocks.enqueueCommentMirrorJobsForComment).not.toHaveBeenCalled();
   });
 
   it('adds a mirrored summary comment when clarify succeeds without questions', async () => {
@@ -394,7 +403,7 @@ describe('finishRunWorkItem clarification events', () => {
       finishedAt: new Date('2026-06-29T10:00:00Z'),
     });
 
-    const result = await finishRunWorkItem({} as never, {
+    await finishRunWorkItem({} as never, {
       runId: 'run-current',
       taskKey: '1',
       projectId: 'project-1',
@@ -426,8 +435,7 @@ describe('finishRunWorkItem clarification events', () => {
         ].join('\n'),
       }],
       comments: [],
-      artifactAdapters: [],
-      commentAdapters: [{ provider: 'jira', capabilities: { comments: {} } }] as never,
+      commentPlanners: [{ provider: 'jira', canMirror: () => true }],
     });
 
     expect(mocks.addComment).toHaveBeenCalledWith(expect.anything(), { projectId: 'project-1', taskKey: '1' }, {
@@ -446,7 +454,7 @@ describe('finishRunWorkItem clarification events', () => {
       author: 'runner-1',
       body: expect.stringContaining('Artifacts: refined-spec.md'),
     }));
-    expect(result.commentMirrorJobs).toEqual([{ id: 'mirror-1', provider: 'jira' }]);
+    expect(mocks.enqueueCommentMirrorJobsForComment).toHaveBeenCalledOnce();
   });
 
   it('does not auto-advance when the state requires human approval', async () => {
@@ -470,8 +478,7 @@ describe('finishRunWorkItem clarification events', () => {
       status: 'succeeded',
       artifacts: [{ name: 'refined-spec.md', content: '# Spec' }],
       comments: [],
-      artifactAdapters: [],
-      commentAdapters: [],
+      commentPlanners: [],
     });
 
     expect(mocks.moveProjectTask).not.toHaveBeenCalled();
@@ -541,7 +548,7 @@ describe('clarify success comment helpers', () => {
     expect(comment).toContain('Implementation plan: Update the clarify success formatter in runUseCases and cover it with unit tests.');
     expect(comment).toContain('Components: packages/core/src/application/runUseCases.ts packages/core/src/application/runUseCases.test.ts');
     expect(comment).toContain('Verification: Run the targeted vitest suite for runUseCases. Confirm comment mirror jobs still enqueue.');
-    expect(comment).toContain('Artifacts: tech-spec.md, acceptance.json, technical-scope.json');
+    expect(comment).toContain('Artifacts: tech-spec.md, acceptance.json');
     expect(comment).toContain('Next: Ready for implementation; claim the task from Ready to Develop.');
     expect(comment).toContain('Ready for implementation');
     expect(comment).not.toContain('implementation planning');
@@ -556,7 +563,7 @@ function input() {
     taskKey: '1',
     projectId: 'project-1',
     actor: 'runner-1',
-    contextAdapters: [],
+    contextProviders: [],
   };
 }
 

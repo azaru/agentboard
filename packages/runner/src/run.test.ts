@@ -541,7 +541,7 @@ describe('executeRun()', () => {
     expect(api.releaseProjectTask).toHaveBeenCalledWith('project-1', 'SOFT-1', 'runner-1');
   });
 
-  it('selects repo per task metadata for worktree, push, command env and cleanup', async () => {
+  it('uses the single configured repo regardless of task metadata', async () => {
     const { executeRun } = await loadExecuteRun();
     const api = makeApi();
     api.getWorkItem.mockResolvedValueOnce({
@@ -551,7 +551,12 @@ describe('executeRun()', () => {
         projectId: 'project-1',
         title: 'Task title',
         description: 'Task description',
-        metadata: { repo: 'web' },
+        metadata: {
+          automation: {
+            autoImplement: true,
+            source: { provider: 'jira', kind: 'label', value: 'agentboard-auto-implement' },
+          },
+        },
       },
       workflowConfig: {},
       agentProfileSnapshot: {},
@@ -561,65 +566,42 @@ describe('executeRun()', () => {
       previousRuns: [],
     });
     mockCommandResult(0);
-    const multiRepoConfig = {
-      ...config,
-      repos: [
-        { key: 'api', path: '/repos/api', worktrees: '/tmp/wt/api', workflows: [], git: config.git },
-        {
-          key: 'web',
-          path: '/repos/web',
-          worktrees: '/tmp/wt/web',
-          workflows: [],
-          git: {
-            ...config.git,
-            remote: 'upstream',
-            branchTemplate: 'web/{taskKey}-{runId}',
-            pushOnSuccess: false,
-          },
-        },
-      ],
-      defaultRepo: 'api',
-      workflows: {
-        implement: { command: 'echo hi' },
-      },
-    };
-
-    await executeRun(api as never, multiRepoConfig, run);
+    await executeRun(api as never, config, run);
 
     expect(addWorktree).toHaveBeenCalledWith(expect.objectContaining({
-      repoPath: '/repos/web',
-      worktreesDir: '/tmp/wt/web',
-      repoKey: 'web',
-      branchTemplate: 'web/{taskKey}-{runId}',
-      remote: 'upstream',
+      repoPath: '/repo',
+      worktreesDir: '/tmp/wt',
+      repoKey: 'default',
+      branchTemplate: 'agentboard/{taskKey}-{runId}',
+      remote: 'origin',
     }));
     expect(commitAndPushBranch).toHaveBeenCalledWith(expect.objectContaining({
-      remote: 'upstream',
-      push: false,
+      remote: 'origin',
+      push: true,
     }));
     expect(removeWorktree).toHaveBeenCalledWith({
-      repoPath: '/repos/web',
+      repoPath: '/repo',
       worktreeDir: '/tmp/wt/SOFT-1-550e8400',
     });
     expect(runCommand).toHaveBeenCalledWith(expect.objectContaining({
       env: expect.objectContaining({
-        AGENTBOARD_REPO_KEY: 'web',
-        AGENTBOARD_REPO_PATH: '/repos/web',
-        AGENTBOARD_REPO_REASON: 'task_metadata',
+        AGENTBOARD_REPO_KEY: 'default',
+        AGENTBOARD_REPO_PATH: '/repo',
+        AGENTBOARD_REPO_REASON: 'default',
       }),
     }));
     expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
       output: expect.objectContaining({
         selected_repo: expect.objectContaining({
-          key: 'web',
-          path: '/repos/web',
-          reason: 'task_metadata',
+          key: 'default',
+          path: '/repo',
+          reason: 'default',
         }),
       }),
     }));
   });
 
-  it('selects repo from technical-scope.json when no metadata or workflow mapping selects one', async () => {
+  it('keeps acceptance scope metadata while executing in the configured repo', async () => {
     const { executeRun } = await loadExecuteRun();
     const api = makeApi();
     api.getWorkItem.mockResolvedValueOnce({
@@ -634,268 +616,59 @@ describe('executeRun()', () => {
       workflowConfig: {},
       agentProfileSnapshot: {},
       contextDocs: [{
-        name: 'technical-scope.json',
-        content: JSON.stringify(technicalScope('runner', 'packages/runner/src/**')),
+        name: 'acceptance.json',
+        content: JSON.stringify({
+          schemaVersion: 2,
+          criteria: [{
+            id: 'tests-pass',
+            description: 'Runner tests pass.',
+            repo: 'runner',
+            scope: 'packages/runner/src/**',
+            check: { type: 'command', command: 'pnpm test' },
+          }],
+        }),
       }],
       comments: [],
       conversation: [],
       previousRuns: [],
     });
     mockCommandResult(0);
-    const multiRepoConfig = {
-      ...config,
-      repos: [
-        { key: 'api', path: '/repos/api', worktrees: '/tmp/wt/api', workflows: [], git: config.git },
-        { key: 'runner', path: '/repos/runner', worktrees: '/tmp/wt/runner', workflows: [], git: config.git },
-      ],
-      defaultRepo: 'api',
-      workflows: {
-        implement: { command: 'echo hi' },
-      },
-    };
-
-    await executeRun(api as never, multiRepoConfig, run);
+    await executeRun(api as never, config, run);
 
     expect(addWorktree).toHaveBeenCalledWith(expect.objectContaining({
-      repoPath: '/repos/runner',
-      worktreesDir: '/tmp/wt/runner',
-      repoKey: 'runner',
+      repoPath: '/repo',
+      worktreesDir: '/tmp/wt',
+      repoKey: 'default',
     }));
     expect(runCommand).toHaveBeenCalledWith(expect.objectContaining({
       env: expect.objectContaining({
-        AGENTBOARD_REPO_KEY: 'runner',
-        AGENTBOARD_REPO_REASON: 'technical_scope',
-        AGENTBOARD_TECHNICAL_SCOPE_FILE: '/tmp/wt/SOFT-1-550e8400/.agentboard/context/technical-scope.json',
+        AGENTBOARD_REPO_KEY: 'default',
+        AGENTBOARD_REPO_REASON: 'default',
       }),
     }));
-    const env = runCommand.mock.calls[0]?.[0].env;
-    expect(JSON.parse(env.AGENTBOARD_TECHNICAL_SCOPE_JSON)).toEqual({
-      repo: 'runner',
-      affectedRepos: [{ repo: 'runner', reason: 'runner changes', confidence: 'high' }],
-      components: [{ repo: 'runner', pathGlob: 'packages/runner/src/**', type: 'application' }],
-      noGoZones: ['packages/runner/src/legacy/**'],
-    });
     const runMetadataWrite = writeFileSync.mock.calls.find(([file]) =>
       String(file).endsWith('/.agentboard/run.json')
     );
     expect(JSON.parse(String(runMetadataWrite?.[1]))).toMatchObject({
       repository: {
-        key: 'runner',
-        reason: 'technical_scope',
+        key: 'default',
+        reason: 'default',
       },
-      technicalScope: {
-        repo: 'runner',
-        affectedRepos: [{ repo: 'runner', reason: 'runner changes', confidence: 'high' }],
-        components: [{ repo: 'runner', pathGlob: 'packages/runner/src/**', type: 'application' }],
-        noGoZones: ['packages/runner/src/legacy/**'],
+      acceptanceScope: {
+        repos: ['runner'],
+        scopes: ['packages/runner/src/**'],
       },
     });
     const contextWrite = writeFileSync.mock.calls.find(([file]) =>
       String(file).endsWith('/.agentboard/context.md')
     );
-    expect(String(contextWrite?.[1])).toContain('## Technical scope');
-    expect(String(contextWrite?.[1])).toContain('"repo": "runner"');
+    expect(String(contextWrite?.[1])).toContain('## Acceptance scope');
+    expect(String(contextWrite?.[1])).toContain('"runner"');
     expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
       output: expect.objectContaining({
         selected_repo: expect.objectContaining({
-          key: 'runner',
-          reason: 'technical_scope',
-        }),
-      }),
-    }));
-  });
-
-  it('fails a run when fail-mode scopeGuard sees changes outside technical scope', async () => {
-    const { executeRun } = await loadExecuteRun();
-    const api = makeApi();
-    api.getWorkItem.mockResolvedValueOnce({
-      run,
-      task: { key: 'SOFT-1', projectId: 'project-1', title: 'Task title', description: 'Task description' },
-      workflowConfig: { scopeGuard: { mode: 'fail' } },
-      agentProfileSnapshot: {},
-      contextDocs: [{
-        name: 'technical-scope.json',
-        content: JSON.stringify({
-          schemaVersion: 1,
-          affectedRepos: [{ repo: 'default', reason: 'default repo changes', confidence: 'high' }],
-          components: [{ repo: 'default', pathGlob: 'packages/runner/src/**', type: 'runner' }],
-          noGoZones: ['packages/runner/src/generated'],
-        }),
-      }],
-      comments: [],
-      conversation: [],
-      previousRuns: [],
-    });
-    mockCommandResult(0);
-    listWorktreeChanges.mockResolvedValue([
-      { status: ' M', path: 'packages/runner/src/run.ts' },
-      { status: ' M', path: 'packages/core/src/tasks.ts' },
-      { status: ' M', path: 'packages/runner/src/generated/schema.ts' },
-    ]);
-
-    await executeRun(api as never, config, run);
-
-    expect(commitAndPushBranch).not.toHaveBeenCalled();
-    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
-      status: 'failed',
-      error: expect.stringContaining('scope guard failed'),
-      output: expect.objectContaining({
-        scope_guard: expect.objectContaining({
-          mode: 'fail',
-          status: 'failed',
-          violations: [
-            { path: 'packages/core/src/tasks.ts', reason: 'outside_components' },
-            {
-              path: 'packages/runner/src/generated/schema.ts',
-              reason: 'no_go_zone',
-              matched: 'packages/runner/src/generated',
-            },
-          ],
-        }),
-      }),
-    }));
-    expect(api.releaseProjectTask).toHaveBeenCalledWith('project-1', 'SOFT-1', 'runner-1');
-  });
-
-  it('reports warn-mode scopeGuard violations without blocking success', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const { executeRun } = await loadExecuteRun();
-    const api = makeApi();
-    api.getWorkItem.mockResolvedValueOnce({
-      run,
-      task: { key: 'SOFT-1', projectId: 'project-1', title: 'Task title', description: 'Task description' },
-      workflowConfig: { scopeGuard: 'warn' },
-      agentProfileSnapshot: {},
-      contextDocs: [{
-        name: 'technical-scope.json',
-        content: JSON.stringify({
-          schemaVersion: 1,
-          affectedRepos: [{ repo: 'default', reason: 'default repo changes', confidence: 'high' }],
-          components: [{ repo: 'default', pathGlob: 'packages/runner/src/**', type: 'runner' }],
-          noGoZones: [],
-        }),
-      }],
-      comments: [],
-      conversation: [],
-      previousRuns: [],
-    });
-    mockCommandResult(0);
-    listWorktreeChanges.mockResolvedValue([
-      { status: ' M', path: 'packages/core/src/tasks.ts' },
-    ]);
-
-    await executeRun(api as never, config, run);
-
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('scope guard warning'));
-    expect(commitAndPushBranch).toHaveBeenCalledOnce();
-    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
-      status: 'succeeded',
-      output: expect.objectContaining({
-        scope_guard: expect.objectContaining({
-          mode: 'warn',
-          status: 'warned',
-          violations: [{ path: 'packages/core/src/tasks.ts', reason: 'outside_components' }],
-        }),
-      }),
-    }));
-  });
-
-  it('selects repo from technical scope context when metadata and workflow do not choose one', async () => {
-    const { executeRun } = await loadExecuteRun();
-    const api = makeApi();
-    api.getWorkItem.mockResolvedValueOnce({
-      run,
-      task: {
-        key: 'SOFT-1',
-        projectId: 'project-1',
-        title: 'Task title',
-        description: 'Task description',
-        metadata: {},
-      },
-      workflowConfig: {},
-      agentProfileSnapshot: {},
-      contextDocs: [{ name: 'technical-scope.json', content: JSON.stringify(technicalScope('web', 'apps/web/**')) }],
-      comments: [],
-      conversation: [],
-      previousRuns: [],
-    });
-    mockCommandResult(0);
-    const multiRepoConfig = {
-      ...config,
-      repos: [
-        { key: 'api', path: '/repos/api', worktrees: '/tmp/wt/api', workflows: [], git: config.git },
-        { key: 'web', path: '/repos/web', worktrees: '/tmp/wt/web', workflows: [], git: config.git },
-      ],
-      defaultRepo: 'api',
-      workflows: {
-        implement: { command: 'echo hi' },
-      },
-    };
-
-    await executeRun(api as never, multiRepoConfig, run);
-
-    expect(addWorktree).toHaveBeenCalledWith(expect.objectContaining({
-      repoPath: '/repos/web',
-      worktreesDir: '/tmp/wt/web',
-      repoKey: 'web',
-    }));
-    expect(runCommand).toHaveBeenCalledWith(expect.objectContaining({
-      env: expect.objectContaining({
-        AGENTBOARD_REPO_KEY: 'web',
-        AGENTBOARD_REPO_REASON: 'technical_scope',
-        AGENTBOARD_TECHNICAL_SCOPE_FILE: '/tmp/wt/SOFT-1-550e8400/.agentboard/context/technical-scope.json',
-      }),
-    }));
-    expect(writeFileSync).toHaveBeenCalledWith(
-      '/tmp/wt/SOFT-1-550e8400/.agentboard/run.json',
-      expect.stringContaining('"technicalScope"'),
-      'utf8',
-    );
-    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
-      output: expect.objectContaining({
-        selected_repo: expect.objectContaining({
-          key: 'web',
-          reason: 'technical_scope',
-        }),
-      }),
-    }));
-  });
-
-  it('fails with scopeGuard fail when changes are outside technical scope', async () => {
-    const { executeRun } = await loadExecuteRun();
-    const api = makeApi();
-    api.getWorkItem.mockResolvedValueOnce({
-      run,
-      task: {
-        key: 'SOFT-1',
-        projectId: 'project-1',
-        title: 'Task title',
-        description: 'Task description',
-        metadata: {},
-      },
-      workflowConfig: { scopeGuard: 'fail' },
-      agentProfileSnapshot: {},
-      contextDocs: [{ name: 'technical-scope.json', content: JSON.stringify(technicalScope('default', 'packages/api/**')) }],
-      comments: [],
-      conversation: [],
-      previousRuns: [],
-    });
-    listWorktreeChanges.mockResolvedValueOnce([{ status: 'M', path: 'packages/web/page.tsx' }]);
-    mockCommandResult(0);
-
-    await executeRun(api as never, config, run);
-
-    expect(commitAndPushBranch).not.toHaveBeenCalled();
-    expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
-      status: 'failed',
-      error: expect.stringContaining('scope guard failed'),
-      output: expect.objectContaining({
-        scope_guard: expect.objectContaining({
-          status: 'failed',
-          violations: [expect.objectContaining({
-            path: 'packages/web/page.tsx',
-            reason: 'outside_components',
-          })],
+          key: 'default',
+          reason: 'default',
         }),
       }),
     }));
@@ -942,20 +715,6 @@ describe('executeRun()', () => {
       }),
     }));
   });
-
-  function technicalScope(repo: string, pathGlob: string) {
-    return {
-      schemaVersion: 1,
-      affectedRepos: [{ repo, reason: `${repo} changes`, confidence: 'high' }],
-      components: [{ repo, pathGlob, type: 'application' }],
-      owners: ['platform'],
-      reviewers: ['tech-lead'],
-      risks: ['Regression risk'],
-      noGoZones: [`${pathGlob.replace('/**', '')}/legacy/**`],
-      verificationPlan: [{ acceptanceId: 'tests-pass', repo, command: 'pnpm test' }],
-      implementationNotes: `Keep changes inside ${pathGlob}.`,
-    };
-  }
 
   it('signs verification results when attestation is configured', async () => {
     const { executeRun } = await loadExecuteRun();
@@ -1055,7 +814,6 @@ describe('executeRun()', () => {
       if (file.endsWith('/.agentboard/usage.json')) {
         return JSON.stringify({
           tokens: { input: 100, output: 50, total: 150 },
-          cost: { amount: 0.1, currency: 'USD' },
           latencyMs: 1200,
           source: 'codex-cli',
         });
@@ -1068,7 +826,6 @@ describe('executeRun()', () => {
     expect(api.finishRun).toHaveBeenCalledWith(run.id, expect.objectContaining({
       usage: {
         tokens: { input: 100, output: 50, total: 150 },
-        cost: { amount: 0.1, currency: 'USD' },
         latencyMs: 1200,
         source: 'codex-cli',
       },
@@ -1383,7 +1140,7 @@ describe('executeRun()', () => {
         key: 'technical-clarifier',
         capability: 'clarify',
         capabilities: ['clarify'],
-        promptTemplate: 'Clarify technical decisions. Attach tech-spec.md, acceptance.json, and technical-scope.json when clear.',
+        promptTemplate: 'Clarify technical decisions. Attach tech-spec.md and acceptance.json when clear.',
       },
       contextDocs: [{ name: 'product.md', content: 'Product context' }],
       contextEvidence: [],
@@ -1400,7 +1157,7 @@ describe('executeRun()', () => {
     );
     const contextMd = String(contextWrite?.[1]);
     expect(contextMd).toContain('## Direct instructions');
-    expect(contextMd).toContain('Clarify technical decisions. Attach tech-spec.md, acceptance.json, and technical-scope.json when clear.');
+    expect(contextMd).toContain('Clarify technical decisions. Attach tech-spec.md and acceptance.json when clear.');
     expect(contextMd).toContain('## Clarification protocol');
     expect(contextMd).toContain('Clarification question generation:');
     expect(contextMd).toContain('Before asking humans anything, inspect the task title, description, conversation, context docs, context evidence, repository code/context');
@@ -1442,21 +1199,13 @@ describe('executeRun()', () => {
     expect(api.releaseProjectTask).toHaveBeenCalledWith('project-1', 'SOFT-1', 'runner-1');
   });
 
-  it('renders runner-local multi-repo context into context.md and run metadata', async () => {
+  it('renders runner-local repo context for the selected repo', async () => {
     const { executeRun } = await loadExecuteRun();
     const api = makeApi();
-    const multiRepoConfig = {
+    const singleRepoConfig = {
       ...config,
-      repos: [
-        { key: 'api', path: '/repos/api', worktrees: '/tmp/wt/api', workflows: [], git: config.git },
-        { key: 'web', path: '/repos/web', worktrees: '/tmp/wt/web', workflows: [], git: config.git },
-      ],
-      defaultRepo: 'api',
       repo: '/repos/api',
       worktrees: '/tmp/wt/api',
-      workflows: {
-        implement: { command: 'echo hi', repo: 'api' },
-      },
     };
     api.getWorkItem.mockResolvedValueOnce({
       run,
@@ -1471,12 +1220,10 @@ describe('executeRun()', () => {
     });
     existsSync.mockImplementation((path: string) =>
       path === '/repos/api/package.json' ||
-      path === '/repos/web/README.md' ||
       path === '/repos/api/src'
     );
     readFileSync.mockImplementation((path: string) => {
       if (path === '/repos/api/package.json') return '{"name":"api"}';
-      if (path === '/repos/web/README.md') return '# Web';
       throw new Error('ENOENT');
     });
     readdirSync.mockImplementation((path: string) => {
@@ -1487,31 +1234,23 @@ describe('executeRun()', () => {
     });
     mockCommandResult(0);
 
-    await executeRun(api as never, multiRepoConfig, run);
+    await executeRun(api as never, singleRepoConfig, run);
 
     const contextWrite = writeFileSync.mock.calls.find(([file]) =>
       String(file).endsWith('/.agentboard/context.md')
     );
     const contextMd = String(contextWrite?.[1]);
     expect(contextMd).toContain('## Repo context index');
-    expect(contextMd).toContain('api: hash=');
-    expect(contextMd).toContain('file=.agentboard/context/repo/api.md');
-    expect(contextMd).toContain('web: hash=');
-    expect(contextMd).toContain('file=.agentboard/context/repo/web.md');
+    expect(contextMd).toContain('default: hash=');
+    expect(contextMd).toContain('file=.agentboard/context/repo/default.md');
     expect(contextMd).not.toContain('src/server.ts');
     expect(contextMd).not.toContain('{"name":"api"}');
-    expect(contextMd).not.toContain('# Web');
     const apiRepoWrite = writeFileSync.mock.calls.find(([file]) =>
-      String(file).endsWith('/.agentboard/context/repo/api.md')
+      String(file).endsWith('/.agentboard/context/repo/default.md')
     );
-    expect(apiRepoWrite?.[1]).toContain('### api');
+    expect(apiRepoWrite?.[1]).toContain('### default');
     expect(apiRepoWrite?.[1]).toContain('src/server.ts');
     expect(apiRepoWrite?.[1]).toContain('{"name":"api"}');
-    const webRepoWrite = writeFileSync.mock.calls.find(([file]) =>
-      String(file).endsWith('/.agentboard/context/repo/web.md')
-    );
-    expect(webRepoWrite?.[1]).toContain('### web');
-    expect(webRepoWrite?.[1]).toContain('# Web');
 
     const runMetadataWrite = writeFileSync.mock.calls.find(([file]) =>
       String(file).endsWith('/.agentboard/run.json')
@@ -1521,8 +1260,7 @@ describe('executeRun()', () => {
       repoContext: {
         hash: expect.any(String),
         repos: [
-          expect.objectContaining({ repo: 'api', hash: expect.any(String) }),
-          expect.objectContaining({ repo: 'web', hash: expect.any(String) }),
+          expect.objectContaining({ repo: 'default', hash: expect.any(String) }),
         ],
       },
       repoContextHash: expect.any(String),

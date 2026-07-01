@@ -6,7 +6,12 @@ import type {
   Task,
 } from './types.js';
 import { appendEvent } from './events.js';
-import { MAX_OUTBOX_ATTEMPTS, OUTBOX_STALE_RUNNING_INTERVAL } from './outboxIssues.js';
+import {
+  claimRetryableJobs,
+  enqueueRetryableJob,
+  markRetryableJobFailed,
+  markRetryableJobSucceeded,
+} from './retryableJobs.js';
 
 type CommentMirrorJobRow = {
   id: string;
@@ -122,33 +127,26 @@ export async function enqueueCommentMirrorJob(
   db: Db,
   input: CommentMirrorJobInput
 ): Promise<CommentMirrorJob> {
-  const inserted = await db.query<CommentMirrorJobRow>(
-    `INSERT INTO comment_mirror_jobs (provider, task_id, comment_id, author, body)
-     VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT DO NOTHING
-     RETURNING *`,
-    [
+  const { row, inserted } = await enqueueRetryableJob<CommentMirrorJobRow>(db, {
+    table: 'comment_mirror_jobs',
+    columns: ['provider', 'task_id', 'comment_id', 'author', 'body'],
+    values: [
       input.provider,
       input.taskId,
       input.commentId ?? null,
       input.author,
       input.body,
-    ]
-  );
-
-  const insertedRow = inserted.rows[0];
-  const row = insertedRow ?? (await db.query<CommentMirrorJobRow>(
-    `SELECT *
+    ],
+    onConflictDoNothing: true,
+    selectExistingSql: `SELECT *
      FROM comment_mirror_jobs
      WHERE provider = $1 AND comment_id = $2`,
-    [input.provider, input.commentId]
-  )).rows[0];
-  if (!row) {
-    throw new Error(`Failed to enqueue comment mirror job for provider '${input.provider}'`);
-  }
+    selectExistingParams: [input.provider, input.commentId ?? null],
+    includeInsertMetadata: true,
+  });
 
   const job = rowToJob(row);
-  if (insertedRow) {
+  if (inserted) {
     await appendEvent(db, {
       type: 'comment.mirror_queued',
       taskId: input.taskId,
@@ -168,30 +166,14 @@ export async function claimCommentMirrorJobs(
   provider: string,
   limit = 10
 ): Promise<ClaimedCommentMirrorJob[]> {
-  const res = await db.query<ClaimedCommentMirrorJobRow>(
-    `WITH selected AS (
-       SELECT id
-       FROM comment_mirror_jobs
-       WHERE provider = $1
-         AND attempts < ${MAX_OUTBOX_ATTEMPTS}
-         AND (
-           (status in ('pending', 'failed') AND next_attempt_at <= now())
-           OR (status = 'running' AND updated_at < now() - interval '${OUTBOX_STALE_RUNNING_INTERVAL}')
-         )
-       ORDER BY created_at
-       FOR UPDATE SKIP LOCKED
-       LIMIT $2
-     )
-     UPDATE comment_mirror_jobs j
-     SET status = 'running',
-         attempts = attempts + 1,
-         updated_at = now()
-     FROM selected, tasks t, projects p
-     WHERE j.id = selected.id
-       AND t.id = j.task_id
-       AND p.id = t.project_id
-     RETURNING
-       j.id AS job_id,
+  const rows = await claimRetryableJobs<ClaimedCommentMirrorJobRow>(db, {
+    table: 'comment_mirror_jobs',
+    whereSql: 'provider = $1',
+    params: [provider],
+    limit,
+    fromSql: 'tasks t, projects p',
+    joinWhereSql: 'AND t.id = j.task_id\n       AND p.id = t.project_id',
+    returningSql: `j.id AS job_id,
        j.provider,
        j.task_id AS job_task_id,
        j.comment_id,
@@ -218,20 +200,15 @@ export async function claimCommentMirrorJobs(
        t.created_at AS task_created_at,
        t.updated_at AS task_updated_at,
        p.id AS project_id`,
-    [provider, limit]
-  );
-  return res.rows.map(rowToClaimedJob);
+  });
+  return rows.map(rowToClaimedJob);
 }
 
 export async function markCommentMirrorJobSucceeded(db: Db, jobId: string): Promise<void> {
-  await db.query(
-    `UPDATE comment_mirror_jobs
-     SET status = 'succeeded',
-         last_error = NULL,
-         updated_at = now()
-     WHERE id = $1`,
-    [jobId]
-  );
+  await markRetryableJobSucceeded(db, {
+    table: 'comment_mirror_jobs',
+    jobId,
+  });
 }
 
 export async function markCommentMirrorJobFailed(
@@ -239,13 +216,5 @@ export async function markCommentMirrorJobFailed(
   jobId: string,
   error: string
 ): Promise<void> {
-  await db.query(
-    `UPDATE comment_mirror_jobs
-     SET status = 'failed',
-         last_error = $2,
-         next_attempt_at = now() + interval '5 minutes',
-         updated_at = now()
-     WHERE id = $1`,
-    [jobId, error]
-  );
+  await markRetryableJobFailed(db, 'comment_mirror_jobs', jobId, error);
 }

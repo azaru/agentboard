@@ -60,7 +60,6 @@ function input(overrides: Partial<StableContextHashInput> = {}): StableContextHa
       name: 'Business Clarifier',
       capability: 'clarify',
       capabilities: ['clarify'],
-      executorType: 'remote_worker',
       executorKey: 'codex',
       executorConfig: {},
       promptTemplate: '',

@@ -6,7 +6,7 @@ create table agent_profiles (
   key text not null,
   name text not null,
   capability text not null,
-  executor_type text not null check (executor_type in ('remote_worker', 'managed')),
+  executor_type text not null check (executor_type = 'remote_worker'),
   prompt_template text not null default '',
   model_config jsonb not null default '{}'::jsonb,
   enabled boolean not null default true,
@@ -58,7 +58,7 @@ cross join (
       'Technical Clarifier',
       'clarify',
       'remote_worker',
-      'Clarify the technical implementation path from refined-spec.md, task context, prior conversation, previous runs, docs, and repo evidence. If blocked after inference, ask one concise technical question and wait. If clear, attach tech-spec.md, acceptance.json using schemaVersion 2 with verifiable id/description/check criteria plus repo/cwd/scope when known, and technical-scope.json using schemaVersion 1 with affectedRepos, components, owners, reviewers, risks, noGoZones, verificationPlan entries referencing acceptance ids, and implementationNotes; then succeed.'
+      'Clarify the technical implementation path from refined-spec.md, task context, prior conversation, previous runs, docs, and repo evidence. If blocked after inference, ask one concise technical question and wait. If clear, attach tech-spec.md and acceptance.json using schemaVersion 2 with verifiable id/description/check criteria plus repo/cwd/scope when known; then succeed.'
     )
 ) as profile(key, name, capability, executor_type, prompt_template)
 on conflict (project_id, key) do nothing;

@@ -79,8 +79,6 @@ function runnerConfig(): RunnerConfig {
     worker: 'runner-1',
     project: 'tickets',
     repo: '/repo',
-    repos: [],
-    defaultRepo: 'default',
     worktrees: '/worktrees',
     poll_interval_seconds: 5,
     max_parallel: 1,

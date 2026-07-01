@@ -4,7 +4,11 @@ import { NotFoundError } from './errors.js';
 import { appendEvent } from './events.js';
 import { maybeResumeClarificationFromComment } from './policy.js';
 import { withTransaction } from './db.js';
-import { getProjectTask, type ProjectTaskRef } from './tasks.js';
+import type { ProjectTaskRef } from './application/taskUseCases.js';
+import {
+  queryProjectTaskRow,
+  rowToTask,
+} from './infra/pg/taskRows.js';
 
 function rowToComment(row: {
   id: string;
@@ -29,8 +33,7 @@ async function doAddComment(
   taskLookup: ProjectTaskRef,
   c: { author: string; body: string; externalId?: string }
 ): Promise<Comment | null> {
-  const task = await getProjectTask(tx, taskLookup);
-  if (!task) throw new NotFoundError(taskNotFoundMessage(taskLookup));
+  const task = await requireTask(tx, taskLookup);
 
   const res = await tx.query<{
     id: string; task_id: string; author: string; body: string;
@@ -78,8 +81,7 @@ export async function addComment(
 }
 
 export async function listComments(db: Db, taskLookup: ProjectTaskRef): Promise<Comment[]> {
-  const task = await getProjectTask(db, taskLookup);
-  if (!task) throw new NotFoundError(taskNotFoundMessage(taskLookup));
+  const task = await requireTask(db, taskLookup);
 
   const res = await db.query<{
     id: string; task_id: string; author: string; body: string;
@@ -90,6 +92,12 @@ export async function listComments(db: Db, taskLookup: ProjectTaskRef): Promise<
   );
 
   return res.rows.map(rowToComment);
+}
+
+async function requireTask(db: Db, taskLookup: ProjectTaskRef) {
+  const row = await queryProjectTaskRow(db, taskLookup);
+  if (!row) throw new NotFoundError(taskNotFoundMessage(taskLookup));
+  return rowToTask(row);
 }
 
 function taskNotFoundMessage(taskLookup: ProjectTaskRef): string {

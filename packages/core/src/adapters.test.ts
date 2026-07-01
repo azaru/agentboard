@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { capabilityNames, readStateMap, type CapabilityAdapter } from './index.js';
+import { capabilityNames, type CapabilityAdapter } from './index.js';
+import { readStateMap } from './adapters.js';
 
 describe('adapter helpers', () => {
   it('reads canonical stateMap before provider aliases', () => {

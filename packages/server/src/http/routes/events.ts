@@ -1,17 +1,21 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import {
+  ProjectEventsQuerySchema,
+  type ProjectEventsQuery,
+} from '@agentboard/contracts';
+import {
   getProject,
   listEvents,
   type EventRow,
 } from '@agentboard/core';
 import type { AuthInfo } from '../auth.js';
+import type { AuthPreHandlerFactory } from './projectRouteTypes.js';
 import { err } from '../errors.js';
-
-type AuthPreHandlerFactory = (
-  routeKey: string,
-  allowQueryToken?: boolean
-) => (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+import {
+  toProjectEventDto,
+  toProjectEventDtos,
+} from '../presenters/projectEvents.js';
 
 type GetAuth = (req: FastifyRequest) => AuthInfo;
 
@@ -26,14 +30,17 @@ export function registerEventRoutes(
   const { pool, auth, getAuth } = input;
 
   app.get('/v1/events', { preHandler: auth('events:list') }, async (req, reply) => {
-    const q = req.query as { since?: string; task?: string; type?: string; project?: string };
+    const q = parseEventQuery(req, reply);
+    if (!q) return;
     const projectId = await resolveEventProjectFilter(pool, getAuth(req), q.project, q.task, reply);
     if (projectId === false) return;
-    return listEvents(pool, { sinceId: q.since, taskKey: q.task, projectId, type: q.type, limit: 500 });
+    const events = await listEvents(pool, { sinceId: q.since, taskKey: q.task, projectId, type: q.type, limit: 500 });
+    return toProjectEventDtos(events);
   });
 
   app.get('/v1/events/stream', { preHandler: auth('events:stream', true) }, async (req, reply) => {
-    const q = req.query as { since?: string; task?: string; type?: string; project?: string };
+    const q = parseEventQuery(req, reply);
+    if (!q) return;
     const projectId = await resolveEventProjectFilter(pool, getAuth(req), q.project, q.task, reply);
     if (projectId === false) return;
 
@@ -47,8 +54,9 @@ export function registerEventRoutes(
     let closed = false;
 
     const writeRow = (row: EventRow) => {
-      reply.raw.write(`id: ${row.id}\ndata: ${JSON.stringify(row)}\n\n`);
-      lastId = row.id;
+      const event = toProjectEventDto(row);
+      reply.raw.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`);
+      lastId = event.id;
     };
 
     if (lastId !== undefined) {
@@ -95,6 +103,15 @@ export function registerEventRoutes(
       req.raw.socket?.on('close', cleanup);
     });
   });
+}
+
+function parseEventQuery(req: FastifyRequest, reply: FastifyReply): ProjectEventsQuery | null {
+  const parsedQuery = ProjectEventsQuerySchema.safeParse(req.query ?? {});
+  if (!parsedQuery.success) {
+    err(reply, 400, 'bad_request', 'Invalid events query');
+    return null;
+  }
+  return parsedQuery.data;
 }
 
 async function resolveEventProjectFilter(

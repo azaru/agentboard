@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  evaluatePolicyGates,
-  type Db,
   type Task,
   type WorkflowConfig,
 } from './index.js';
+import { evaluatePolicyGates } from './infra.js';
+import type { Db } from './types.js';
 
 describe('policy gates', () => {
   it('is a no-op when policy is disabled', async () => {
@@ -89,47 +89,6 @@ describe('policy gates', () => {
     });
   });
 
-  it('blocks self-reported verify when attested trust is required', async () => {
-    const decision = await evaluatePolicyGates({
-      db: dbWithVerify('workflow.verify_passed', 'self_reported'),
-      config: workflow({
-        policyGates: {
-          requireGreenVerify: true,
-          requireHumanApproval: true,
-          verifyTrust: 'attested',
-          targetStates: ['done'],
-        },
-      }),
-      task: task(),
-      from: 'review',
-      to: 'done',
-      actor: 'alice',
-    });
-
-    expect(decision.reasons).toEqual(['missing_attested_verify']);
-    expect(decision.evidence.latestVerifyTrust).toBe('self_reported');
-  });
-
-  it('allows attested verify when attested trust is required', async () => {
-    const decision = await evaluatePolicyGates({
-      db: dbWithVerify('workflow.verify_passed', 'attested'),
-      config: workflow({
-        policyGates: {
-          requireGreenVerify: true,
-          requireHumanApproval: true,
-          verifyTrust: 'attested',
-          targetStates: ['done'],
-        },
-      }),
-      task: task(),
-      from: 'review',
-      to: 'done',
-      actor: 'alice',
-    });
-
-    expect(decision.reasons).toEqual([]);
-    expect(decision.allowed).toBe(true);
-  });
 });
 
 function dbWithVerify(

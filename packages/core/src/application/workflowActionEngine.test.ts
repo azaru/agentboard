@@ -15,10 +15,6 @@ vi.mock('../workflowActionRuns.js', () => ({
   recordWorkflowActionRun: mocks.recordWorkflowActionRun,
 }));
 
-vi.mock('./publicationOutbox.js', () => ({
-  enqueueArtifactPublishJobs: vi.fn(),
-}));
-
 import { executeRunFinishedActions } from './workflowActionEngine.js';
 
 describe('executeRunFinishedActions artifact.validate clarify contracts', () => {
@@ -43,8 +39,7 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
         type: 'artifact.validate',
         required: ['refined-spec.md'],
       }],
-      artifactAdapters: [],
-    })).resolves.toMatchObject({ verifyGateFailed: false });
+    })).resolves.toBeUndefined();
 
     expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       actionType: 'artifact.validate',
@@ -79,7 +74,6 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
         type: 'artifact.validate',
         required: ['refined-spec.md'],
       }],
-      artifactAdapters: [],
     })).rejects.toBeInstanceOf(ValidationError);
 
     expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
@@ -116,7 +110,6 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
         type: 'artifact.validate',
         required: ['refined-spec.md'],
       }],
-      artifactAdapters: [],
     })).rejects.toBeInstanceOf(ValidationError);
 
     expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
@@ -152,7 +145,6 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
         type: 'artifact.validate',
         required: ['refined-spec.md'],
       }],
-      artifactAdapters: [],
     })).rejects.toBeInstanceOf(ValidationError);
 
     expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
@@ -165,7 +157,7 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
     }));
   });
 
-  it('accepts technical-scope.json when it matches acceptance ids', async () => {
+  it('accepts acceptance.json as the machine contract', async () => {
     await expect(executeRunFinishedActions({} as never, {
       projectId: 'project-1',
       task: task(),
@@ -175,16 +167,14 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
       artifacts: [
         { name: 'tech-spec.md', content: techSpec() },
         { name: 'acceptance.json', content: JSON.stringify(acceptance()) },
-        { name: 'technical-scope.json', content: JSON.stringify(technicalScope()) },
       ],
       comments: [],
       actions: [{
         type: 'artifact.validate',
-        required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
+        required: ['tech-spec.md', 'acceptance.json'],
         acceptance: ['acceptance.json'],
       }],
-      artifactAdapters: [],
-    })).resolves.toMatchObject({ verifyGateFailed: false });
+    })).resolves.toBeUndefined();
 
     expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       actionType: 'artifact.validate',
@@ -221,16 +211,14 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
             ),
         },
         { name: 'acceptance.json', content: JSON.stringify(acceptance()) },
-        { name: 'technical-scope.json', content: JSON.stringify(technicalScope()) },
       ],
       comments: [],
       actions: [{
         type: 'artifact.validate',
-        required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
+        required: ['tech-spec.md', 'acceptance.json'],
         acceptance: ['acceptance.json'],
       }],
-      artifactAdapters: [],
-    })).resolves.toMatchObject({ verifyGateFailed: false });
+    })).resolves.toBeUndefined();
   });
 
   it('rejects tech-spec.md when required plan sections are missing or generic', async () => {
@@ -254,15 +242,13 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
           ].join('\n'),
         },
         { name: 'acceptance.json', content: JSON.stringify(acceptance()) },
-        { name: 'technical-scope.json', content: JSON.stringify(technicalScope()) },
       ],
       comments: [],
       actions: [{
         type: 'artifact.validate',
-        required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
+        required: ['tech-spec.md', 'acceptance.json'],
         acceptance: ['acceptance.json'],
       }],
-      artifactAdapters: [],
     })).rejects.toBeInstanceOf(ValidationError);
 
     expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
@@ -271,50 +257,6 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
       output: expect.objectContaining({
         artifact: 'tech-spec.md',
         fieldPath: 'tech-spec.md#implementation-plan',
-      }),
-    }));
-  });
-
-  it('blocks run finish when technical-scope.json references a missing acceptance id', async () => {
-    await expect(executeRunFinishedActions({} as never, {
-      projectId: 'project-1',
-      task: task(),
-      run: run(),
-      actor: 'runner-1',
-      status: 'succeeded',
-      artifacts: [
-        { name: 'tech-spec.md', content: techSpec() },
-        { name: 'acceptance.json', content: JSON.stringify(acceptance()) },
-        {
-          name: 'technical-scope.json',
-          content: JSON.stringify({
-            ...technicalScope(),
-            verificationPlan: [{ acceptanceId: 'missing-id', repo: 'api', command: 'pnpm test' }],
-          }),
-        },
-      ],
-      comments: [],
-      actions: [{
-        type: 'artifact.validate',
-        required: ['tech-spec.md', 'acceptance.json', 'technical-scope.json'],
-        acceptance: ['acceptance.json'],
-      }],
-      artifactAdapters: [],
-    })).rejects.toBeInstanceOf(ValidationError);
-
-    expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      actionType: 'artifact.validate',
-      status: 'failed',
-      output: expect.objectContaining({
-        artifact: 'technical-scope.json',
-        fieldPath: 'verificationPlan[0].acceptanceId',
-      }),
-    }));
-    expect(mocks.appendEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      type: 'workflow.action_failed',
-      payload: expect.objectContaining({
-        artifact: 'technical-scope.json',
-        fieldPath: 'verificationPlan[0].acceptanceId',
       }),
     }));
   });
@@ -334,7 +276,6 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
         type: 'artifact.validate',
         required: ['refined-spec.md'],
       }],
-      artifactAdapters: [],
     })).rejects.toBeInstanceOf(ValidationError);
 
     expect(mocks.recordWorkflowActionRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
@@ -373,8 +314,7 @@ describe('executeRunFinishedActions artifact.validate clarify contracts', () => 
         type: 'artifact.validate',
         required: ['refined-spec.md'],
       }],
-      artifactAdapters: [],
-    })).resolves.toMatchObject({ verifyGateFailed: false });
+    })).resolves.toBeUndefined();
   });
 });
 
@@ -511,20 +451,6 @@ function questionAnalysis(): string {
     '## Recommended Answer',
     'Cover the customer/BYO agent runner setup path first because it matches the product model.',
   ].join('\n');
-}
-
-function technicalScope() {
-  return {
-    schemaVersion: 1,
-    affectedRepos: [{ repo: 'api', reason: 'Endpoint change', confidence: 'high' }],
-    components: [{ repo: 'api', pathGlob: 'packages/api/**', type: 'backend' }],
-    owners: ['platform'],
-    reviewers: ['tech-lead'],
-    risks: ['Migration drift'],
-    noGoZones: ['packages/api/legacy/**'],
-    verificationPlan: [{ acceptanceId: 'tests-pass', repo: 'api', command: 'pnpm test' }],
-    implementationNotes: 'Keep changes inside packages/api.',
-  };
 }
 
 function task(): Task {

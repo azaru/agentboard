@@ -1,12 +1,13 @@
 import type { Command } from 'commander';
+import type { AgentBoardApiClient } from '@agentboard/api-client';
 import type {
-  AgentBoardApiClient,
   ContextResponse,
   WorkflowStateDefinition,
-} from '@agentboard/api-client';
+} from '@agentboard/contracts';
 import { apiClient, printError, getExitCode, requireProject, type Config } from '../client.js';
 import { formatKeyValue } from '../output.js';
 import { writeJson } from '../json.js';
+import { parseTtlSeconds } from './ttl.js';
 
 async function findFirstQueueState(
   config: Config,
@@ -22,7 +23,7 @@ function firstQueueState(
   source: string
 ): string {
   for (const [id, def] of Object.entries(states)) {
-    if (def?.on_enter?.mode === 'queue' || def?.onEnter?.mode === 'queue') return id;
+    if (def?.onEnter?.mode === 'queue') return id;
   }
   throw new Error(`No queue state found in ${source}`);
 }
@@ -37,10 +38,10 @@ export function registerNext(program: Command, getConfig: () => Config): void {
     .action(async (opts: { column?: string; claim?: boolean; ttl?: string }) => {
       const config = getConfig();
       try {
+        const ttlSeconds = parseTtlSeconds(opts.ttl);
         const client = apiClient(config);
         const project = requireProject(config);
         const state = opts.column ?? (await findFirstQueueState(config, client));
-        const ttlSeconds = Number(opts.ttl ?? 60) * 60;
 
         if (opts.claim) {
           const task = await client.claimNextProjectTask(project, {

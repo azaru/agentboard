@@ -1,5 +1,4 @@
 import type {
-  AgentExecutorType,
   AgentProfile,
   AgentProfileCapability,
   AgentProfileSnapshot,
@@ -14,7 +13,6 @@ type AgentProfileRow = {
   name: string;
   capability: string;
   capabilities?: AgentProfileCapability[] | unknown;
-  executor_type: AgentExecutorType;
   executor_key: string;
   executor_config: Record<string, unknown>;
   prompt_template: string;
@@ -29,7 +27,6 @@ export type AgentProfileInput = {
   name: string;
   capability: string;
   capabilities?: AgentProfileCapability[];
-  executorType?: AgentExecutorType;
   executorKey?: string;
   executorConfig?: Record<string, unknown>;
   promptTemplate?: string;
@@ -43,7 +40,6 @@ export const DEFAULT_AGENT_PROFILES: AgentProfileInput[] = [
     name: 'Clarify Agent',
     capability: 'clarify',
     capabilities: ['clarify'],
-    executorType: 'remote_worker',
     promptTemplate:
       'Clarify by grilling the docs and code before you ask anything. Read the full work item, prior conversation, previous runs, context docs, and repo evidence; infer what can be inferred; challenge ambiguous terms; and only ask one blocking question at a time. If you ask, use waiting_on_human, include a recommended answer in the comment, and attach clarification-question-analysis.md explaining what you reviewed, what you inferred, why the question is not inferable, and why it blocks progress. If no question remains, attach the required clarify artifact with a concrete plan and succeed.',
   },
@@ -52,7 +48,6 @@ export const DEFAULT_AGENT_PROFILES: AgentProfileInput[] = [
     name: 'Business Clarifier',
     capability: 'clarify',
     capabilities: ['clarify'],
-    executorType: 'remote_worker',
     promptTemplate:
       'Clarify the business intent behind the work item, not AgentBoard mechanics. Before asking, review the task, conversation, previous runs, docs, and relevant repo/code evidence; infer what can be inferred; and challenge ambiguous product language. Ask exactly one blocking business question at a time only when it cannot be answered from the available evidence. The question comment must include a recommended answer. When you wait, attach clarification-question-analysis.md with reviewed sources, known facts, inferred answers, rejected interpretations, the blocking question, why it is not inferable, why it blocks, and the recommended answer. If no blocking question remains, attach refined-spec.md with sections for business objective, users/stakeholders, user stories, in scope, expected behavior, non-goals, acceptance criteria, business plan, inferred answers/evidence, assumptions, rejected interpretations, and residual risks/questions. If the original issue lacks user stories, expected behavior, or acceptance criteria, add concrete inferred versions to refined-spec.md instead of asking unless a genuinely blocking business decision is missing; then succeed.',
   },
@@ -61,16 +56,14 @@ export const DEFAULT_AGENT_PROFILES: AgentProfileInput[] = [
     name: 'Technical Clarifier',
     capability: 'clarify',
     capabilities: ['clarify'],
-    executorType: 'remote_worker',
     promptTemplate:
-      'Clarify the technical implementation path from refined-spec.md, task context, prior conversation, previous runs, docs, and repo/code evidence. Explore the existing code before asking, infer what can be inferred, and challenge ambiguous technical terms or scope. Ask exactly one blocking technical question at a time only when the answer is not recoverable from code, docs, or prior context. The question comment must include a recommended answer. When you wait, attach clarification-question-analysis.md with reviewed sources, known facts, inferred answers, rejected interpretations, the blocking question, why it is not inferable, why it blocks, and the recommended answer. If no blocking question remains, attach tech-spec.md with sections for implementation plan, components/paths, data/API/workflow changes, edge cases, verification plan, risks, inferred answers/evidence, assumptions, and rejected interpretations. Also attach acceptance.json using schemaVersion 2 with verifiable id/description/check criteria plus repo/cwd/scope when known, and technical-scope.json using schemaVersion 1 with affectedRepos, components, owners, reviewers, risks, noGoZones, verificationPlan entries referencing acceptance ids, and implementationNotes; then succeed.',
+      'Clarify the technical implementation path from refined-spec.md, task context, prior conversation, previous runs, docs, and repo/code evidence. Explore the existing code before asking, infer what can be inferred, and challenge ambiguous technical terms or scope. Ask exactly one blocking question at a time only when the answer is not recoverable from code, docs, or prior context. The question comment must include a recommended answer. When you wait, attach clarification-question-analysis.md with reviewed sources, known facts, inferred answers, rejected interpretations, the blocking question, why it is not inferable, why it blocks, and the recommended answer. If no blocking question remains, attach tech-spec.md with sections for implementation plan, components/paths, data/API/workflow changes, edge cases, verification plan, risks, inferred answers/evidence, assumptions, and rejected interpretations. Also attach acceptance.json using schemaVersion 2 with verifiable id/description/check criteria plus repo/cwd/scope when known; then succeed.',
   },
   {
     key: 'claude-code',
     name: 'Claude Code',
     capability: 'implement',
     capabilities: ['implement', 'feature', 'bugfix', 'refactor', 'test'],
-    executorType: 'remote_worker',
     executorKey: 'claude-code',
     executorConfig: { reference: true },
     promptTemplate:
@@ -82,7 +75,6 @@ export const DEFAULT_AGENT_PROFILES: AgentProfileInput[] = [
     name: 'Codex CLI',
     capability: 'implement',
     capabilities: ['implement', 'feature', 'bugfix', 'refactor', 'test'],
-    executorType: 'remote_worker',
     executorKey: 'codex-cli',
     executorConfig: { reference: true },
     promptTemplate:
@@ -94,7 +86,6 @@ export const DEFAULT_AGENT_PROFILES: AgentProfileInput[] = [
     name: 'Cursor CLI',
     capability: 'implement',
     capabilities: ['implement', 'feature', 'refactor'],
-    executorType: 'remote_worker',
     executorKey: 'cursor-cli',
     executorConfig: { reference: true },
     promptTemplate:
@@ -106,7 +97,6 @@ export const DEFAULT_AGENT_PROFILES: AgentProfileInput[] = [
     name: 'OpenHands',
     capability: 'implement',
     capabilities: ['implement', 'feature', 'bugfix', 'test'],
-    executorType: 'remote_worker',
     executorKey: 'openhands',
     executorConfig: { reference: true },
     promptTemplate:
@@ -139,7 +129,7 @@ function normalizeKey(key: string): string {
   return trimmed;
 }
 
-function normalizeExecutorKey(key: string | undefined, executorType: AgentExecutorType): string {
+function normalizeExecutorKey(key: string | undefined): string {
   const trimmed = key?.trim();
   if (trimmed) return trimmed;
   return 'polling-worker';
@@ -182,7 +172,6 @@ function rowToAgentProfile(row: AgentProfileRow): AgentProfile {
     name: row.name,
     capability: row.capability,
     capabilities,
-    executorType: row.executor_type,
     executorKey: row.executor_key,
     executorConfig: row.executor_config ?? {},
     promptTemplate: row.prompt_template,
@@ -200,7 +189,6 @@ export function snapshotAgentProfile(profile: AgentProfile): AgentProfileSnapsho
     name: profile.name,
     capability: profile.capability,
     capabilities: profile.capabilities,
-    executorType: profile.executorType,
     executorKey: profile.executorKey,
     executorConfig: profile.executorConfig,
     promptTemplate: profile.promptTemplate,
@@ -215,7 +203,6 @@ export function fallbackAgentProfileSnapshot(workflow: string): AgentProfileSnap
     name: workflow,
     capability: workflow,
     capabilities: ['implement'],
-    executorType: 'remote_worker',
     executorKey: 'polling-worker',
     executorConfig: {},
     promptTemplate: '',
@@ -237,8 +224,8 @@ export async function ensureDefaultAgentProfiles(db: Db, projectId: string): Pro
         profile.name,
         profile.capability,
         JSON.stringify(normalizeCapabilities(profile.capabilities, profile.capability)),
-        profile.executorType ?? 'remote_worker',
-        normalizeExecutorKey(profile.executorKey, profile.executorType ?? 'remote_worker'),
+        'remote_worker',
+        normalizeExecutorKey(profile.executorKey),
         JSON.stringify(profile.executorConfig ?? {}),
         profile.promptTemplate ?? '',
         JSON.stringify(profile.modelConfig ?? {}),
@@ -276,8 +263,7 @@ export async function createAgentProfile(
   const key = normalizeKey(input.key);
   const name = input.name.trim();
   const capability = input.capability.trim();
-  const executorType = input.executorType ?? 'remote_worker';
-  const executorKey = normalizeExecutorKey(input.executorKey, executorType);
+  const executorKey = normalizeExecutorKey(input.executorKey);
   const capabilities = normalizeCapabilities(input.capabilities, capability);
   if (!name) throw new ValidationError('agent profile name is required', ['agent profile name is required']);
   if (!capability) {
@@ -296,7 +282,7 @@ export async function createAgentProfile(
       name,
       capability,
       JSON.stringify(capabilities),
-      executorType,
+      'remote_worker',
       executorKey,
       JSON.stringify(input.executorConfig ?? {}),
       input.promptTemplate ?? '',
@@ -321,12 +307,9 @@ export async function updateAgentProfile(
   if (current.rows.length === 0) throw new NotFoundError(`Agent profile '${profileId}' not found`);
   const existing = rowToAgentProfile(current.rows[0]!);
 
-  const executorType = input.executorType ?? existing.executorType;
   const executorKey = input.executorKey !== undefined
-    ? normalizeExecutorKey(input.executorKey, executorType)
-    : input.executorType !== undefined
-      ? normalizeExecutorKey(undefined, executorType)
-      : existing.executorKey;
+    ? normalizeExecutorKey(input.executorKey)
+    : existing.executorKey;
 
   const next = {
     key: input.key !== undefined ? normalizeKey(input.key) : existing.key,
@@ -335,7 +318,6 @@ export async function updateAgentProfile(
     capabilities: input.capabilities !== undefined
       ? normalizeCapabilities(input.capabilities, input.capability ?? existing.capability)
       : existing.capabilities,
-    executorType,
     executorKey,
     executorConfig: input.executorConfig ?? existing.executorConfig,
     promptTemplate: input.promptTemplate ?? existing.promptTemplate,
@@ -353,12 +335,11 @@ export async function updateAgentProfile(
          name = $4,
          capability = $5,
          capabilities = $6,
-         executor_type = $7,
-         executor_key = $8,
-         executor_config = $9,
-         prompt_template = $10,
-         model_config = $11,
-         enabled = $12,
+         executor_key = $7,
+         executor_config = $8,
+         prompt_template = $9,
+         model_config = $10,
+         enabled = $11,
          updated_at = now()
      WHERE project_id = $1 AND id = $2
      RETURNING *`,
@@ -369,7 +350,6 @@ export async function updateAgentProfile(
       next.name,
       next.capability,
       JSON.stringify(next.capabilities),
-      next.executorType,
       next.executorKey,
       JSON.stringify(next.executorConfig),
       next.promptTemplate,

@@ -1,4 +1,4 @@
-import type { RunEvidenceSnapshot } from '@agentboard/api-client';
+import type { RunEvidenceSnapshot } from '@agentboard/contracts';
 import type { Command } from 'commander';
 import {
   CliError,

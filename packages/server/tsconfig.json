@@ -6,6 +6,7 @@
   },
   "include": ["src"],
   "references": [
+    { "path": "../contracts" },
     { "path": "../core" },
     { "path": "../adapter-jira" },
     { "path": "../adapter-github-prs" },

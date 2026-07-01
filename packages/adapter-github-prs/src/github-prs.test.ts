@@ -6,8 +6,6 @@ import {
   normalizeGitHubCommentEvent,
   normalizeGitHubPullRequestEvent,
   parseAgentBranch,
-  parseRepositoryFromRemote,
-  planGitHubPullRequest,
   taskKeyFromAgentBranch,
 } from './index.js';
 
@@ -85,6 +83,7 @@ describe('github prs webhook capability', () => {
       scope: { projectId: 'project-1', projectSlug: 'project-one', initialState: 'backlog' },
       taskKey: 'SOFT-1',
       runIdPrefix: '1234abcd',
+      targetState: 'review',
     });
     expect(runtime.workItems.moveByKey).toHaveBeenCalledWith({
       scope: { projectId: 'project-1', projectSlug: 'project-one', initialState: 'backlog' },
@@ -161,7 +160,7 @@ function fakeWebhookRuntime(overrides: {
     comments: {
       addExternal: vi.fn(),
     },
-    jiraBoardMappings: {
+    jiraProjectMappings: {
       resolveProjectMappings: vi.fn(),
     },
   };
@@ -195,16 +194,6 @@ describe('github prs comment mirror capability', () => {
       task,
       integrations: [other, integration] as never,
     })?.id).toBe('github-app');
-  });
-});
-
-describe('parseRepositoryFromRemote', () => {
-  it('parses https and ssh remotes, with or without .git', () => {
-    expect(parseRepositoryFromRemote('https://github.com/acme/api.git')).toBe('acme/api');
-    expect(parseRepositoryFromRemote('https://github.com/acme/api')).toBe('acme/api');
-    expect(parseRepositoryFromRemote('git@github.com:acme/api.git')).toBe('acme/api');
-    expect(parseRepositoryFromRemote(undefined)).toBeNull();
-    expect(parseRepositoryFromRemote('not-a-remote')).toBeNull();
   });
 });
 
@@ -304,98 +293,3 @@ describe('github prs normalizers', () => {
     });
   });
 });
-
-describe('planGitHubPullRequest', () => {
-  const task = { taskId: 't1', taskKey: 'SOFT-12', taskTitle: 'Add login', projectId: 'p1' };
-  const head = { branch: 'agentboard/SOFT-12-550e8400', sha: 'abc1234', remoteUrl: 'https://github.com/acme/api.git' };
-
-  it('plans a PR when the integration repository matches the pushed remote', () => {
-    const plan = planGitHubPullRequest({
-      task,
-      integration: { id: 'i1', config: { repositories: [{ repository: 'acme/api', defaultBranch: 'develop' }] } },
-      head,
-    });
-    expect(plan).toMatchObject({
-      repository: 'acme/api',
-      baseBranch: 'develop',
-      headBranch: 'agentboard/SOFT-12-550e8400',
-      title: 'SOFT-12: Add login',
-    });
-  });
-
-  it('prefers the runner-reported base branch over integration config', () => {
-    const plan = planGitHubPullRequest({
-      task,
-      integration: { id: 'i1', config: { repositories: [{ repository: 'acme/api', defaultBranch: 'develop' }] } },
-      head: { ...head, baseBranch: 'release/2026-06' },
-    });
-    expect(plan?.baseBranch).toBe('release/2026-06');
-  });
-
-  it('returns null when no configured repository matches the remote', () => {
-    expect(planGitHubPullRequest({
-      task,
-      integration: { id: 'i1', config: { repository: 'acme/other' } },
-      head,
-    })).toBeNull();
-  });
-
-  it('defaults base branch to main when none is configured', () => {
-    const plan = planGitHubPullRequest({
-      task,
-      integration: { id: 'i1', config: { repository: 'acme/api' } },
-      head,
-    });
-    expect(plan?.baseBranch).toBe('main');
-  });
-
-  it('omits context rationale by default', () => {
-    const plan = planGitHubPullRequest({
-      task,
-      integration: { id: 'i1', config: { repository: 'acme/api' } },
-      head,
-      evidence: [evidence()],
-    });
-
-    expect(plan?.body).not.toContain('Context and rationale');
-  });
-
-  it('renders links-only rationale without evidence content', () => {
-    const plan = planGitHubPullRequest({
-      task,
-      integration: { id: 'i1', config: { repository: 'acme/api', rationaleLevel: 'links-only' } },
-      head,
-      evidence: [evidence({ url: 'https://docs.local/private', content: 'sensitive full content' })],
-    });
-
-    expect(plan?.body).toContain('## Context and rationale');
-    expect(plan?.body).toContain('[ADR-1](https://docs.local/private)');
-    expect(plan?.body).not.toContain('sensitive full content');
-  });
-
-  it('renders truncated summary rationale when enabled', () => {
-    const plan = planGitHubPullRequest({
-      task,
-      integration: { id: 'i1', config: { repository: 'acme/api', rationaleLevel: 'summary' } },
-      head,
-      evidence: [evidence({ content: 'x'.repeat(400) })],
-    });
-
-    expect(plan?.body).toContain('## Context and rationale');
-    expect(plan?.body).toContain(`${'x'.repeat(240)}...`);
-    expect(plan?.body).not.toContain('x'.repeat(300));
-  });
-});
-
-function evidence(overrides: Partial<import('@agentboard/core').ContextEvidence> = {}): import('@agentboard/core').ContextEvidence {
-  return {
-    sourceKey: 'project.decisions',
-    provider: 'agentboard-context',
-    kind: 'decision',
-    id: 'adr-1',
-    title: 'ADR-1',
-    content: 'Use existing auth pattern.',
-    score: 0.9,
-    ...overrides,
-  };
-}

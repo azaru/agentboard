@@ -26,12 +26,18 @@ importers:
 
   packages/adapter-confluence:
     dependencies:
+      '@agentboard/adapter-kit':
+        specifier: workspace:*
+        version: link:../adapter-kit
       '@agentboard/core':
         specifier: workspace:*
         version: link:../core
 
   packages/adapter-github-prs:
     dependencies:
+      '@agentboard/adapter-kit':
+        specifier: workspace:*
+        version: link:../adapter-kit
       '@agentboard/core':
         specifier: workspace:*
         version: link:../core
@@ -41,6 +47,9 @@ importers:
 
   packages/adapter-jira:
     dependencies:
+      '@agentboard/adapter-kit':
+        specifier: workspace:*
+        version: link:../adapter-kit
       '@agentboard/core':
         specifier: workspace:*
         version: link:../core
@@ -48,13 +57,22 @@ importers:
         specifier: ^5.1.0
         version: 5.8.5
 
-  packages/api-client: {}
+  packages/adapter-kit: {}
+
+  packages/api-client:
+    dependencies:
+      '@agentboard/contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
   packages/cli:
     dependencies:
       '@agentboard/api-client':
         specifier: workspace:*
         version: link:../api-client
+      '@agentboard/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@agentboard/runner':
         specifier: workspace:*
         version: link:../runner
@@ -62,8 +80,17 @@ importers:
         specifier: ^12.1.0
         version: 12.1.0
 
+  packages/contracts:
+    dependencies:
+      zod:
+        specifier: ^3.23.0
+        version: 3.25.76
+
   packages/core:
     dependencies:
+      '@agentboard/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       pg:
         specifier: ^8.13.0
         version: 8.21.0
@@ -79,6 +106,9 @@ importers:
       '@agentboard/api-client':
         specifier: workspace:*
         version: link:../api-client
+      '@agentboard/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@agentboard/core':
         specifier: workspace:*
         version: link:../core
@@ -97,6 +127,9 @@ importers:
       '@agentboard/adapter-jira':
         specifier: workspace:*
         version: link:../adapter-jira
+      '@agentboard/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@agentboard/core':
         specifier: workspace:*
         version: link:../core

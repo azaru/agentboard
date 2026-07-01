@@ -7,7 +7,6 @@ export type {
   Project,
   ProjectIntegration,
   ProjectTemplate,
-  AgentExecutorType,
   AgentProfile,
   AgentProfileCapability,
   AgentProfileSnapshot,
@@ -18,12 +17,8 @@ export type {
   EventRow,
   ContextDoc,
   Comment,
-  CommentMirrorJob,
-  CommentMirrorJobStatus,
-  ClaimedCommentMirrorJob,
   ContextEvidence,
   ContextEvidenceKind,
-  ContextEvidenceCacheEntry,
   DocumentationSyncIssue,
   DocumentationSyncIssueSeverity,
   DocumentationSyncIssueSourceType,
@@ -34,32 +29,20 @@ export type {
   DesignDecisionType,
   DocumentationDocument,
   DocumentationSearchResult,
-  DocumentationPublishJob,
-  DocumentationPublishJobStatus,
-  PrOpenJob,
-  PrOpenJobStatus,
-  ClaimedWorkItemTransitionJob,
-  WorkItemTransitionJob,
-  WorkItemTransitionJobStatus,
-  WorkflowActionRun,
-  WorkflowActionStatus,
   VerificationCheck,
   VerificationTrustLevel,
   VerificationAttestation,
   RunVerificationResult,
-  Db,
 } from './types.js';
 
 export type {
   AdapterRuntime,
   AdapterArtifact,
-  ArtifactPublishPlan,
-  ArtifactPublishResult,
-  ArtifactPublishTaskContext,
+  DocumentationPublishResult,
+  AdapterTaskContext,
   AdapterCapabilities,
   AdapterCapabilityName,
   AdapterKind,
-  ArtifactPublishCapability,
   CapabilityAdapter,
   CatalogCapability,
   CommentMirrorCapability,
@@ -85,7 +68,7 @@ export type {
   WebhookRuntime,
   WorkItemSourceCapability,
 } from './adapters.js';
-export { capabilityNames, readStateMap } from './adapters.js';
+export { capabilityNames } from './adapters.js';
 
 export type {
   WorkflowConfig,
@@ -94,46 +77,15 @@ export type {
   JiraAdapterConfig,
   ValidationResult,
 } from './config.js';
-export { parseConfig, allowedTransitions } from './config.js';
+export { parseConfig } from './config.js';
+
+export { listEvents } from './events.js';
 
 export {
-  ACCEPTANCE_SCHEMA_VERSION,
-  ACCEPTANCE_SCHEMA_VERSION_V1,
-  parseAcceptance,
-  type AcceptanceCriterion,
-  type AcceptanceSpec,
-} from './acceptance.js';
-
-export {
-  TECHNICAL_SCOPE_SCHEMA_VERSION,
-  parseTechnicalScope,
-  validateTechnicalScopeAcceptanceRefs,
-  type TechnicalScope,
-} from './technicalScope.js';
-
-export { createPool, withTransaction } from './db.js';
-export {
-  ALLOW_NON_TEST_DATABASE_ENV,
-  extractDatabaseName,
-  isClearlyTestDatabase,
-  shouldSkipIntegrationTests,
-} from './integrationTestGuard.js';
-
-export { appendEvent, listEvents } from './events.js';
-
-export {
-  createProject,
-  createProjectIntegration,
   deleteProject,
-  getDefaultOrganization,
   getProject,
-  getProjectIntegrationCredentials,
-  getProjectTemplate,
-  listProjectIntegrations,
-  listEnabledProjectIntegrationsByProvider,
   listProjects,
   listProjectTemplates,
-  updateProjectIntegration,
 } from './projects.js';
 
 export {
@@ -142,73 +94,42 @@ export {
 } from './projectWorkflow.js';
 
 export {
-  AGENT_PROFILE_CAPABILITIES,
   createAgentProfile,
-  DEFAULT_AGENT_PROFILES,
-  ensureDefaultAgentProfiles,
-  fallbackAgentProfileSnapshot,
   listAgentProfiles,
-  REFERENCE_BYO_AGENT_PROFILE_KEYS,
-  resolveAgentProfileForTask,
-  snapshotAgentProfile,
   updateAgentProfile,
 } from './agentProfiles.js';
 
+export type {
+  ProjectTaskRef,
+  TaskMetadata,
+  TaskMetadataAutomation,
+  TaskMetadataAutomationSource,
+  TaskMetadataFilter,
+  TransitionPrincipal,
+} from './application/taskUseCases.js';
+
 export {
-  createExternalTaskForProjectIfAbsent,
+  checkProjectTaskChecklistItem,
+  claimNextProjectTask,
+  claimProjectTask,
+  completeProjectTask,
+  attachProjectTaskContext,
+  createProjectTaskRun,
   createTaskForProject,
   getProjectTask,
-  getTaskByExternal,
+  getProjectTaskContext,
+  getProjectTaskDetail,
+  listProjectTaskComments,
   listProjectTasks,
   moveProjectTask,
-  checkProjectTaskChecklistItem,
-  claimProjectTask,
-  claimNextProjectTask,
   releaseProjectTask,
-  completeProjectTask,
-  markTaskExternalDeleted,
-  restoreTaskExternal,
   updateProjectTaskMetadata,
-  validateTaskMetadata,
-  type ProjectTaskRef,
-  type TaskMetadata,
-  type TaskMetadataAutomation,
-  type TaskMetadataAutomationSource,
-  type TaskMetadataFilter,
-  type TransitionPrincipal,
-} from './tasks.js';
+} from './application/taskUseCases.js';
 
 export {
-  createPendingRun,
-  createRun,
-  getRun,
-  getRunProjectScope,
-  listRuns,
-  startRun,
-  finishRun,
-  type CreatePendingRunInput,
-  type PendingRunAgentProfile,
-} from './runs.js';
-
-export {
-  createDesignDecision,
   DECISION_STATUSES,
   DECISION_TYPES,
-  getDesignDecision,
-  listDesignDecisions,
-  markMissingSyncedDesignDecisionsDeleted,
-  setDecisionConfluencePublishKey,
-  updateDesignDecision,
-  upsertSyncedDesignDecision,
-  type DesignDecisionInput,
-  type DesignDecisionUpdate,
-  type SyncedDesignDecisionInput,
 } from './designDecisions.js';
-
-export {
-  getContextEvidenceCache,
-  setContextEvidenceCache,
-} from './contextEvidenceCache.js';
 
 export {
   contextBudgetFromAgentProfile,
@@ -219,70 +140,13 @@ export {
 } from './contextScoring.js';
 
 export {
-  normalizeRunUsage,
-  outputWithNormalizedUsage,
-} from './runUsage.js';
-
-export {
-  createEmbeddingProviderFromEnv,
-  createOpenAICompatibleEmbeddingProvider,
-  EmbeddingProviderError,
   type EmbeddingProvider,
-  type OpenAICompatibleEmbeddingProviderConfig,
 } from './embeddingProvider.js';
 
 export {
-  chunkSemanticText,
-  claimSemanticMemoryIndexJobs,
-  enqueueSemanticMemoryIndexJob,
-  findSimilarTasksByText,
-  findSimilarTasksSemantically,
-  hashSemanticContent,
-  indexDocumentationSemanticMemory,
-  indexTaskSemanticMemory,
-  processSemanticMemoryIndexJob,
-  processSemanticMemoryIndexJobs,
-  searchDocumentationSemantically,
-  type ChunkTextOptions,
-  type SemanticMemoryIndexJob,
-  type SemanticMemoryIndexJobStatus,
-  type SemanticMemoryIndexResult,
-  type SemanticMemorySourceType,
-  type SemanticSearchOptions,
-} from './semanticMemory.js';
-
-export {
-  evaluateSemanticMemoryRecall,
-  type SemanticMemoryEvaluationCase,
-  type SemanticMemoryEvaluationResult,
-} from './semanticMemoryEvaluation.js';
-
-export {
-  evaluatePolicyGates,
   type PolicyGateDecision,
   type PolicyGateReason,
-} from './policyGates.js';
-
-export {
-  listWorkflowActionRuns,
-  recordWorkflowActionRun,
-} from './workflowActionRuns.js';
-
-export {
-  contextSourcesForWorkflow,
-  documentationFromEvidence,
-  gatherContextEvidence,
-  isBuiltInContextSource,
-} from './application/contextOrchestrator.js';
-
-export {
-  contextPrepareSources,
-  decisionCheckAreas,
-  executeRunFinishedActions,
-  recordWorkItemActions,
-  workflowActionContextForTask,
-  type WorkflowActionContext,
-} from './application/workflowActionEngine.js';
+} from './domain/policyGates.js';
 
 export {
   finishRunWorkItem,
@@ -291,6 +155,9 @@ export {
   listRunItems,
   recordRunDeliveredContextWork,
   startRunWork,
+  type CommentMirrorPlanner,
+  type ContextSourceProvider,
+  type PullRequestPlanner,
   type RunListInput,
   type RunWorkItem,
 } from './application/runUseCases.js';
@@ -312,25 +179,9 @@ export {
 } from './application/projectIntegrationSync.js';
 
 export {
-  computeProjectMetrics,
-  getProjectMetrics,
-  type ComputeMetricsOptions,
-  type MetricsEvent,
-  type ProjectMetrics,
-  type WaitingOnHumanAgeMetrics,
-} from './application/projectMetrics.js';
-
-export {
   getProjectDashboard,
   type ProjectDashboard,
 } from './application/projectDashboard.js';
-
-export {
-  computeProjectAdoption,
-  getProjectAdoption,
-  type AdoptionEvent,
-  type ProjectAdoption,
-} from './application/projectAdoption.js';
 
 export {
   exportProjectAuditEvents,
@@ -353,15 +204,6 @@ export {
   type ProjectIntegrationManagementInput,
   type ProjectIntegrationUpdateInput,
 } from './application/projectIntegrationManagement.js';
-
-export {
-  createProjectAgentProfile,
-  listProjectAgentProfiles,
-  updateProjectAgentProfile,
-  type ProjectAgentProfileCreateInput,
-  type ProjectAgentProfileManagementInput,
-  type ProjectAgentProfileUpdateInput,
-} from './application/agentProfileManagement.js';
 
 export {
   createProjectDesignDecision,
@@ -391,7 +233,6 @@ export {
 } from './application/projectMemoryQueries.js';
 
 export {
-  MAX_OUTBOX_ATTEMPTS,
   listProjectOutboxIssues,
   retryProjectOutboxIssue,
   type ListProjectOutboxIssuesInput,
@@ -401,40 +242,16 @@ export {
 } from './outboxIssues.js';
 
 export {
-  attachTaskContextDoc,
-  claimNextTaskInProject,
-  claimProjectTaskWork,
-  completeProjectTaskWork,
-  createProjectTask,
-  createTaskRun,
-  getTaskContextDocs,
-  getTaskDetail,
-  listProjectTaskItems,
-  listTaskComments,
-  moveTaskInProject,
-  releaseProjectTaskWork,
-  setTaskMetadata,
-  type TaskDetail,
-} from './application/taskOperations.js';
-
-export {
   publishDesignDecision,
 } from './application/decisionPublishing.js';
 
 export {
   addTaskCommentAndQueueMirrors,
-  enqueueCommentMirrorJobsForComment,
   type AddTaskCommentResult,
-  type CommentMirrorPlanInput,
 } from './application/commentMirroring.js';
 
 export {
-  clarifySlaDurationSeconds,
-  listProjectClarificationSlaItems,
   processClarificationSlaBreaches,
-  type ClarificationSlaItem,
-  type ClarificationSlaStatus,
-  type ClarificationSlaSweepResult,
 } from './application/clarificationSla.js';
 
 export {
@@ -454,33 +271,9 @@ export {
 } from './application/externalWorkSync.js';
 
 export {
-  enqueueArtifactPublishJobs,
-} from './application/publicationOutbox.js';
-
-export {
-  enqueuePrOpenJobs,
-} from './application/pullRequestOutbox.js';
-
-export {
-  claimPrOpenJobs,
-  enqueuePrOpenJob,
-  markPrOpenJobFailed,
-  markPrOpenJobSucceeded,
-  type PrOpenJobInput,
-} from './prOpenJobs.js';
-
-export {
-  claimWorkItemTransitionJobs,
-  enqueueWorkItemTransitionJob,
-  markWorkItemTransitionJobFailed,
-  markWorkItemTransitionJobSucceeded,
-  type WorkItemTransitionJobInput,
-} from './workItemTransitionJobs.js';
-
-export {
-  resolveJiraProjectBoardMappings,
-  type JiraProjectBoardMapping,
-} from './application/jiraBoardMapping.js';
+  resolveJiraProjectMappings,
+  type JiraProjectMapping,
+} from './application/jiraProjectMapping.js';
 
 export {
   answerClarificationThread,
@@ -488,47 +281,6 @@ export {
   type ClarificationThread,
   type ClarificationThreadProjection,
 } from './application/clarificationThreads.js';
-
-export { attachContext, getContext } from './context.js';
-
-export { addComment, listComments } from './comments.js';
-
-export {
-  claimCommentMirrorJobs,
-  enqueueCommentMirrorJob,
-  markCommentMirrorJobFailed,
-  markCommentMirrorJobSucceeded,
-  type CommentMirrorJobInput,
-} from './commentMirrorJobs.js';
-
-export {
-  listDocumentationSyncIssues,
-  recordDocumentationSyncIssue,
-  resolveDocumentationSyncIssue,
-  resolveStaleDocumentationSyncIssues,
-  type DocumentationSyncIssueInput,
-} from './documentationSyncIssues.js';
-
-export {
-  createRunContextEvidenceSnapshot,
-  getRunContextEvidenceSnapshot,
-  listRunContextEvidenceSnapshots,
-  recordRunDeliveredContext,
-  type RunDocumentationEvidence,
-} from './runContextEvidenceSnapshots.js';
-
-export {
-  claimDocumentationPublishJobs,
-  enqueueDocumentationPublishJob,
-  getDocumentationDocument,
-  getDocumentationDocumentByPublishKey,
-  markDocumentationPublishJobFailed,
-  markDocumentationPublishJobSucceeded,
-  markMissingDocumentationDeleted,
-  searchDocumentation,
-  updateDocumentationSyncState,
-  upsertDocumentationDocument,
-} from './documentation.js';
 
 export { createApiKey, verifyToken } from './auth.js';
 
@@ -541,5 +293,3 @@ export {
   ValidationError,
   MigrationNeededError,
 } from './errors.js';
-
-export { migrate } from './migrate.js';

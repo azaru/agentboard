@@ -1,17 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  type EmbeddingProvider,
+  type Task,
+} from './index.js';
+import {
   chunkSemanticText,
   findSimilarTasksSemantically,
   indexTaskSemanticMemory,
   processSemanticMemoryIndexJob,
   processSemanticMemoryIndexJobs,
-  searchDocumentation,
   searchDocumentationSemantically,
+  searchDocumentation,
   upsertDocumentationDocument,
-  type Db,
-  type EmbeddingProvider,
-  type Task,
-} from './index.js';
+} from './infra.js';
+import type { Db } from './types.js';
 
 const fakeProvider: EmbeddingProvider = {
   model: 'fake-embedding-model',

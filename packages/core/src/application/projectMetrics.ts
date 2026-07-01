@@ -1,5 +1,4 @@
 import type { Db } from '../types.js';
-import type { RunUsage } from '../types.js';
 import { getProjectWorkflow } from '../projectWorkflow.js';
 
 const METRIC_EVENT_TYPES = [
@@ -8,7 +7,6 @@ const METRIC_EVENT_TYPES = [
   'task.state_changed',
   'workflow.verify_passed',
   'workflow.verify_failed',
-  'run.usage_reported',
   'clarification.question_opened',
   'clarification.question_answered',
 ];
@@ -25,30 +23,12 @@ export interface ProjectMetrics {
   reopens: number;
   clarifyToPrMedianSeconds: number | null;
   waitingOnHumanAge: WaitingOnHumanAgeMetrics;
-  usage: ProjectUsageMetrics;
 }
 
 export interface WaitingOnHumanAgeMetrics {
   openCount: number;
   p50Seconds: number | null;
   p95Seconds: number | null;
-}
-
-export interface ProjectUsageMetrics {
-  runsReported: number;
-  tokens: { input: number | null; output: number | null; total: number | null };
-  cost: { amount: number | null; currency: string | null; mixedCurrency: boolean };
-  latencyMs: { average: number | null };
-  byAgentProfile: ProjectUsageByAgentProfile[];
-}
-
-export interface ProjectUsageByAgentProfile {
-  agentProfile: string;
-  executorKey: string | null;
-  runsReported: number;
-  tokens: { input: number | null; output: number | null; total: number | null };
-  cost: { amount: number | null; currency: string | null; mixedCurrency: boolean };
-  latencyMs: { average: number | null };
 }
 
 export interface MetricsEvent {
@@ -103,7 +83,6 @@ export function computeProjectMetrics(
   const reopens = countReopens(events, opts);
   const clarifyToPrMedianSeconds = computeClarifyToPrMedianSeconds(events);
   const waitingOnHumanAge = computeWaitingOnHumanAgeMetrics(events, opts.windowEnd);
-  const usage = computeUsageMetrics(events);
 
   return {
     runsTotal,
@@ -115,7 +94,6 @@ export function computeProjectMetrics(
     reopens,
     clarifyToPrMedianSeconds,
     waitingOnHumanAge,
-    usage,
   };
 }
 
@@ -252,119 +230,5 @@ function rowToMetricsEvent(row: MetricsEventRow): MetricsEvent {
     taskId: row.task_id,
     runId: row.run_id,
     payload: row.payload,
-  };
-}
-
-type UsageAccumulator = {
-  runsReported: number;
-  tokenInput: number;
-  tokenOutput: number;
-  tokenTotal: number;
-  hasTokenInput: boolean;
-  hasTokenOutput: boolean;
-  hasTokenTotal: boolean;
-  costByCurrency: Map<string, number>;
-  latencyTotal: number;
-  latencyCount: number;
-};
-
-function newUsageAccumulator(): UsageAccumulator {
-  return {
-    runsReported: 0,
-    tokenInput: 0,
-    tokenOutput: 0,
-    tokenTotal: 0,
-    hasTokenInput: false,
-    hasTokenOutput: false,
-    hasTokenTotal: false,
-    costByCurrency: new Map(),
-    latencyTotal: 0,
-    latencyCount: 0,
-  };
-}
-
-function addUsage(acc: UsageAccumulator, usage: RunUsage): void {
-  acc.runsReported += 1;
-  if (usage.tokens?.input !== undefined) {
-    acc.tokenInput += usage.tokens.input;
-    acc.hasTokenInput = true;
-  }
-  if (usage.tokens?.output !== undefined) {
-    acc.tokenOutput += usage.tokens.output;
-    acc.hasTokenOutput = true;
-  }
-  if (usage.tokens?.total !== undefined) {
-    acc.tokenTotal += usage.tokens.total;
-    acc.hasTokenTotal = true;
-  }
-  if (usage.cost) {
-    acc.costByCurrency.set(
-      usage.cost.currency,
-      (acc.costByCurrency.get(usage.cost.currency) ?? 0) + usage.cost.amount
-    );
-  }
-  if (usage.latencyMs !== undefined) {
-    acc.latencyTotal += usage.latencyMs;
-    acc.latencyCount += 1;
-  }
-}
-
-function presentUsageAccumulator(acc: UsageAccumulator): Omit<ProjectUsageMetrics, 'byAgentProfile'> {
-  const currencies = [...acc.costByCurrency.entries()];
-  const mixedCurrency = currencies.length > 1;
-  return {
-    runsReported: acc.runsReported,
-    tokens: {
-      input: acc.hasTokenInput ? acc.tokenInput : null,
-      output: acc.hasTokenOutput ? acc.tokenOutput : null,
-      total: acc.hasTokenTotal ? acc.tokenTotal : null,
-    },
-    cost: {
-      amount: currencies.length === 1 ? currencies[0]![1] : null,
-      currency: currencies.length === 1 ? currencies[0]![0] : null,
-      mixedCurrency,
-    },
-    latencyMs: {
-      average: acc.latencyCount > 0 ? acc.latencyTotal / acc.latencyCount : null,
-    },
-  };
-}
-
-function usageFromEvent(event: MetricsEvent): RunUsage | null {
-  const usage = event.payload['usage'];
-  return typeof usage === 'object' && usage !== null && !Array.isArray(usage)
-    ? usage as RunUsage
-    : null;
-}
-
-function computeUsageMetrics(events: MetricsEvent[]): ProjectUsageMetrics {
-  const total = newUsageAccumulator();
-  const byProfile = new Map<string, { executorKey: string | null; acc: UsageAccumulator }>();
-
-  for (const event of events) {
-    if (event.type !== 'run.usage_reported') continue;
-    const usage = usageFromEvent(event);
-    if (!usage) continue;
-    addUsage(total, usage);
-    const agentProfile = typeof event.payload['agentProfile'] === 'string'
-      ? event.payload['agentProfile']
-      : 'unknown';
-    const executorKey = typeof event.payload['executorKey'] === 'string'
-      ? event.payload['executorKey']
-      : null;
-    const existing = byProfile.get(agentProfile) ?? { executorKey, acc: newUsageAccumulator() };
-    addUsage(existing.acc, usage);
-    byProfile.set(agentProfile, existing);
-  }
-
-  return {
-    ...presentUsageAccumulator(total),
-    byAgentProfile: [...byProfile.entries()]
-      .map(([agentProfile, value]) => ({
-        agentProfile,
-        executorKey: value.executorKey,
-        ...presentUsageAccumulator(value.acc),
-      }))
-      .sort((a, b) => a.agentProfile.localeCompare(b.agentProfile)),
   };
 }

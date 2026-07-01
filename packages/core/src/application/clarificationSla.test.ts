@@ -15,7 +15,7 @@ vi.mock('../events.js', () => ({
   appendEvent: mocks.appendEvent,
 }));
 
-vi.mock('../tasks.js', () => ({
+vi.mock('./taskUseCases.js', () => ({
   getProjectTask: mocks.getProjectTask,
 }));
 
@@ -87,7 +87,7 @@ describe('clarification SLA', () => {
 
     const result = await processClarificationSlaBreaches(pool as never, {
       now,
-      commentAdapters: [{ provider: 'jira', capabilities: { comments: {} } }] as never,
+      commentPlanners: [{ provider: 'jira', canMirror: () => true }],
     });
 
     expect(result).toMatchObject({ scanned: 2, breached: 2, commentsCreated: 2 });
@@ -106,7 +106,7 @@ describe('clarification SLA', () => {
 
     const result = await processClarificationSlaBreaches(pool as never, {
       now,
-      commentAdapters: [] as never,
+      commentPlanners: [],
     });
 
     expect(result).toMatchObject({ scanned: 1, breached: 0, commentsCreated: 0 });
