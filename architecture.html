@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentBoard Architecture</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #081018;
+      --panel: #0f1a24;
+      --panel-2: #132331;
+      --ink: #e8f0f7;
+      --muted: #95a8b8;
+      --line: #294052;
+      --accent: #4fd1c5;
+      --accent-2: #79a7ff;
+      --warning: #f2c66d;
+      --danger: #ff7d8c;
+      --ok: #7ad99b;
+      --shadow: 0 18px 55px rgba(0, 0, 0, .28);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(circle at 12% 0%, rgba(79, 209, 197, .11), transparent 34rem),
+        radial-gradient(circle at 88% 15%, rgba(121, 167, 255, .10), transparent 30rem),
+        var(--bg);
+      color: var(--ink);
+      font: 14px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    button, input, select { font: inherit; }
+    button { cursor: pointer; }
+    .shell { max-width: 1600px; margin: 0 auto; padding: 28px; }
+    header {
+      display: flex;
+      gap: 24px;
+      justify-content: space-between;
+      align-items: flex-end;
+      margin-bottom: 22px;
+    }
+    h1 { margin: 0; font-size: clamp(28px, 4vw, 48px); line-height: 1.02; letter-spacing: -.04em; }
+    h2 { margin: 0 0 12px; font-size: 20px; }
+    h3 { margin: 0 0 7px; font-size: 15px; }
+    p { margin: 0; }
+    .eyebrow { color: var(--accent); text-transform: uppercase; letter-spacing: .14em; font-size: 11px; font-weight: 700; }
+    .subtitle { max-width: 780px; margin-top: 10px; color: var(--muted); font-size: 15px; }
+    .header-meta { color: var(--muted); text-align: right; white-space: nowrap; }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: grid;
+      grid-template-columns: minmax(220px, 1fr) auto;
+      gap: 14px;
+      padding: 12px;
+      margin: 0 -12px 24px;
+      background: rgba(8, 16, 24, .9);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--line);
+    }
+    .search {
+      width: 100%;
+      color: var(--ink);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px 12px;
+      outline: none;
+    }
+    .search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79, 209, 197, .14); }
+    .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .tab {
+      color: var(--muted);
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      padding: 9px 12px;
+    }
+    .tab:hover { color: var(--ink); border-color: var(--line); }
+    .tab[aria-selected="true"] { color: #061016; background: var(--accent); font-weight: 700; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(120px, 1fr));
+      gap: 10px;
+      margin-bottom: 22px;
+    }
+    .metric, .panel, .component, .package, .flow, .finding, .process {
+      background: linear-gradient(145deg, rgba(19, 35, 49, .92), rgba(15, 26, 36, .9));
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      box-shadow: var(--shadow);
+    }
+    .metric { padding: 14px; }
+    .metric strong { display: block; font-size: 24px; line-height: 1; margin-bottom: 6px; color: var(--accent); }
+    .metric span { color: var(--muted); font-size: 12px; }
+    .overview-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
+    .layers { display: grid; gap: 12px; }
+    .layer {
+      display: grid;
+      grid-template-columns: 170px minmax(0, 1fr);
+      gap: 12px;
+      border-top: 1px solid var(--line);
+      padding-top: 12px;
+    }
+    .layer-label { color: var(--muted); }
+    .layer-label strong { display: block; color: var(--ink); margin-bottom: 4px; }
+    .component-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 9px; }
+    .component {
+      min-height: 112px;
+      padding: 12px;
+      text-align: left;
+      color: var(--ink);
+      transition: transform .15s ease, border-color .15s ease, opacity .15s ease;
+    }
+    .component:hover { transform: translateY(-2px); border-color: var(--accent-2); }
+    .component.connected { border-color: var(--accent); }
+    .component.dimmed { opacity: .24; }
+    .component.selected { border-color: var(--warning); box-shadow: 0 0 0 2px rgba(242, 198, 109, .16); }
+    .component .kind { display: inline-block; margin-bottom: 8px; color: var(--accent); font-size: 10px; text-transform: uppercase; letter-spacing: .1em; }
+    .component p, .package p, .flow p, .process p { color: var(--muted); font-size: 12px; }
+    .detail {
+      position: sticky;
+      top: 88px;
+      padding: 16px;
+      min-height: 260px;
+    }
+    .detail .path { color: var(--accent-2); word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    ul { margin: 8px 0 0; padding-left: 19px; }
+    li + li { margin-top: 4px; }
+    .connections { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+    .connection { padding: 8px 0; border-bottom: 1px solid rgba(41, 64, 82, .6); }
+    .connection strong { color: var(--accent); }
+    .flow-list, .package-grid, .process-grid, .findings { display: grid; gap: 12px; }
+    .flow { padding: 18px; }
+    .flow-head { display: flex; justify-content: space-between; gap: 18px; align-items: flex-start; }
+    .flow-result { max-width: 540px; color: var(--ok); text-align: right; }
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 8px;
+      margin-top: 16px;
+      counter-reset: step;
+    }
+    .step {
+      position: relative;
+      min-height: 118px;
+      padding: 13px 13px 13px 42px;
+      background: rgba(8, 16, 24, .48);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      counter-increment: step;
+    }
+    .step::before {
+      content: counter(step);
+      position: absolute;
+      left: 12px;
+      top: 12px;
+      width: 22px;
+      height: 22px;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      color: #061016;
+      background: var(--accent);
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .step .actor { color: var(--accent-2); font-weight: 700; }
+    .step .target { margin-top: 7px; color: var(--muted); font-size: 12px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .filter {
+      color: var(--ink);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 8px 10px;
+    }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: rgba(15, 26, 36, .8); }
+    table { width: 100%; border-collapse: collapse; min-width: 720px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { position: sticky; top: 0; background: #122230; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+    td code { color: var(--accent-2); }
+    .method { display: inline-block; min-width: 52px; color: var(--accent); font-weight: 800; }
+    .data-domain { margin-bottom: 20px; }
+    .data-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 9px; }
+    .data-card { padding: 13px; border: 1px solid var(--line); border-radius: 11px; background: rgba(15, 26, 36, .72); }
+    .data-card code { color: var(--accent); }
+    .data-card p { color: var(--muted); margin-top: 6px; font-size: 12px; }
+    .package-grid { grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
+    .package, .process { padding: 15px; }
+    .deps { margin-top: 10px; color: var(--muted); font-size: 12px; }
+    .process-grid { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); margin-bottom: 20px; }
+    .finding { padding: 14px; display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 12px; }
+    .severity { font-weight: 800; text-transform: uppercase; letter-spacing: .08em; font-size: 11px; }
+    .severity.high { color: var(--danger); }
+    .severity.medium { color: var(--warning); }
+    .severity.low { color: var(--accent-2); }
+    .finding p { color: var(--muted); margin-top: 4px; }
+    .invariants { columns: 2; gap: 34px; }
+    .empty { padding: 30px; color: var(--muted); text-align: center; }
+    footer { margin-top: 34px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+    @media (max-width: 980px) {
+      .overview-grid { grid-template-columns: 1fr; }
+      .detail { position: static; }
+      .metrics { grid-template-columns: repeat(3, 1fr); }
+      .layer { grid-template-columns: 1fr; }
+      .flow-head { display: block; }
+      .flow-result { margin-top: 8px; text-align: left; }
+    }
+    @media (max-width: 700px) {
+      .shell { padding: 18px 14px; }
+      header { display: block; }
+      .header-meta { margin-top: 12px; text-align: left; white-space: normal; }
+      .topbar { grid-template-columns: 1fr; }
+      .metrics { grid-template-columns: repeat(2, 1fr); }
+      .invariants { columns: 1; }
+      .finding { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div>
+        <div class="eyebrow">Verified repository map</div>
+        <h1>AgentBoard architecture</h1>
+        <p class="subtitle"></p>
+      </div>
+      <div class="header-meta"></div>
+    </header>
+
+    <div class="topbar">
+      <input id="search" class="search" type="search" placeholder="Search components, routes, tables, flows, packages…" aria-label="Search architecture">
+      <nav class="tabs" aria-label="Architecture sections">
+        <button class="tab" data-view="overview" aria-selected="true">Overview</button>
+        <button class="tab" data-view="flows" aria-selected="false">Flows</button>
+        <button class="tab" data-view="interfaces" aria-selected="false">Interfaces</button>
+        <button class="tab" data-view="data" aria-selected="false">Data</button>
+        <button class="tab" data-view="packages" aria-selected="false">Packages</button>
+        <button class="tab" data-view="operations" aria-selected="false">Operations & gaps</button>
+      </nav>
+    </div>
+
+    <section id="overview" class="view active">
+      <div class="metrics" id="metrics"></div>
+      <div class="overview-grid">
+        <div id="layers" class="layers"></div>
+        <aside id="detail" class="detail panel"></aside>
+      </div>
+    </section>
+
+    <section id="flows" class="view"><div id="flow-list" class="flow-list"></div></section>
+
+    <section id="interfaces" class="view">
+      <div class="toolbar">
+        <select id="route-group" class="filter" aria-label="Filter route group"><option value="">All route groups</option></select>
+        <select id="route-method" class="filter" aria-label="Filter HTTP method"><option value="">All methods</option></select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Group</th><th>Method</th><th>Path</th><th>Authentication</th></tr></thead>
+          <tbody id="routes"></tbody>
+        </table>
+      </div>
+      <h2 style="margin-top:24px">Cross-package contracts</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Surface</th><th>Owner</th><th>Consumers</th></tr></thead>
+          <tbody id="contract-owners"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="data" class="view">
+      <div id="data-domains"></div>
+      <div class="panel" style="padding:18px">
+        <h2>Persistence invariants</h2>
+        <ul id="invariants" class="invariants"></ul>
+      </div>
+    </section>
+
+    <section id="packages" class="view"><div id="package-grid" class="package-grid"></div></section>
+
+    <section id="operations" class="view">
+      <h2>Runtime processes</h2>
+      <div id="process-grid" class="process-grid"></div>
+      <div class="panel" style="padding:18px; margin-bottom:20px">
+        <h2>Testing and deployment</h2>
+        <div id="testing-deployment"></div>
+      </div>
+      <h2>Verified architecture gaps</h2>
+      <div id="findings" class="findings"></div>
+    </section>
+
+    <footer></footer>
+  </main>
+
+  <script id="architecture-data" type="application/json">{"schemaVersion":"1.0.0","document":{"title":"AgentBoard Project Architecture","generatedAt":"2026-07-27","scope":"Current repository architecture, including runtime processes, packages, contracts, persistence, external providers, UI, CLI, runner, workers, tests, and known boundary gaps.","canonicalFile":"architecture.json","htmlProjection":"architecture.html","sourceRevision":"42de961 plus the inspected working tree","evidencePolicy":"Every mapped surface was verified from package manifests, TypeScript sources, SQL migrations, tests, README.md, and .agents/decisions.md."},"system":{"name":"AgentBoard","style":"Project-scoped TypeScript modular monolith with a separate customer-side runner","productBoundary":"Project","sourceOfTruth":"PostgreSQL 17 with pgvector","executionModel":"Control-plane server plus a dedicated Postgres outbox worker; customer runner pulls work and executes local BYO agents","publicContractOwner":"@agentboard/contracts","publicApiPrefix":"/v1","controlPlaneUi":"/ui/","nonGoals":["No board-first public contract","No managed/cloud agent fleet","No Redis, Kafka, or separate broker in the current volume envelope","No multi-repository runner orchestration in Phase 0","No provider-specific agent secrets in the control plane"]},"principles":[{"id":"project-scope","name":"Project is the canonical boundary","description":"Security, workflows, task keys, integrations, profiles, context, documentation, runs, evidence, and public task routes are project-scoped."},{"id":"contracts-first","name":"Contracts own machine shapes","description":"@agentboard/contracts owns Zod schemas and DTOs; server presenters, API client, CLI, and runner consume those shapes."},{"id":"thin-http","name":"HTTP is transport and composition","description":"Fastify authenticates, parses, presents, and wires use cases. Transactional product behavior belongs in core."},{"id":"db-free-adapters","name":"Adapters translate through ports","description":"Provider adapters own provider HTTP translation and signature validation, but receive DB-free runtime ports from the server."},{"id":"postgres-reliability","name":"Postgres owns durable coordination","description":"Events, leases, retryable jobs, dead letters, webhook dedupe, workflow state, evidence, and semantic memory remain in Postgres."},{"id":"local-execution","name":"Code and credentials stay customer-side","description":"The runner owns worktrees, local agent commands, verification, commits, pushes, and local credentials; the server receives auditable evidence and git head metadata."},{"id":"auditable-context","name":"Delivered context is a contract","description":"The selected evidence, exact rendered context, delivered files, verification result, artifacts, and run metadata are persisted for audit."}],"layers":[{"id":"actors","name":"People and automation","order":1,"purpose":"Human, CI, and daemon entry surfaces."},{"id":"clients","name":"Client surfaces","order":2,"purpose":"Static UI, typed client, CLI, and customer runner."},{"id":"transport","name":"Transport and composition","order":3,"purpose":"Fastify routes, auth, presenters, adapter registry, SSE, and static assets."},{"id":"application","name":"Application and domain","order":4,"purpose":"Project-scoped use cases, workflow policy, context, verification, and orchestration."},{"id":"ports","name":"Provider ports and adapters","order":5,"purpose":"DB-free capabilities and provider-specific HTTP translation."},{"id":"persistence","name":"Persistence and asynchronous effects","order":6,"purpose":"Postgres tables, migrations, event log, pgvector, and retryable jobs."},{"id":"external","name":"External and customer systems","order":7,"purpose":"Jira, GitHub, Confluence, local git repositories, and local agent CLIs."}],"components":[{"id":"admin-user","name":"Admin / operator","kind":"actor","layer":"actors","path":null,"responsibilities":["Configure projects and integrations","Operate tasks, decisions, memory, audit, and outbox retries","Use the static control-plane UI or CLI"],"interfaces":["Browser UI","agentboard CLI"]},{"id":"worker-user","name":"Engineer / CI worker","kind":"actor","layer":"actors","path":null,"responsibilities":["Claim and move tasks","Run attended verification","Create or inspect runs and context"],"interfaces":["agentboard CLI","HTTP API"]},{"id":"ui","name":"Static control-plane UI","kind":"client","layer":"clients","path":"packages/server/public","responsibilities":["Project setup wizard","Integrations administration","Dashboard and tasks","Runs, memory, evidence, outbox, events, and workflow views"],"interfaces":["Direct fetch to /v1","EventSource /v1/events/stream"],"notes":["First-class contract consumer","Stores bearer token in localStorage and uses query-token SSE in the current localhost/MVP design"]},{"id":"api-client","name":"@agentboard/api-client","kind":"package","layer":"clients","path":"packages/api-client","responsibilities":["Typed HTTP transport","Resource facades","Zod validation of successful responses","Re-export canonical contracts"],"interfaces":["AgentBoardApiClient","AgentBoardApiError"]},{"id":"cli","name":"@agentboard/cli","kind":"executable","layer":"clients","path":"packages/cli","responsibilities":["Human and CI task operations","Machine-readable JSON output","Semantic exit codes","SSE watch","Attended local verification"],"interfaces":["agentboard binary","AGENTBOARD_URL/TOKEN/PROJECT/WORKER"]},{"id":"runner","name":"@agentboard/runner","kind":"executable","layer":"clients","path":"packages/runner","responsibilities":["Poll pending runs","Claim project tasks","Create isolated worktrees","Materialize auditable context","Invoke local agent commands","Verify, commit, push, and report finish"],"interfaces":["agentboard-runner binary","runner.yaml",".agentboard/* shell contract"],"notes":["Single configured repository in Phase 0","Fixed 7200-second task lease; no heartbeat"]},{"id":"server","name":"@agentboard/server / Fastify","kind":"process","layer":"transport","path":"packages/server/src","responsibilities":["Composition root","Bearer auth and project/capability checks","HTTP parsing and error mapping","Presenter validation","Webhook mounting","SSE and static UI serving"],"interfaces":["HTTP /v1","SSE /v1/events/stream","GET /health","GET /ui/"]},{"id":"adapter-registry","name":"Adapter registry and runtimes","kind":"module","layer":"transport","path":"packages/server/src/adapters","responsibilities":["Register capabilities","Construct SyncRuntime and WebhookRuntime","Bridge DB-backed core operations to DB-free adapters","Expose provider summaries"],"interfaces":["CapabilityAdapter registry","SyncRuntime","WebhookRuntime"]},{"id":"outbox-worker","name":"Dedicated outbox worker","kind":"process","layer":"transport","path":"packages/server/src/outboxWorker.ts","responsibilities":["Poll retryable effects","Invoke provider capabilities","Update job status","Emit success/failure events","Sweep clarification SLA"],"interfaces":["pnpm outbox-worker","AGENTBOARD_OUTBOX_POLL_MS"],"notes":["Not embedded in the HTTP server","Cycle order: publish, semantic memory, SLA, comment mirror, PR open, external transition"]},{"id":"contracts","name":"@agentboard/contracts","kind":"package","layer":"application","path":"packages/contracts","responsibilities":["Canonical wire DTOs","Workflow DSL schemas","acceptance.json v1/v2","Verification and attestation schemas","Strict parsing with Zod"],"interfaces":["Package root exports"]},{"id":"core-public","name":"@agentboard/core public surface","kind":"package","layer":"application","path":"packages/core/src/index.ts","responsibilities":["Project/task/run use cases","Workflow configuration","Integration management","Memory, decisions, audit, dashboard, clarification, outbox read/retry","Adapter port types"],"interfaces":["@agentboard/core"]},{"id":"core-domain","name":"Core domain rules","kind":"module","layer":"application","path":"packages/core/src/domain","responsibilities":["Task transition policy","Policy gates","Decision checks","Task metadata grammar"],"interfaces":["Pure functions and domain types"]},{"id":"core-application","name":"Core application orchestration","kind":"module","layer":"application","path":"packages/core/src/application","responsibilities":["Transactional task and run flows","Workflow actions","Context selection","Integration sync and provisioning","PR/comment outbox planning","Memory and governance queries"],"interfaces":["Use-case functions exported by core"]},{"id":"core-infra","name":"@agentboard/core/infra","kind":"package-surface","layer":"persistence","path":"packages/core/src/infra.ts","responsibilities":["Pool and transaction wiring","Migrations","Raw persistence","Event writes","Retryable job primitives","Embedding provider construction","Runtime-only credential access"],"interfaces":["@agentboard/core/infra"]},{"id":"adapter-kit","name":"@agentboard/adapter-kit","kind":"package","layer":"ports","path":"packages/adapter-kit","responsibilities":["Credential helpers","Atlassian URL normalization","State-map helpers","Adapter import-boundary guard"],"interfaces":["Dependency-free helper exports"]},{"id":"jira-adapter","name":"@agentboard/adapter-jira","kind":"adapter","layer":"ports","path":"packages/adapter-jira","responsibilities":["Jira discovery and project catalog","Issue/comment sync","Signed/deduplicated webhook ingest","Outbound status transitions","Comment mirroring"],"interfaces":["discover","catalog","sync","webhooks","workItems","comments"]},{"id":"github-adapter","name":"@agentboard/adapter-github-prs","kind":"adapter","layer":"ports","path":"packages/adapter-github-prs","responsibilities":["Repository discovery","Signed/deduplicated PR webhooks","PR/task state mapping","Comment mirroring","PR plan and open"],"interfaces":["discover","webhooks","workItems","comments","pullRequests"]},{"id":"confluence-adapter","name":"@agentboard/adapter-confluence","kind":"adapter","layer":"ports","path":"packages/adapter-confluence","responsibilities":["Space discovery and catalog","Documentation/ADR one-way sync","Markdown/storage conversion","Curated decision publication"],"interfaces":["discover","catalog","sync","documentation"]},{"id":"postgres","name":"PostgreSQL + pgvector","kind":"datastore","layer":"persistence","path":"packages/core/migrations","responsibilities":["Canonical product state","Transactional workflow changes","Event log","Leases and webhook dedupe","Retryable job queues and dead letters","Lexical and vector memory"],"interfaces":["pg Pool/PoolClient","SQL migrations"]},{"id":"jira","name":"Jira Cloud","kind":"external-system","layer":"external","path":null,"responsibilities":["External issue and comment system","Inbound webhook source","Outbound state/comment target"],"interfaces":["Jira REST v3","Webhook POST"]},{"id":"github","name":"GitHub","kind":"external-system","layer":"external","path":null,"responsibilities":["Customer repository and pull requests","Inbound PR/comment webhooks","Outbound PR/comment target"],"interfaces":["GitHub REST API","Webhook POST","git remote"]},{"id":"confluence","name":"Confluence Cloud","kind":"external-system","layer":"external","path":null,"responsibilities":["External documentation source","ADR source","Curated publication target"],"interfaces":["Confluence REST API"]},{"id":"local-runtime","name":"Customer repository + agent CLI","kind":"external-system","layer":"external","path":null,"responsibilities":["Local source code","Worktree execution","Agent provider credentials","Verification commands","Git commit and push"],"interfaces":["git","shell command","Codex/Claude/Cursor/OpenHands recipes"]}],"relationships":[{"from":"admin-user","to":"ui","kind":"uses","protocol":"browser","description":"Administers the project control plane."},{"from":"admin-user","to":"cli","kind":"uses","protocol":"shell","description":"Performs attended administration and task operations."},{"from":"worker-user","to":"cli","kind":"uses","protocol":"shell","description":"Claims, runs, verifies, and watches work."},{"from":"ui","to":"server","kind":"calls","protocol":"HTTP JSON + SSE","description":"Directly consumes the public API and event stream."},{"from":"cli","to":"api-client","kind":"imports","protocol":"TypeScript API","description":"Uses the typed HTTP wrapper."},{"from":"cli","to":"runner","kind":"imports-subpaths","protocol":"TypeScript API","description":"Reuses runner config and verification for attended verify."},{"from":"runner","to":"api-client","kind":"imports","protocol":"TypeScript API","description":"Uses pending/start/work-item/delivered-context/finish and task claim routes."},{"from":"api-client","to":"contracts","kind":"imports","protocol":"Zod/types","description":"Validates and re-exports canonical DTOs."},{"from":"server","to":"contracts","kind":"imports","protocol":"Zod/types","description":"Parses requests and validates presenter output."},{"from":"server","to":"core-public","kind":"calls","protocol":"TypeScript use cases","description":"Delegates product behavior to core."},{"from":"server","to":"core-infra","kind":"calls","protocol":"TypeScript infra surface","description":"Builds pools, resolves run scope, and wires runtimes."},{"from":"server","to":"adapter-registry","kind":"composes","protocol":"Capability registry","description":"Mounts providers and webhooks."},{"from":"adapter-registry","to":"jira-adapter","kind":"registers","protocol":"CapabilityAdapter","description":"Registers Jira capabilities."},{"from":"adapter-registry","to":"github-adapter","kind":"registers","protocol":"CapabilityAdapter","description":"Registers GitHub PR capabilities."},{"from":"adapter-registry","to":"confluence-adapter","kind":"registers","protocol":"CapabilityAdapter","description":"Registers Confluence capabilities."},{"from":"core-public","to":"contracts","kind":"imports","protocol":"Zod/types","description":"Uses workflow, artifact, verification, and DTO types."},{"from":"core-public","to":"core-domain","kind":"contains","protocol":"module calls","description":"Exposes policy and domain types."},{"from":"core-public","to":"core-application","kind":"contains","protocol":"module calls","description":"Exposes deliberate use cases."},{"from":"core-application","to":"core-domain","kind":"calls","protocol":"pure functions","description":"Evaluates transitions, metadata, decisions, and policy gates."},{"from":"core-application","to":"core-infra","kind":"uses-internally","protocol":"SQL/persistence modules","description":"Persists transactions, events, evidence, and jobs."},{"from":"core-infra","to":"postgres","kind":"reads-writes","protocol":"SQL via pg","description":"Owns durable state and queues."},{"from":"outbox-worker","to":"core-infra","kind":"claims-updates","protocol":"TypeScript + SQL","description":"Claims jobs and records outcomes."},{"from":"outbox-worker","to":"adapter-registry","kind":"invokes","protocol":"Capability ports","description":"Runs outbound provider effects."},{"from":"runner","to":"server","kind":"polls","protocol":"HTTP JSON","description":"Pulls pending work and reports evidence/results."},{"from":"runner","to":"local-runtime","kind":"executes","protocol":"worktree + shell + git","description":"Owns local agent execution, verification, commit, and push."},{"from":"local-runtime","to":"github","kind":"pushes","protocol":"git","description":"Pushes verified branches with customer-side credentials."},{"from":"jira-adapter","to":"core-public","kind":"implements-ports","protocol":"CapabilityAdapter","description":"Translates provider payloads into runtime operations."},{"from":"github-adapter","to":"core-public","kind":"implements-ports","protocol":"CapabilityAdapter","description":"Translates PR and comment behavior into runtime operations."},{"from":"confluence-adapter","to":"core-public","kind":"implements-ports","protocol":"CapabilityAdapter","description":"Translates docs and ADR behavior into runtime operations."},{"from":"jira-adapter","to":"adapter-kit","kind":"imports","protocol":"helpers","description":"Reuses Atlassian URL, auth, and state-map logic."},{"from":"github-adapter","to":"adapter-kit","kind":"imports","protocol":"helpers","description":"Reuses state-map helpers."},{"from":"confluence-adapter","to":"adapter-kit","kind":"imports","protocol":"helpers","description":"Reuses Atlassian normalization and auth helpers."},{"from":"jira-adapter","to":"jira","kind":"syncs","protocol":"REST + webhook","description":"Bidirectional issues/comments/status integration."},{"from":"github-adapter","to":"github","kind":"syncs","protocol":"REST + webhook","description":"PR/comment integration and state handoff."},{"from":"confluence-adapter","to":"confluence","kind":"syncs","protocol":"REST","description":"One-way read/index plus curated publication."},{"from":"postgres","to":"server","kind":"feeds","protocol":"event polling","description":"Backs JSON event reads and the SSE tail."}],"packages":[{"name":"@agentboard/contracts","path":"packages/contracts","runtimeDependencies":["zod"],"workspaceDependencies":[],"publicEntrypoints":["."],"role":"Canonical schemas and types"},{"name":"@agentboard/core","path":"packages/core","runtimeDependencies":["pg","yaml","zod"],"workspaceDependencies":["@agentboard/contracts"],"publicEntrypoints":[".","./infra"],"role":"Domain, application, persistence, migrations, and adapter ports"},{"name":"@agentboard/adapter-kit","path":"packages/adapter-kit","runtimeDependencies":[],"workspaceDependencies":[],"publicEntrypoints":["."],"role":"Dependency-free adapter helpers and boundary tests"},{"name":"@agentboard/api-client","path":"packages/api-client","runtimeDependencies":[],"workspaceDependencies":["@agentboard/contracts"],"publicEntrypoints":["."],"role":"Typed HTTP client and resource facades"},{"name":"@agentboard/server","path":"packages/server","runtimeDependencies":["fastify","@fastify/static"],"workspaceDependencies":["@agentboard/contracts","@agentboard/core","@agentboard/adapter-jira","@agentboard/adapter-github-prs","@agentboard/adapter-confluence"],"publicEntrypoints":["dist/main.js","dist/outboxWorker.js","dist/create-key.js"],"role":"HTTP and worker composition roots"},{"name":"@agentboard/cli","path":"packages/cli","runtimeDependencies":["commander"],"workspaceDependencies":["@agentboard/api-client","@agentboard/contracts","@agentboard/runner"],"publicEntrypoints":["agentboard"],"role":"Human and CI command surface"},{"name":"@agentboard/runner","path":"packages/runner","runtimeDependencies":["yaml"],"workspaceDependencies":["@agentboard/api-client","@agentboard/contracts","@agentboard/core (declared but unused by source)"],"publicEntrypoints":["agentboard-runner","./verify","./executor","./config","./attestation"],"role":"Customer-side pull runner and local execution"},{"name":"@agentboard/adapter-jira","path":"packages/adapter-jira","runtimeDependencies":[],"workspaceDependencies":["@agentboard/adapter-kit","@agentboard/core"],"publicEntrypoints":["."],"role":"Jira work-item adapter"},{"name":"@agentboard/adapter-github-prs","path":"packages/adapter-github-prs","runtimeDependencies":["fastify (used only by integration tests)"],"workspaceDependencies":["@agentboard/adapter-kit","@agentboard/core"],"publicEntrypoints":["."],"role":"GitHub pull-request adapter"},{"name":"@agentboard/adapter-confluence","path":"packages/adapter-confluence","runtimeDependencies":[],"workspaceDependencies":["@agentboard/adapter-kit","@agentboard/core"],"publicEntrypoints":["."],"role":"Confluence documentation adapter"}],"runtimeProcesses":[{"id":"http","command":"pnpm server","entrypoint":"packages/server/dist/main.js","placement":"Control plane","owns":["HTTP API","SSE","Static /ui","Webhook transport"],"requires":["DATABASE_URL","AGENTBOARD_CREDENTIALS_KEY for encrypted integration credentials"]},{"id":"worker","command":"pnpm outbox-worker","entrypoint":"packages/server/dist/outboxWorker.js","placement":"Control plane","owns":["All retryable outbound effects","Semantic indexing","Clarification SLA sweeps"],"requires":["DATABASE_URL","Provider credentials/config","AGENTBOARD_OUTBOX_POLL_MS optional"]},{"id":"runner","command":"agentboard-runner [runner.yaml]","entrypoint":"packages/runner/dist/index.js","placement":"Customer environment","owns":["Agent process","Local code","Worktree","Verify","Commit","Push"],"requires":["runner.yaml","Absolute repo/worktrees paths","Worker token","Local agent and git credentials"]},{"id":"cli","command":"agentboard","entrypoint":"packages/cli/dist/index.js","placement":"Operator or CI environment","owns":["Attended operations","SSE watch","Attended verify"],"requires":["AGENTBOARD_URL","AGENTBOARD_TOKEN","AGENTBOARD_PROJECT for project commands"]},{"id":"migrations","command":"pnpm db:migrate","entrypoint":"packages/core/dist/migrate.js","placement":"Control plane administration","owns":["Ordered SQL migration application","schema_migrations"],"requires":["DATABASE_URL"]}],"cli":{"globalOptions":["--url","--token","--worker","--project","--json"],"commands":["list","next","show \u003ckey\u003e","context \u003ckey\u003e","claim \u003ckey\u003e","release \u003ckey\u003e","move \u003ckey\u003e \u003cstate\u003e","done \u003ckey\u003e","comment \u003ckey\u003e \u003cbody...\u003e","checklist \u003ckey\u003e \u003citem...\u003e","attach \u003ckey\u003e \u003cfile\u003e","run \u003ckey\u003e","run-evidence \u003crunId\u003e","watch","init","verify \u003ckey\u003e"],"outputContract":"JSON output uses schemaVersion 1; semantic error classes map to stable exit codes 2-10."},"contracts":{"ownership":[{"surface":"Public HTTP DTOs","owner":"@agentboard/contracts/wire","consumers":["server presenters/routes","api-client","CLI","runner","static UI by runtime shape"]},{"surface":"Workflow DSL","owner":"@agentboard/contracts/workflow + core parseConfig","consumers":["project workflow persistence","server project read models","runner workflow snapshot"]},{"surface":"acceptance.json","owner":"@agentboard/contracts/artifacts","consumers":["core validation/context","runner verification","CLI attended verify"]},{"surface":"Verification/attestation","owner":"@agentboard/contracts/artifacts","consumers":["runner","CLI","server","core policy gates"]},{"surface":"Delivered context/run evidence","owner":"@agentboard/contracts/wire/runEvidence","consumers":["runner","server","api-client","CLI","UI"]},{"surface":"Events/SSE","owner":"@agentboard/contracts/wire/projectEvents","consumers":["server","CLI watch","UI dashboard/events"]},{"surface":"Adapter capability ports","owner":"@agentboard/core/adapters","consumers":["server registry/runtimes","provider adapters","outbox worker"]}],"workflowDsl":{"storageFormat":"YAML and normalized JSON in project_workflow","naming":"snake_case in YAML; camelCase in public read models","actions":["context.prepare","decision.check","artifact.validate"],"policyGates":["require_green_verify","require_human_approval","target_states"],"stateHooks":["on_enter","on_run_finished","exit requirements","transitions","repair","clarify_sla"]},"artifacts":[{"name":"acceptance.json","versions":[1,2],"purpose":"Checkable acceptance criteria; v2 adds repo/cwd/scope."},{"name":".agentboard/context.md","versions":["runner contract"],"purpose":"Brief and manifest of exact context delivered to an agent."},{"name":".agentboard/context/*","versions":["runner contract"],"purpose":"Task, conversation, prior runs, docs, evidence, repo context, and manifest."},{"name":".agentboard/artifacts/*","versions":["runner contract"],"purpose":"Run-produced text/Markdown artifacts."},{"name":".agentboard/usage.json","versions":["runner contract"],"purpose":"Optional token, latency, and source declaration."},{"name":".agentboard/waiting-on-human","versions":["runner contract"],"purpose":"Single blocking clarification question."}],"http":[{"group":"Platform","routes":[{"method":"GET","path":"/health","auth":"none"},{"method":"GET","path":"/v1/adapter-providers","auth":"admin|worker|adapter"},{"method":"GET","path":"/v1/project-templates","auth":"admin|worker|adapter"}]},{"group":"Projects","routes":[{"method":"POST","path":"/v1/projects","auth":"admin"},{"method":"GET","path":"/v1/projects","auth":"admin|worker|adapter"},{"method":"GET","path":"/v1/projects/:id","auth":"admin|worker|adapter"},{"method":"DELETE","path":"/v1/projects/:id","auth":"admin"}]},{"group":"Integrations","routes":[{"method":"GET","path":"/v1/projects/:id/integrations","auth":"admin|worker|adapter"},{"method":"POST","path":"/v1/projects/:id/integrations","auth":"admin"},{"method":"POST","path":"/v1/projects/:id/integrations/discover","auth":"admin"},{"method":"POST","path":"/v1/projects/:id/integrations/catalog","auth":"admin"},{"method":"PATCH","path":"/v1/projects/:id/integrations/:integrationId","auth":"admin"}]},{"group":"Tasks","routes":[{"method":"POST","path":"/v1/projects/:id/tasks","auth":"admin|adapter"},{"method":"GET","path":"/v1/projects/:id/tasks","auth":"admin|worker|adapter"},{"method":"GET","path":"/v1/projects/:id/tasks/:key","auth":"admin|worker|adapter"},{"method":"PATCH","path":"/v1/projects/:id/tasks/:key/metadata","auth":"admin|worker"},{"method":"GET","path":"/v1/projects/:id/tasks/:key/context","auth":"admin|worker|adapter"},{"method":"POST","path":"/v1/projects/:id/tasks/:key/context","auth":"admin|worker|adapter"},{"method":"GET","path":"/v1/projects/:id/tasks/:key/clarification","auth":"admin|worker|adapter"},{"method":"POST","path":"/v1/projects/:id/tasks/:key/clarification/:threadId/answer","auth":"admin|worker"},{"method":"POST","path":"/v1/projects/:id/tasks/:key/move","auth":"admin|worker|adapter"},{"method":"POST","path":"/v1/projects/:id/tasks/:key/checklist/items","auth":"admin|worker"},{"method":"POST","path":"/v1/projects/:id/tasks/:key/claim","auth":"admin|worker"},{"method":"POST","path":"/v1/projects/:id/tasks/:key/release","auth":"admin|worker"},{"method":"POST","path":"/v1/projects/:id/tasks/:key/done","auth":"admin|worker"},{"method":"POST","path":"/v1/projects/:id/tasks/:key/verification","auth":"admin|worker"},{"method":"GET","path":"/v1/projects/:id/tasks/:key/comments","auth":"admin|worker|adapter"},{"method":"POST","path":"/v1/projects/:id/tasks/:key/comments","auth":"admin|worker|adapter"},{"method":"POST","path":"/v1/projects/:id/tasks/:key/runs","auth":"admin|worker"},{"method":"POST","path":"/v1/projects/:id/tasks/claim-next","auth":"admin|worker"}]},{"group":"Runs","routes":[{"method":"GET","path":"/v1/runs","auth":"admin|worker|adapter"},{"method":"GET","path":"/v1/runs/:id","auth":"admin|worker|adapter"},{"method":"GET","path":"/v1/runs/:id/work-item","auth":"admin|worker"},{"method":"POST","path":"/v1/runs/:id/start","auth":"admin|worker"},{"method":"POST","path":"/v1/runs/:id/delivered-context","auth":"admin|worker"},{"method":"POST","path":"/v1/runs/:id/finish","auth":"admin|worker"}]},{"group":"Project administration and memory","routes":[{"method":"GET","path":"/v1/projects/:id/agent-profiles","auth":"admin|worker|adapter"},{"method":"POST","path":"/v1/projects/:id/agent-profiles","auth":"admin"},{"method":"PATCH","path":"/v1/projects/:id/agent-profiles/:profileId","auth":"admin"},{"method":"GET","path":"/v1/projects/:id/documentation","auth":"admin|worker|adapter"},{"method":"GET","path":"/v1/projects/:id/documentation/:docId","auth":"admin|worker|adapter"},{"method":"GET","path":"/v1/projects/:id/design-decisions","auth":"admin|worker|adapter"},{"method":"GET","path":"/v1/projects/:id/design-decisions/:key","auth":"admin|worker|adapter"},{"method":"POST","path":"/v1/projects/:id/design-decisions","auth":"admin"},{"method":"PATCH","path":"/v1/projects/:id/design-decisions/:key","auth":"admin"},{"method":"POST","path":"/v1/projects/:id/design-decisions/:key/publish","auth":"admin"},{"method":"GET","path":"/v1/projects/:id/memory/sync-issues","auth":"admin"},{"method":"GET","path":"/v1/projects/:id/run-evidence","auth":"admin"},{"method":"GET","path":"/v1/projects/:id/run-evidence/:runId","auth":"admin"},{"method":"GET","path":"/v1/projects/:id/dashboard","auth":"admin"},{"method":"GET","path":"/v1/projects/:id/audit","auth":"admin"},{"method":"GET","path":"/v1/projects/:id/outbox-issues","auth":"admin"},{"method":"POST","path":"/v1/projects/:id/outbox-issues/:jobId/retry","auth":"admin"}]},{"group":"Events","routes":[{"method":"GET","path":"/v1/events","auth":"admin|worker|adapter"},{"method":"GET","path":"/v1/events/stream","auth":"admin|worker|adapter; bearer or query token"}]},{"group":"Provider webhooks","routes":[{"method":"POST","path":"/v1/webhooks/jira","auth":"provider secret + delivery dedupe"},{"method":"POST","path":"/v1/webhooks/github/prs","auth":"GitHub HMAC signature + delivery dedupe"}]}]},"data":{"engine":"PostgreSQL 17 + pgvector extension","migrationStrategy":"Ordered SQL files applied transactionally; migration directory resolved from import.meta.url; no compatibility migrations for pre-production board-era schemas.","domains":[{"name":"Identity and project configuration","tables":[{"name":"organizations","purpose":"Tenant identity root","owner":"core infra","parent":null},{"name":"projects","purpose":"Canonical product boundary","owner":"core projects/application","parent":"organizations"},{"name":"project_workflow","purpose":"Workflow YAML/JSON and project-local task-key sequence","owner":"core workflow","parent":"projects"},{"name":"project_integrations","purpose":"Provider config, encrypted credentials, enablement","owner":"core integration management","parent":"projects"},{"name":"agent_profiles","purpose":"BYO-agent profile snapshots and capabilities","owner":"core profiles","parent":"projects"},{"name":"api_keys","purpose":"Hashed bearer keys with role/project/capability scope","owner":"core auth","parent":"organizations/projects"}]},{"name":"Work, runs, and communication","tables":[{"name":"tasks","purpose":"Project-scoped work items, leases, metadata, external identity","owner":"core task use cases","parent":"projects"},{"name":"runs","purpose":"Pending/running/finished agent work, snapshots, output, verification, usage","owner":"core run use cases","parent":"tasks"},{"name":"context_docs","purpose":"Attached task context and internal artifacts","owner":"core context","parent":"tasks"},{"name":"comments","purpose":"Internal/external task conversation with dedupe identity","owner":"core comments","parent":"tasks"},{"name":"events","purpose":"Append-only project/task/run event log and SSE source","owner":"core events","parent":"projects/tasks/runs"},{"name":"processed_webhooks","purpose":"Provider delivery deduplication","owner":"server adapter runtimes","parent":null}]},{"name":"Documentation, governance, and evidence","tables":[{"name":"documentation_documents","purpose":"Indexed Confluence documents and curated publications","owner":"core documentation/runtime","parent":"projects/integrations"},{"name":"documentation_sync_state","purpose":"Per-integration sync cursor and metadata","owner":"core documentation/runtime","parent":"project_integrations"},{"name":"documentation_sync_issues","purpose":"Visible current/resolved ingestion problems","owner":"core memory/runtime","parent":"projects/integrations"},{"name":"design_decisions","purpose":"Project ADR/governance memory","owner":"core design decisions","parent":"projects"},{"name":"run_context_evidence_snapshots","purpose":"Exact selected and delivered run context","owner":"core run evidence","parent":"projects/runs/tasks"},{"name":"context_evidence_cache","purpose":"Gathered context cache and invalidation support","owner":"core context orchestrator","parent":"projects"},{"name":"workflow_action_runs","purpose":"Idempotent/auditable workflow action execution","owner":"core workflow action engine","parent":"projects/tasks/runs"}]},{"name":"Semantic memory","tables":[{"name":"memory_embeddings","purpose":"Chunk embeddings for tasks and documentation","owner":"core semantic memory","parent":"projects"},{"name":"memory_embedding_jobs","purpose":"Retryable asynchronous indexing jobs","owner":"core semantic memory/worker","parent":"projects"}]},{"name":"Retryable external effects","tables":[{"name":"comment_mirror_jobs","purpose":"Outbound Jira/GitHub comments","owner":"core comments/outbox worker","parent":"tasks/comments"},{"name":"documentation_publish_jobs","purpose":"Curated Confluence publication","owner":"core decision publishing/outbox worker","parent":"projects/integrations"},{"name":"pr_open_jobs","purpose":"Open GitHub PR after verified pushed run","owner":"core run use cases/outbox worker","parent":"projects/tasks/runs/integrations"},{"name":"work_item_transition_jobs","purpose":"Mirror logical task state to external provider","owner":"core task use cases/outbox worker","parent":"projects/tasks"}]}],"invariants":["tasks.key is unique within project_id and allocated by project_workflow.next_task_seq","External work-item identity is unique by project_id + external_provider + external_id","Every pending run is created through createPendingRun","Run evidence has one durable snapshot per run","PR-open jobs are idempotent by integration_id + head_branch","Documentation publication identity is project_id + publish_key","All five job families stop automatic claims after five failed attempts and are then admin-retryable","Claim queries use FOR UPDATE SKIP LOCKED and reclaim stale running jobs"]},"adapters":[{"provider":"agentboard-context","kind":"mixed","supportsProjectIntegration":false,"capabilities":["contextSources"],"sources":["project.docs","similar_tasks","project.decisions"]},{"provider":"polling-worker","kind":"execution","supportsProjectIntegration":false,"capabilities":["execution"],"protocol":["GET /v1/runs?status=pending","POST /v1/runs/:id/start","GET /v1/runs/:id/work-item","POST /v1/runs/:id/finish"]},{"provider":"jira","kind":"work_items","supportsProjectIntegration":true,"capabilities":["discover","catalog","sync","webhooks","workItems","comments"]},{"provider":"github_prs","kind":"source_control","supportsProjectIntegration":true,"capabilities":["discover","webhooks","workItems","comments","pullRequests"]},{"provider":"confluence","kind":"documentation","supportsProjectIntegration":true,"capabilities":["discover","catalog","sync","documentation"]}],"asynchronousEffects":[{"kind":"documentation_publish","table":"documentation_publish_jobs","producer":"Explicit design-decision publication","consumer":"Confluence documentation.publishJob","events":["documentation.publish_queued","documentation.published","documentation.publish_failed","documentation.publish_process_failed"]},{"kind":"semantic_memory","table":"memory_embedding_jobs","producer":"Task/documentation memory writes","consumer":"OpenAI-compatible embedding provider or lexical fallback","events":["Context retrieval remains available with lexical fallback when embeddings are unavailable"]},{"kind":"clarification_sla","table":"events + runs/comments","producer":"Open waiting-on-human clarification threads","consumer":"Clarification SLA sweep and comment planners","events":["clarification.sla_breached","comment.mirror_queued"]},{"kind":"comment_mirror","table":"comment_mirror_jobs","producer":"Task/run comments and SLA notifications","consumer":"Jira/GitHub comments capability","events":["comment.mirror_queued","comment.mirror_failed"]},{"kind":"pr_open","table":"pr_open_jobs","producer":"Successful verified run reporting pushed head metadata","consumer":"GitHub pullRequests.openPr","events":["pr.open_queued","pr.opened","pr.open_failed"]},{"kind":"work_item_transition","table":"work_item_transition_jobs","producer":"Internal task state changes requiring external mirror","consumer":"Provider workItems.transition","events":["external_work.transition_queued","external_work.transitioned","external_work.transition_skipped","external_work.transition_failed"]}],"flows":[{"id":"project-setup","name":"Project setup and integration configuration","trigger":"Admin uses /ui Setup or the typed client","steps":[{"actor":"UI/CLI","action":"List templates and adapter providers","target":"Fastify API"},{"actor":"Fastify API","action":"Validate ProjectCreateInput","target":"@agentboard/contracts"},{"actor":"Core provisioning","action":"Create project, workflow, profiles, and selected integrations transactionally","target":"Postgres"},{"actor":"UI/API client","action":"Catalog and discover provider configuration","target":"Adapter capability through core/server runtime"},{"actor":"Core integration management","action":"Encrypt credentials and persist normalized configuration","target":"project_integrations"}],"result":"Project-scoped workflow and integrations are ready; provider sync capability exists, but no production sync route currently exposes it."},{"id":"inbound-provider","name":"Inbound Jira/GitHub webhook","trigger":"Provider sends a delivery","steps":[{"actor":"Provider","action":"POST provider payload and signature/secret","target":"Dynamic Fastify webhook route"},{"actor":"Adapter","action":"Verify provider auth and normalize payload","target":"WebhookCapability"},{"actor":"WebhookRuntime","action":"Deduplicate delivery and resolve project integration","target":"Postgres"},{"actor":"Adapter","action":"Call DB-free work-item/comment runtime operations","target":"Core application"},{"actor":"Core","action":"Apply workflow policy, mutate project-scoped task/comment, append event","target":"Postgres"},{"actor":"SSE","action":"Expose committed event to UI/CLI watchers","target":"Event consumers"}],"result":"External work is reflected in AgentBoard without adapters owning core tables."},{"id":"runner-execution","name":"Headless BYO-agent run","trigger":"A pending run exists","steps":[{"actor":"Runner","action":"Poll pending runs and atomically start one","target":"Run HTTP API"},{"actor":"Runner","action":"Claim the project task with daemon source and lease","target":"Task HTTP API"},{"actor":"Runner","action":"Fetch canonical work item","target":"Run work-item endpoint"},{"actor":"Runner","action":"Create branch/worktree and materialize exact context files","target":"Customer repository"},{"actor":"Runner","action":"Persist delivered-context snapshot before execution","target":"Server/Postgres"},{"actor":"Local agent","action":"Execute configured workflow or agentExecutor command","target":"Worktree"},{"actor":"Runner","action":"Enforce mutation policy, verify and acceptance checks, optional attestation","target":"Worktree"},{"actor":"Runner","action":"Commit and optionally push verified code","target":"Customer Git remote"},{"actor":"Runner","action":"Finish run with artifacts, usage, verification, and head","target":"Server/Core"},{"actor":"Core","action":"Persist result, emit events, enqueue PR/comment/transition effects","target":"Postgres outboxes"}],"result":"Agent execution stays customer-side while the control plane retains an auditable run record."},{"id":"pr-handoff","name":"Verified branch to GitHub PR and review state","trigger":"Successful run reports a pushed git head","steps":[{"actor":"Core run use case","action":"Match active single-repository GitHub integration and plan PR","target":"pr_open_jobs"},{"actor":"Outbox worker","action":"Claim job and open/reuse PR idempotently","target":"GitHub REST API"},{"actor":"GitHub","action":"Emit pull_request opened webhook","target":"GitHub adapter"},{"actor":"GitHub adapter","action":"Resolve AgentBoard task from agentboard branch and verify gate","target":"WebhookRuntime/Core"},{"actor":"Core","action":"Move task to mapped review state and append event","target":"Postgres"}],"result":"Git push and PR opening are separated: runner owns git; adapter/worker owns provider HTTP."},{"id":"memory","name":"Documentation and decision memory","trigger":"Confluence sync runtime is invoked or a decision is explicitly published","steps":[{"actor":"Confluence adapter","action":"Discover spaces and page catalog","target":"Confluence REST API"},{"actor":"Confluence adapter","action":"Read pages, filter labels, convert storage to Markdown, parse ADRs","target":"SyncRuntime"},{"actor":"Core runtime","action":"Upsert documents/decisions and reconcile deletions/issues","target":"Postgres"},{"actor":"Core semantic memory","action":"Enqueue embedding work","target":"memory_embedding_jobs"},{"actor":"Outbox worker","action":"Index chunks through BYO embedding provider","target":"memory_embeddings"},{"actor":"Context orchestrator","action":"Gather semantic or lexical evidence, score/dedupe/budget it","target":"Run evidence snapshot"},{"actor":"Decision publish use case","action":"Enqueue explicit curated publication","target":"documentation_publish_jobs"},{"actor":"Outbox worker","action":"Create/update Confluence page","target":"Confluence REST API"}],"result":"AgentBoard indexes external documentation instead of becoming the document owner; publication is explicit and curated."},{"id":"events","name":"Event log to UI and CLI","trigger":"Any committed core/worker/adapter event","steps":[{"actor":"Core/worker","action":"Append project/task/run event","target":"events table"},{"actor":"Event route","action":"Backfill rows after since/event ID with project/task/type filters","target":"Postgres"},{"actor":"SSE loop","action":"Poll every second and heartbeat every 25 seconds","target":"EventSource clients"},{"actor":"UI","action":"Refresh dashboard or append event","target":"Control-plane screens"},{"actor":"CLI watch","action":"Reconnect with last event ID and emit NDJSON","target":"Terminal/CI"}],"result":"The event table is both audit source and live control-plane feed."},{"id":"dead-letter","name":"Outbox failure and manual retry","trigger":"A retryable job reaches five failed attempts","steps":[{"actor":"Worker","action":"Stop automatically claiming exhausted job","target":"Postgres job table"},{"actor":"Dashboard/Memory UI","action":"List unified project outbox issues","target":"GET /outbox-issues"},{"actor":"Admin","action":"Retry selected issue with explicit kind","target":"POST /outbox-issues/:jobId/retry"},{"actor":"Core","action":"Reset status, attempts, timing, and error; append retry event","target":"Postgres"},{"actor":"Worker","action":"Claim it in a later cycle","target":"Provider effect"}],"result":"Permanent failures remain visible, project-scoped, and explicitly recoverable."}],"testing":{"framework":"Vitest + TypeScript project references","conventions":["Pure tests use *.test.ts and run unconditionally.","DB tests use *.integration.test.ts and self-skip without DATABASE_URL.","vitest.config.ts disables file parallelism and uses a 30-second timeout to protect the shared test database.","Core domain import-boundary tests enforce a persistence-free domain directory.","Adapter import-boundary tests forbid pg, core internals/subpaths, and server imports.","Server publicDashboard.test.ts treats packages/server/public/app.js as a first-class contract consumer.","SSE inject mode terminates immediately because req.raw socket close never fires in Fastify inject."],"gates":["pnpm build","pnpm typecheck","pnpm test:unit","pnpm test","pnpm test:integration with guarded test DB"],"integrationCoverage":["core","server","adapter-jira","adapter-github-prs"],"notableGap":"The root integration script does not include Confluence integration coverage."},"deployment":{"requiredServices":[{"name":"Postgres","location":"Control plane","artifact":"docker-compose.yml supplies pgvector/pgvector:pg17 for development"},{"name":"HTTP server","location":"Control plane","artifact":"pnpm server"},{"name":"Outbox worker","location":"Control plane","artifact":"pnpm outbox-worker; required for external effects"},{"name":"Runner","location":"Customer network","artifact":"agentboard-runner + runner.yaml"}],"topology":"Hybrid: SaaS-style control plane with customer-side code execution and git credentials.","currentLimits":["No application Dockerfile or Kubernetes/hosting manifest","docker-compose.yml runs only Postgres","start:dev does not start the required outbox worker"]},"verifiedGaps":[{"severity":"high","area":"Project authorization","summary":"Some project list/detail and integration reads do not consistently call requireProjectAccess, allowing project-scoped identities to enumerate or read other projects.","evidence":["packages/server/src/http/routes/projects.ts","packages/server/src/http/routes/projectIntegrations.ts","packages/server/src/http/auth.ts"]},{"severity":"high","area":"Integration sync reachability","summary":"Jira and Confluence sync capabilities and runtimes exist, but no production HTTP/client/CLI/UI/worker surface invokes syncProjectIntegration.","evidence":["packages/core/src/application/projectIntegrationSync.ts","packages/server/src/adapters/syncRuntime.ts","packages/server/src/http/routes/projectIntegrations.ts"]},{"severity":"high","area":"Attended verification DTO","summary":"The API client sends reportedBy, but the strict canonical TaskVerificationInputSchema accepts only verification and branch; the server derives actor from auth.","evidence":["packages/api-client/src/resources/tasks.ts","packages/contracts/src/wire/projectTasks.ts","packages/server/src/http/routes/projectTasks.ts"]},{"severity":"medium","area":"Core boundary consistency","summary":"Several application modules still execute raw SQL, and core/infra redundantly re-exports selected application task use cases.","evidence":["packages/core/src/application","packages/core/src/infra.ts"]},{"severity":"medium","area":"Runner reliability","summary":"The runner has no lease heartbeat; successful push occurs before finish acknowledgement, and the finish fallback drops head/verification metadata.","evidence":["packages/runner/src/loop.ts","packages/runner/src/run.ts"]},{"severity":"medium","area":"Worker isolation and shutdown","summary":"An uncaught processor error skips later processors in the current cycle, and stop can close the owned pool before an in-flight runOnce completes.","evidence":["packages/server/src/outboxScheduler.ts","packages/server/src/outboxWorker.ts"]},{"severity":"medium","area":"UI query shape","summary":"The task board performs project/tasks/integrations plus two extra requests per task, and the Runs tab does not filter by the selected project.","evidence":["packages/server/public/app.js"]},{"severity":"medium","area":"HTTP client resilience","summary":"The typed API transport and provider fetch clients do not define request timeouts or cancellation defaults.","evidence":["packages/api-client/src/http.ts","packages/adapter-jira/src/client.ts","packages/adapter-github-prs/src/client.ts","packages/adapter-confluence/src/client.ts"]},{"severity":"low","area":"Package graph drift","summary":"Runner declares core without importing it; GitHub adapter lacks the adapter-kit TypeScript project reference; Jira/GitHub declare Fastify although production source does not use it.","evidence":["packages/runner/package.json","packages/adapter-github-prs/tsconfig.json","packages/adapter-jira/package.json","packages/adapter-github-prs/package.json"]},{"severity":"low","area":"Decision log drift","summary":"Earlier decisions mention three outboxes and retained run cost, while current code exposes five job kinds and omits cost from run usage.","evidence":[".agents/decisions.md","packages/core/src/outboxIssues.ts","packages/core/src/runUsage.ts"]}],"sourceEvidence":["README.md",".agents/decisions.md","package.json","tsconfig.json","vitest.config.ts","docker-compose.yml","packages/*/package.json","packages/*/tsconfig.json","packages/contracts/src","packages/core/src","packages/core/migrations","packages/server/src","packages/server/public/app.js","packages/api-client/src","packages/cli/src","packages/runner/src","packages/adapter-kit/src","packages/adapter-jira/src","packages/adapter-github-prs/src","packages/adapter-confluence/src","examples/byo-agents","templates/skills/agentboard","scripts"]}</script>
+  <script>
+    (function () {
+      'use strict';
+      var DATA = JSON.parse(document.getElementById('architecture-data').textContent);
+      var state = { query: '', selected: null, view: 'overview' };
+      var byId = new Map(DATA.components.map(function (item) { return [item.id, item]; }));
+      var routeRows = DATA.contracts.http.flatMap(function (group) {
+        return group.routes.map(function (route) { return Object.assign({ group: group.group }, route); });
+      });
+      function esc(value) {
+        return String(value == null ? '' : value)
+          .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;').replaceAll("'", '&#039;');
+      }
+      function includesQuery(value) {
+        return !state.query || JSON.stringify(value).toLowerCase().includes(state.query);
+      }
+      function list(values) {
+        return '<ul>' + (values || []).map(function (value) { return '<li>' + esc(value) + '</li>'; }).join('') + '</ul>';
+      }
+      function metric(value, label) {
+        return '<div class="metric"><strong>' + esc(value) + '</strong><span>' + esc(label) + '</span></div>';
+      }
+      function renderHeader() {
+        document.querySelector('.subtitle').textContent = DATA.document.scope;
+        document.querySelector('.header-meta').innerHTML =
+          '<strong>' + esc(DATA.system.style) + '</strong><br>' +
+          esc(DATA.document.generatedAt) + ' · schema ' + esc(DATA.schemaVersion);
+        document.querySelector('footer').textContent =
+          'Canonical data: ' + DATA.document.canonicalFile + ' · Evidence: ' + DATA.document.evidencePolicy;
+      }
+      function renderMetrics() {
+        document.getElementById('metrics').innerHTML = [
+          metric(DATA.components.length, 'mapped components'),
+          metric(DATA.relationships.length, 'verified relationships'),
+          metric(routeRows.length, 'HTTP routes'),
+          metric(DATA.data.domains.reduce(function (n, d) { return n + d.tables.length; }, 0), 'product tables'),
+          metric(DATA.flows.length, 'end-to-end flows'),
+        ].join('');
+      }
+      function connectedIds(id) {
+        var ids = new Set([id]);
+        DATA.relationships.forEach(function (edge) {
+          if (edge.from === id) ids.add(edge.to);
+          if (edge.to === id) ids.add(edge.from);
+        });
+        return ids;
+      }
+      function renderLayers() {
+        var connected = state.selected ? connectedIds(state.selected) : null;
+        var html = DATA.layers.sort(function (a, b) { return a.order - b.order; }).map(function (layer) {
+          var components = DATA.components.filter(function (item) {
+            return item.layer === layer.id && includesQuery(item);
+          });
+          if (!components.length && state.query) return '';
+          var cards = components.map(function (item) {
+            var classes = ['component'];
+            if (state.selected === item.id) classes.push('selected');
+            else if (connected && connected.has(item.id)) classes.push('connected');
+            else if (connected) classes.push('dimmed');
+            return '<button class="' + classes.join(' ') + '" data-component="' + esc(item.id) + '">' +
+              '<span class="kind">' + esc(item.kind) + '</span>' +
+              '<h3>' + esc(item.name) + '</h3>' +
+              '<p>' + esc(item.responsibilities[0] || '') + '</p></button>';
+          }).join('');
+          return '<section class="layer"><div class="layer-label"><strong>' + esc(layer.name) +
+            '</strong>' + esc(layer.purpose) + '</div><div class="component-grid">' + cards + '</div></section>';
+        }).join('');
+        document.getElementById('layers').innerHTML = html || '<div class="empty">No matching components.</div>';
+        document.querySelectorAll('[data-component]').forEach(function (button) {
+          button.addEventListener('click', function () {
+            state.selected = state.selected === button.dataset.component ? null : button.dataset.component;
+            renderLayers();
+            renderDetail();
+          });
+        });
+      }
+      function renderDetail() {
+        var detail = document.getElementById('detail');
+        var item = state.selected ? byId.get(state.selected) : null;
+        if (!item) {
+          detail.innerHTML =
+            '<div class="eyebrow">System spine</div><h2>' + esc(DATA.system.name) + '</h2>' +
+            '<p>' + esc(DATA.system.executionModel) + '</p>' +
+            '<div class="connections"><strong>Canonical boundary</strong><p>' + esc(DATA.system.productBoundary) +
+            '</p><br><strong>Source of truth</strong><p>' + esc(DATA.system.sourceOfTruth) +
+            '</p><br><strong>Contract owner</strong><p>' + esc(DATA.system.publicContractOwner) + '</p></div>';
+          return;
+        }
+        var edges = DATA.relationships.filter(function (edge) { return edge.from === item.id || edge.to === item.id; });
+        var edgeHtml = edges.map(function (edge) {
+          var outbound = edge.from === item.id;
+          var other = byId.get(outbound ? edge.to : edge.from);
+          return '<div class="connection"><strong>' + (outbound ? '→ ' : '← ') + esc(other ? other.name : (outbound ? edge.to : edge.from)) +
+            '</strong><br>' + esc(edge.kind) + ' · ' + esc(edge.protocol) + '<br><span>' + esc(edge.description) + '</span></div>';
+        }).join('');
+        detail.innerHTML = '<div class="eyebrow">' + esc(item.kind) + '</div><h2>' + esc(item.name) + '</h2>' +
+          (item.path ? '<p class="path">' + esc(item.path) + '</p>' : '') +
+          '<h3 style="margin-top:16px">Responsibilities</h3>' + list(item.responsibilities) +
+          (item.interfaces ? '<h3 style="margin-top:14px">Interfaces</h3>' + list(item.interfaces) : '') +
+          (item.notes ? '<h3 style="margin-top:14px">Notes</h3>' + list(item.notes) : '') +
+          '<div class="connections"><h3>Connections (' + edges.length + ')</h3>' + edgeHtml + '</div>';
+      }
+      function renderFlows() {
+        var flows = DATA.flows.filter(includesQuery);
+        document.getElementById('flow-list').innerHTML = flows.map(function (flow) {
+          var steps = flow.steps.map(function (step) {
+            return '<div class="step"><div class="actor">' + esc(step.actor) + '</div><div>' +
+              esc(step.action) + '</div><div class="target">→ ' + esc(step.target) + '</div></div>';
+          }).join('');
+          return '<article class="flow"><div class="flow-head"><div><div class="eyebrow">' +
+            esc(flow.trigger) + '</div><h2>' + esc(flow.name) + '</h2></div><p class="flow-result">' +
+            esc(flow.result) + '</p></div><div class="steps">' + steps + '</div></article>';
+        }).join('') || '<div class="empty">No matching flows.</div>';
+      }
+      function renderRoutes() {
+        var group = document.getElementById('route-group').value;
+        var method = document.getElementById('route-method').value;
+        var rows = routeRows.filter(function (row) {
+          return (!group || row.group === group) && (!method || row.method === method) && includesQuery(row);
+        });
+        document.getElementById('routes').innerHTML = rows.map(function (row) {
+          return '<tr><td>' + esc(row.group) + '</td><td><span class="method">' + esc(row.method) +
+            '</span></td><td><code>' + esc(row.path) + '</code></td><td>' + esc(row.auth) + '</td></tr>';
+        }).join('') || '<tr><td colspan="4" class="empty">No matching routes.</td></tr>';
+      }
+      function renderContracts() {
+        document.getElementById('contract-owners').innerHTML = DATA.contracts.ownership.filter(includesQuery).map(function (item) {
+          return '<tr><td>' + esc(item.surface) + '</td><td><code>' + esc(item.owner) +
+            '</code></td><td>' + esc(item.consumers.join(', ')) + '</td></tr>';
+        }).join('');
+      }
+      function renderData() {
+        var domains = DATA.data.domains.map(function (domain) {
+          var tables = domain.tables.filter(includesQuery);
+          if (!tables.length && state.query) return '';
+          return '<section class="data-domain"><h2>' + esc(domain.name) + '</h2><div class="data-grid">' +
+            tables.map(function (table) {
+              return '<article class="data-card"><code>' + esc(table.name) + '</code><p>' + esc(table.purpose) +
+                '</p><p>Owner: ' + esc(table.owner) + (table.parent ? '<br>Parent: ' + esc(table.parent) : '') + '</p></article>';
+            }).join('') + '</div></section>';
+        }).join('');
+        document.getElementById('data-domains').innerHTML = domains || '<div class="empty">No matching tables.</div>';
+        document.getElementById('invariants').innerHTML = DATA.data.invariants.filter(includesQuery)
+          .map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('');
+      }
+      function renderPackages() {
+        document.getElementById('package-grid').innerHTML = DATA.packages.filter(includesQuery).map(function (pkg) {
+          return '<article class="package"><div class="eyebrow">' + esc(pkg.path) + '</div><h2>' + esc(pkg.name) +
+            '</h2><p>' + esc(pkg.role) + '</p><div class="deps"><strong>Workspace:</strong> ' +
+            esc(pkg.workspaceDependencies.join(', ') || 'none') + '<br><strong>Runtime:</strong> ' +
+            esc(pkg.runtimeDependencies.join(', ') || 'none') + '<br><strong>Entrypoints:</strong> ' +
+            esc(pkg.publicEntrypoints.join(', ')) + '</div></article>';
+        }).join('') || '<div class="empty">No matching packages.</div>';
+      }
+      function renderOperations() {
+        document.getElementById('process-grid').innerHTML = DATA.runtimeProcesses.filter(includesQuery).map(function (process) {
+          return '<article class="process"><div class="eyebrow">' + esc(process.placement) + '</div><h2>' +
+            esc(process.id) + '</h2><p><code>' + esc(process.command) + '</code></p><div class="deps"><strong>Owns</strong>' +
+            list(process.owns) + '<strong>Requires</strong>' + list(process.requires) + '</div></article>';
+        }).join('');
+        document.getElementById('testing-deployment').innerHTML =
+          '<h3>Test conventions</h3>' + list(DATA.testing.conventions) +
+          '<h3 style="margin-top:16px">Required services</h3>' + list(DATA.deployment.requiredServices.map(function (item) {
+            return item.name + ' — ' + item.location + ': ' + item.artifact;
+          })) +
+          '<h3 style="margin-top:16px">Current deployment limits</h3>' + list(DATA.deployment.currentLimits);
+        document.getElementById('findings').innerHTML = DATA.verifiedGaps.filter(includesQuery).map(function (finding) {
+          return '<article class="finding"><div class="severity ' + esc(finding.severity) + '">' +
+            esc(finding.severity) + '</div><div><h3>' + esc(finding.area) + '</h3><p>' +
+            esc(finding.summary) + '</p><p><code>' + esc(finding.evidence.join(' · ')) + '</code></p></div></article>';
+        }).join('') || '<div class="empty">No matching gaps.</div>';
+      }
+      function renderAll() {
+        renderMetrics();
+        renderLayers();
+        renderDetail();
+        renderFlows();
+        renderRoutes();
+        renderContracts();
+        renderData();
+        renderPackages();
+        renderOperations();
+      }
+      function configureFilters() {
+        var groupSelect = document.getElementById('route-group');
+        DATA.contracts.http.forEach(function (group) {
+          groupSelect.insertAdjacentHTML('beforeend', '<option>' + esc(group.group) + '</option>');
+        });
+        var methodSelect = document.getElementById('route-method');
+        Array.from(new Set(routeRows.map(function (row) { return row.method; }))).sort().forEach(function (method) {
+          methodSelect.insertAdjacentHTML('beforeend', '<option>' + esc(method) + '</option>');
+        });
+        groupSelect.addEventListener('change', renderRoutes);
+        methodSelect.addEventListener('change', renderRoutes);
+      }
+      document.querySelectorAll('.tab').forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          state.view = tab.dataset.view;
+          document.querySelectorAll('.tab').forEach(function (item) {
+            item.setAttribute('aria-selected', String(item === tab));
+          });
+          document.querySelectorAll('.view').forEach(function (view) {
+            view.classList.toggle('active', view.id === state.view);
+          });
+        });
+      });
+      document.getElementById('search').addEventListener('input', function (event) {
+        state.query = event.target.value.trim().toLowerCase();
+        renderAll();
+      });
+      renderHeader();
+      configureFilters();
+      renderAll();
+    }());
+  </script>
+</body>
+</html>
