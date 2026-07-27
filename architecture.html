@@ -97,6 +97,88 @@
     .metric { padding: 14px; }
     .metric strong { display: block; font-size: 24px; line-height: 1; margin-bottom: 6px; color: var(--accent); }
     .metric span { color: var(--muted); font-size: 12px; }
+    .graph-panel { margin-bottom: 18px; overflow: hidden; }
+    .graph-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 16px 18px 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    .graph-head h2 { margin-bottom: 3px; }
+    .graph-head p { color: var(--muted); font-size: 12px; }
+    .graph-controls { display: flex; flex: 0 0 auto; gap: 6px; }
+    .graph-control {
+      min-width: 38px;
+      height: 34px;
+      padding: 0 10px;
+      color: var(--ink);
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      font-weight: 700;
+    }
+    .graph-control:hover, .graph-control:focus-visible { border-color: var(--accent); outline: none; }
+    .graph-stage {
+      position: relative;
+      height: clamp(520px, 67vh, 850px);
+      min-height: 520px;
+      background:
+        linear-gradient(rgba(41, 64, 82, .12) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(41, 64, 82, .12) 1px, transparent 1px),
+        rgba(8, 16, 24, .46);
+      background-size: 32px 32px;
+    }
+    .architecture-graph { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; }
+    .graph-layer-band { fill: rgba(19, 35, 49, .58); stroke: rgba(41, 64, 82, .78); stroke-width: 1; }
+    .graph-layer-name { fill: var(--ink); font-size: 14px; font-weight: 700; }
+    .graph-layer-purpose { fill: var(--muted); font-size: 10px; }
+    .graph-edge {
+      fill: none;
+      stroke: #66839a;
+      stroke-width: 1.5;
+      opacity: .52;
+      transition: opacity .15s ease, stroke .15s ease, stroke-width .15s ease;
+      vector-effect: non-scaling-stroke;
+    }
+    .graph-edge.connected { stroke: var(--accent); stroke-width: 2.5; opacity: .95; }
+    .graph-edge.dimmed { opacity: .09; }
+    .graph-node { cursor: pointer; outline: none; }
+    .graph-node rect {
+      fill: #132331;
+      stroke: #446075;
+      stroke-width: 1.5;
+      transition: fill .15s ease, stroke .15s ease, opacity .15s ease;
+      vector-effect: non-scaling-stroke;
+    }
+    .graph-node:hover rect, .graph-node:focus-visible rect { fill: #193044; stroke: var(--accent-2); stroke-width: 2.5; }
+    .graph-node .node-kind { fill: var(--accent); font-size: 9px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
+    .graph-node .node-name { fill: var(--ink); font-size: 12px; font-weight: 700; }
+    .graph-node.connected rect { stroke: var(--accent); stroke-width: 2.5; }
+    .graph-node.selected rect { fill: #302b20; stroke: var(--warning); stroke-width: 3; }
+    .graph-node.dimmed { opacity: .24; }
+    .graph-node.search-miss { opacity: .18; }
+    .graph-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      padding: 10px 18px 13px;
+      color: var(--muted);
+      border-top: 1px solid var(--line);
+      font-size: 11px;
+    }
+    .graph-legend span::before {
+      content: "";
+      display: inline-block;
+      width: 18px;
+      height: 2px;
+      margin: 0 6px 3px 0;
+      background: #66839a;
+    }
+    .graph-legend .legend-connected::before { height: 3px; background: var(--accent); }
+    .detail-heading { margin: 26px 0 12px; }
+    .detail-heading p { color: var(--muted); font-size: 12px; }
     .overview-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
     .layers { display: grid; gap: 12px; }
     .layer {
@@ -217,6 +299,9 @@
       .header-meta { margin-top: 12px; text-align: left; white-space: normal; }
       .topbar { grid-template-columns: 1fr; }
       .metrics { grid-template-columns: repeat(2, 1fr); }
+      .graph-head { display: block; }
+      .graph-controls { margin-top: 12px; }
+      .graph-stage { height: 560px; min-height: 460px; }
       .invariants { columns: 1; }
       .finding { grid-template-columns: 1fr; }
     }
@@ -247,6 +332,28 @@
 
     <section id="overview" class="view active">
       <div class="metrics" id="metrics"></div>
+      <section class="graph-panel panel" aria-labelledby="graph-heading">
+        <div class="graph-head">
+          <div>
+            <h2 id="graph-heading">System relationship graph</h2>
+            <p>Click a component to isolate its incoming and outgoing connections. Drag the canvas or use the controls to navigate.</p>
+          </div>
+          <div class="graph-controls" aria-label="Graph zoom controls">
+            <button id="graph-zoom-in" class="graph-control" type="button" aria-label="Zoom in">+</button>
+            <button id="graph-zoom-out" class="graph-control" type="button" aria-label="Zoom out">−</button>
+            <button id="graph-fit" class="graph-control" type="button">Fit</button>
+          </div>
+        </div>
+        <div id="graph-stage" class="graph-stage"></div>
+        <div class="graph-legend" aria-hidden="true">
+          <span>Directed relationship</span>
+          <span class="legend-connected">Selected connection</span>
+        </div>
+      </section>
+      <div class="detail-heading">
+        <h2>Layers and component detail</h2>
+        <p>The card explorer mirrors the graph selection and provides the full component contract.</p>
+      </div>
       <div class="overview-grid">
         <div id="layers" class="layers"></div>
         <aside id="detail" class="detail panel"></aside>
@@ -304,7 +411,7 @@
     (function () {
       'use strict';
       var DATA = JSON.parse(document.getElementById('architecture-data').textContent);
-      var state = { query: '', selected: null, view: 'overview' };
+      var state = { query: '', selected: null, view: 'overview', graphView: null };
       var byId = new Map(DATA.components.map(function (item) { return [item.id, item]; }));
       var routeRows = DATA.contracts.http.flatMap(function (group) {
         return group.routes.map(function (route) { return Object.assign({ group: group.group }, route); });
@@ -348,6 +455,189 @@
         });
         return ids;
       }
+      function graphLabel(name) {
+        var words = name.split(/\s+/);
+        var lines = [''];
+        words.forEach(function (word) {
+          var current = lines[lines.length - 1];
+          if (current && current.length + word.length + 1 > 25 && lines.length < 2) {
+            lines.push(word);
+          } else {
+            lines[lines.length - 1] = current ? current + ' ' + word : word;
+          }
+        });
+        return lines;
+      }
+      function graphNodeClasses(item, connected) {
+        var classes = ['graph-node'];
+        if (state.selected === item.id) classes.push('selected');
+        else if (connected && connected.has(item.id)) classes.push('connected');
+        else if (connected) classes.push('dimmed');
+        if (state.query && !includesQuery(item)) classes.push('search-miss');
+        return classes.join(' ');
+      }
+      function applyGraphView() {
+        var svg = document.getElementById('architecture-graph');
+        if (!svg || !state.graphView) return;
+        var view = state.graphView;
+        svg.setAttribute('viewBox', [view.x, view.y, view.w, view.h].join(' '));
+      }
+      function zoomGraph(factor, anchorX, anchorY) {
+        if (!state.graphView) return;
+        var view = state.graphView;
+        var graphWidth = Number(document.getElementById('architecture-graph').dataset.graphWidth);
+        var nextWidth = Math.max(420, Math.min(graphWidth * 1.45, view.w * factor));
+        var scale = nextWidth / view.w;
+        var nextHeight = view.h * scale;
+        var xRatio = anchorX == null ? .5 : anchorX;
+        var yRatio = anchorY == null ? .5 : anchorY;
+        state.graphView = {
+          x: view.x + (view.w - nextWidth) * xRatio,
+          y: view.y + (view.h - nextHeight) * yRatio,
+          w: nextWidth,
+          h: nextHeight,
+        };
+        applyGraphView();
+      }
+      function fitGraph() {
+        var svg = document.getElementById('architecture-graph');
+        if (!svg) return;
+        state.graphView = {
+          x: 0,
+          y: 0,
+          w: Number(svg.dataset.graphWidth),
+          h: Number(svg.dataset.graphHeight),
+        };
+        applyGraphView();
+      }
+      function selectComponent(id) {
+        state.selected = state.selected === id ? null : id;
+        renderGraph();
+        renderLayers();
+        renderDetail();
+      }
+      function renderGraph() {
+        var stage = document.getElementById('graph-stage');
+        var layers = DATA.layers.slice().sort(function (a, b) { return a.order - b.order; });
+        var width = 1460;
+        var left = 214;
+        var right = 34;
+        var top = 26;
+        var layerHeight = 102;
+        var layerGap = 22;
+        var nodeWidth = 224;
+        var nodeHeight = 68;
+        var height = top * 2 + layers.length * layerHeight + (layers.length - 1) * layerGap;
+        var positions = new Map();
+        var bands = [];
+        var nodes = [];
+        var connected = state.selected ? connectedIds(state.selected) : null;
+        layers.forEach(function (layer, layerIndex) {
+          var items = DATA.components.filter(function (item) { return item.layer === layer.id; });
+          var y = top + layerIndex * (layerHeight + layerGap);
+          var available = width - left - right;
+          var spacing = available / items.length;
+          bands.push(
+            '<rect class="graph-layer-band" x="18" y="' + y + '" width="' + (width - 36) + '" height="' + layerHeight + '" rx="12"/>' +
+            '<text class="graph-layer-name" x="36" y="' + (y + 40) + '">' + esc(layer.name) + '</text>' +
+            '<text class="graph-layer-purpose" x="36" y="' + (y + 59) + '">' + esc(layer.purpose) + '</text>'
+          );
+          items.forEach(function (item, itemIndex) {
+            var x = left + itemIndex * spacing + (spacing - nodeWidth) / 2;
+            var nodeY = y + (layerHeight - nodeHeight) / 2;
+            positions.set(item.id, { x: x, y: nodeY, cx: x + nodeWidth / 2, cy: nodeY + nodeHeight / 2 });
+            var label = graphLabel(item.name);
+            var labelHtml = label.map(function (line, lineIndex) {
+              return '<tspan x="' + (x + 14) + '" dy="' + (lineIndex ? 15 : 0) + '">' + esc(line) + '</tspan>';
+            }).join('');
+            nodes.push(
+              '<g class="' + graphNodeClasses(item, connected) + '" data-graph-component="' + esc(item.id) +
+              '" role="button" tabindex="0" aria-label="' + esc(item.name + ', ' + item.kind) + '">' +
+              '<title>' + esc(item.name + ': ' + (item.responsibilities[0] || '')) + '</title>' +
+              '<rect x="' + x + '" y="' + nodeY + '" width="' + nodeWidth + '" height="' + nodeHeight + '" rx="10"/>' +
+              '<text class="node-kind" x="' + (x + 14) + '" y="' + (nodeY + 19) + '">' + esc(item.kind.toUpperCase()) + '</text>' +
+              '<text class="node-name" x="' + (x + 14) + '" y="' + (nodeY + 40) + '">' + labelHtml + '</text></g>'
+            );
+          });
+        });
+        var edges = DATA.relationships.map(function (edge, edgeIndex) {
+          var source = positions.get(edge.from);
+          var target = positions.get(edge.to);
+          if (!source || !target) return '';
+          var sameLayer = Math.abs(source.cy - target.cy) < 2;
+          var path;
+          if (sameLayer) {
+            var goesRight = source.cx < target.cx;
+            var sx = source.x + (goesRight ? nodeWidth : 0);
+            var tx = target.x + (goesRight ? 0 : nodeWidth);
+            var bend = 20 + (edgeIndex % 3) * 8;
+            path = 'M ' + sx + ' ' + source.cy + ' C ' + (sx + (goesRight ? bend : -bend)) + ' ' +
+              (source.cy - bend) + ', ' + (tx + (goesRight ? -bend : bend)) + ' ' +
+              (target.cy - bend) + ', ' + tx + ' ' + target.cy;
+          } else {
+            var goesDown = source.cy < target.cy;
+            var sy = source.y + (goesDown ? nodeHeight : 0);
+            var ty = target.y + (goesDown ? 0 : nodeHeight);
+            var midY = (sy + ty) / 2;
+            path = 'M ' + source.cx + ' ' + sy + ' C ' + source.cx + ' ' + midY + ', ' +
+              target.cx + ' ' + midY + ', ' + target.cx + ' ' + ty;
+          }
+          var edgeClasses = ['graph-edge'];
+          if (state.selected && (edge.from === state.selected || edge.to === state.selected)) edgeClasses.push('connected');
+          else if (state.selected) edgeClasses.push('dimmed');
+          return '<path class="' + edgeClasses.join(' ') + '" d="' + path + '" marker-end="url(#graph-arrow)">' +
+            '<title>' + esc(edge.from + ' → ' + edge.to + ': ' + edge.kind + ' · ' + edge.description) + '</title></path>';
+        }).join('');
+        stage.innerHTML =
+          '<svg id="architecture-graph" class="architecture-graph" data-graph-width="' + width +
+          '" data-graph-height="' + height + '" role="img" aria-labelledby="architecture-graph-title architecture-graph-description">' +
+          '<title id="architecture-graph-title">AgentBoard directed architecture graph</title>' +
+          '<desc id="architecture-graph-description">All ' + DATA.components.length + ' components arranged across ' +
+          layers.length + ' architecture layers with ' + DATA.relationships.length +
+          ' directed relationships. Select a component to highlight its connections.</desc>' +
+          '<defs><marker id="graph-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
+          '<path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/></marker></defs>' +
+          bands.join('') + '<g aria-label="Directed relationships">' + edges + '</g><g aria-label="Components">' +
+          nodes.join('') + '</g></svg>';
+        if (!state.graphView) {
+          state.graphView = { x: 0, y: 0, w: width, h: height };
+        }
+        applyGraphView();
+        stage.querySelectorAll('[data-graph-component]').forEach(function (node) {
+          node.addEventListener('click', function () { selectComponent(node.dataset.graphComponent); });
+          node.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              selectComponent(node.dataset.graphComponent);
+            }
+          });
+        });
+        var svg = document.getElementById('architecture-graph');
+        var drag = null;
+        svg.addEventListener('pointerdown', function (event) {
+          if (event.target.closest('.graph-node')) return;
+          drag = { x: event.clientX, y: event.clientY, view: Object.assign({}, state.graphView) };
+          svg.setPointerCapture(event.pointerId);
+        });
+        svg.addEventListener('pointermove', function (event) {
+          if (!drag) return;
+          var box = svg.getBoundingClientRect();
+          state.graphView = {
+            x: drag.view.x - (event.clientX - drag.x) * drag.view.w / box.width,
+            y: drag.view.y - (event.clientY - drag.y) * drag.view.h / box.height,
+            w: drag.view.w,
+            h: drag.view.h,
+          };
+          applyGraphView();
+        });
+        svg.addEventListener('pointerup', function () { drag = null; });
+        svg.addEventListener('pointercancel', function () { drag = null; });
+        svg.addEventListener('wheel', function (event) {
+          event.preventDefault();
+          var box = svg.getBoundingClientRect();
+          zoomGraph(event.deltaY < 0 ? .86 : 1.16, (event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height);
+        }, { passive: false });
+      }
       function renderLayers() {
         var connected = state.selected ? connectedIds(state.selected) : null;
         var html = DATA.layers.sort(function (a, b) { return a.order - b.order; }).map(function (layer) {
@@ -371,9 +661,7 @@
         document.getElementById('layers').innerHTML = html || '<div class="empty">No matching components.</div>';
         document.querySelectorAll('[data-component]').forEach(function (button) {
           button.addEventListener('click', function () {
-            state.selected = state.selected === button.dataset.component ? null : button.dataset.component;
-            renderLayers();
-            renderDetail();
+            selectComponent(button.dataset.component);
           });
         });
       }
@@ -475,6 +763,7 @@
       }
       function renderAll() {
         renderMetrics();
+        renderGraph();
         renderLayers();
         renderDetail();
         renderFlows();
@@ -511,6 +800,9 @@
         state.query = event.target.value.trim().toLowerCase();
         renderAll();
       });
+      document.getElementById('graph-zoom-in').addEventListener('click', function () { zoomGraph(.8); });
+      document.getElementById('graph-zoom-out').addEventListener('click', function () { zoomGraph(1.25); });
+      document.getElementById('graph-fit').addEventListener('click', fitGraph);
       renderHeader();
       configureFilters();
       renderAll();
