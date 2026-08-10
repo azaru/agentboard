@@ -20,10 +20,15 @@
     "./attestation": {
       "types": "./dist/attestation.d.ts",
       "default": "./dist/attestation.js"
+    },
+    "./product-reset": {
+      "types": "./dist/product-reset/index.d.ts",
+      "default": "./dist/product-reset/index.js"
     }
   },
   "bin": {
-    "agentboard-runner": "./bin/agentboard-runner.js"
+    "agentboard-runner": "./bin/agentboard-runner.js",
+    "agentboard-product-reset-runner": "./bin/agentboard-product-reset-runner.js"
   },
   "dependencies": {
     "@agentboard/api-client": "workspace:*",
