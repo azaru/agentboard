@@ -13,7 +13,7 @@ import {
 } from './collaborativeEditSessions.js';
 import { claimAgentJobs, markAgentJobSucceeded } from './agentJobs.js';
 import { claimOutboxJobs, markOutboxJobFailed, markOutboxJobSucceeded, enqueueOutboxJob, retryOutboxJob, rowToOutboxJob } from './outboxJobs.js';
-import { registerRunner } from './runnerRegistrations.js';
+import { getRunnerRegistrationByApiKey, registerRunner } from './runnerRegistrations.js';
 import { upsertProjectRepository } from './projectRepositories.js';
 import { upsertJiraWorkItem } from './jiraWorkItems.js';
 
@@ -64,6 +64,7 @@ describe('product-reset persistence migration', () => {
     expect(sql).toMatch(/result_jira_revision/i);
     expect(sql).toMatch(/payload \?& array\['jiraIssue', 'workspaceUrl'\]/i);
     expect(sql).toMatch(/jsonb_array_length\(capabilities\) > 0/i);
+    expect(sql).toMatch(/unique \(api_key_id\)/i);
   });
 
   it('contains fenced SKIP LOCKED queues and dead-letter-compatible outbox state', () => {
@@ -322,6 +323,26 @@ describe('product-reset PostgreSQL repositories', () => {
     expect(repository.query.mock.calls[0]?.[0]).not.toContain('local_path');
   });
 
+  it('resolves one API-key runner without a lossy LIMIT and rejects ambiguous rows', async () => {
+    const single = dbReturning([runnerRow({ api_key_id: 'api-key-1' })]);
+    const resolved = await getRunnerRegistrationByApiKey(single.db, {
+      projectId: 'project-1',
+      apiKeyId: 'api-key-1',
+    });
+    expect(resolved?.id).toBe('runner-1');
+    expect(single.query.mock.calls[0]?.[0]).not.toMatch(/limit\s+1/i);
+    expect(single.query.mock.calls[0]?.[1]).toEqual(['project-1', 'api-key-1']);
+
+    const ambiguous = dbReturning([
+      runnerRow({ id: 'runner-1', api_key_id: 'api-key-1' }),
+      runnerRow({ id: 'runner-2', api_key_id: 'api-key-1' }),
+    ]);
+    await expect(getRunnerRegistrationByApiKey(ambiguous.db, {
+      projectId: 'project-1',
+      apiKeyId: 'api-key-1',
+    })).rejects.toThrow('Multiple active runner registrations');
+  });
+
   it('rejects malformed persisted JSON instead of silently widening it', () => {
     expect(() => rowToOutboxJob(outboxRow({ payload: ['not-an-object'] })))
       .toThrow('Invalid outbox payload persisted in PostgreSQL');
@@ -382,11 +403,11 @@ function outboxRow(overrides: Partial<Record<string, unknown>> = {}) {
   } as never;
 }
 
-function runnerRow() {
+function runnerRow(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     id: 'runner-1', project_id: 'project-1', api_key_id: null, runner_key: 'runner-1', name: 'Local runner',
     runner_version: '1', protocol_version: 'product-reset/1', capabilities: [{ kind: 'collaborative_edit', stages: ['business_refinement'] }], status: 'active', metadata: {}, last_seen_at: new Date(),
-    created_at: new Date(), updated_at: new Date(),
+    created_at: new Date(), updated_at: new Date(), ...overrides,
   } as never;
 }
 

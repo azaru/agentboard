@@ -25,7 +25,7 @@ import {
 import { claimOutboxJobs, enqueueOutboxJob, markOutboxJobFailed, markOutboxJobSucceeded } from './outboxJobs.js';
 import { upsertJiraWorkItem } from './jiraWorkItems.js';
 import { upsertProjectRepository } from './projectRepositories.js';
-import { registerRunner } from './runnerRegistrations.js';
+import { getRunnerRegistrationByApiKey, registerRunner } from './runnerRegistrations.js';
 import {
   createRunnerPairing,
   exchangeRunnerPairing,
@@ -858,5 +858,47 @@ describe.skipIf(shouldSkipIntegrationTests())('product-reset PostgreSQL persiste
     ]);
     expect(concurrent.filter(result => result.status === 'fulfilled')).toHaveLength(1);
     expect(concurrent.filter(result => result.status === 'rejected')).toHaveLength(1);
+  });
+
+  it('resolves one runner by API key and prevents duplicate non-null bindings', async () => {
+    const unpairedA = await registerRunner(pool, {
+      projectId,
+      runnerKey: `unpaired-a-${Date.now()}`,
+      name: 'Unpaired A',
+      capabilities: [{ kind: 'execution', stages: ['implementation'] }],
+    });
+    const unpairedB = await registerRunner(pool, {
+      projectId,
+      runnerKey: `unpaired-b-${Date.now()}`,
+      name: 'Unpaired B',
+      capabilities: [{ kind: 'execution', stages: ['implementation'] }],
+    });
+    expect(unpairedA.id).not.toBe(unpairedB.id);
+
+    const tokenHash = `runner-binding-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const apiKey = await pool.query<{ id: string }>(
+      `INSERT INTO api_keys (name, token_hash, role, project_id)
+       VALUES ('runner-binding', $1, 'worker', $2) RETURNING id`,
+      [tokenHash, projectId],
+    );
+    const apiKeyId = apiKey.rows[0]!.id;
+    const runnerKey = `api-key-bound-${Date.now()}`;
+    const runner = await registerRunner(pool, {
+      projectId,
+      apiKeyId,
+      runnerKey,
+      name: 'API-key bound runner',
+      capabilities: [{ kind: 'execution', stages: ['implementation'] }],
+    });
+    const resolved = await getRunnerRegistrationByApiKey(pool, { projectId, apiKeyId });
+    expect(resolved?.id).toBe(runner.id);
+    expect(await getRunnerRegistrationByApiKey(pool, { projectId: otherProjectId, apiKeyId })).toBeNull();
+    await expect(registerRunner(pool, {
+      projectId,
+      apiKeyId,
+      runnerKey: `${runnerKey}-duplicate`,
+      name: 'Duplicate API-key runner',
+      capabilities: [{ kind: 'execution', stages: ['implementation'] }],
+    })).rejects.toMatchObject({ code: '23505' });
   });
 });

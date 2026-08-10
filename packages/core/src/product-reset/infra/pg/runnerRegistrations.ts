@@ -123,6 +123,23 @@ export async function getRunnerRegistration(
   return row ? rowToRunnerRegistration(row) : null;
 }
 
+/** Resolves the project-scoped runner bound to the authenticated API key. */
+export async function getRunnerRegistrationByApiKey(
+  db: Db,
+  input: { projectId: string; apiKeyId: string },
+): Promise<RunnerRegistration | null> {
+  const result = await db.query<RunnerRegistrationRow>(
+    `SELECT * FROM runner_registrations
+     WHERE project_id = $1 AND api_key_id = $2 AND status = 'active'`,
+    [input.projectId, input.apiKeyId],
+  );
+  if (result.rows.length > 1) {
+    throw new Error('Multiple active runner registrations are bound to the API key');
+  }
+  const row = oneOrNull(result.rows);
+  return row ? rowToRunnerRegistration(row) : null;
+}
+
 export async function heartbeatRunner(
   db: Db,
   input: { projectId: string; runnerId: string; capabilities?: readonly RunnerCapability[] },

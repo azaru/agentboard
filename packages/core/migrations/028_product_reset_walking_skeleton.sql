@@ -291,6 +291,9 @@ create table runner_registrations (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (project_id, runner_key),
+  -- A worker token identifies exactly one active registration. PostgreSQL
+  -- permits multiple NULLs, which is intentional for unpaired registrations.
+  unique (api_key_id),
   unique (id, project_id),
   foreign key (api_key_id, project_id)
     references api_keys (id, project_id)

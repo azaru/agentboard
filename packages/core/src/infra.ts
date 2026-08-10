@@ -217,3 +217,76 @@ export type {
   JiraWorkItemLookup,
   UpsertJiraWorkItemInput,
 } from './product-reset/infra/pg/jiraWorkItems.js';
+
+export {
+  createRunnerPairing,
+  exchangeRunnerPairing,
+  getRunnerPairing,
+  hashRunnerPairingCode,
+} from './product-reset/infra/pg/runnerPairings.js';
+export type {
+  RunnerPairing,
+  RunnerPairingRow,
+  CreateRunnerPairingInput,
+  ExchangeRunnerPairingInput,
+  ExchangeRunnerPairingResult,
+} from './product-reset/infra/pg/runnerPairings.js';
+export {
+  getRunnerRegistration,
+  getRunnerRegistrationByApiKey,
+  heartbeatRunner,
+  listRunnerRegistrations,
+  registerRunner,
+  rowToRunnerRegistration,
+  setRunnerRegistrationStatus,
+} from './product-reset/infra/pg/runnerRegistrations.js';
+export type {
+  RunnerRegistration,
+  RunnerRegistrationRow,
+  RunnerRegistrationStatus,
+  RegisterRunnerInput,
+} from './product-reset/infra/pg/runnerRegistrations.js';
+export {
+  getProjectRepository,
+  listProjectRepositories,
+  rowToProjectRepository,
+  setProjectRepositoryEnabled,
+  upsertProjectRepository,
+} from './product-reset/infra/pg/projectRepositories.js';
+export type {
+  ProjectRepository,
+  ProjectRepositoryRow,
+  UpsertProjectRepositoryInput,
+} from './product-reset/infra/pg/projectRepositories.js';
+export {
+  completeExecutionSession,
+  createExecutionSession,
+  failExecutionSession,
+  findExecutionSessionByStartIdempotencyKey,
+  getExecutionSession,
+  transitionExecutionSession,
+} from './product-reset/infra/pg/executionSessions.js';
+export type {
+  ExecutionSession,
+  ExecutionSessionRow,
+  ExecutionSessionStatus,
+  CreateExecutionSessionInput,
+} from './product-reset/infra/pg/executionSessions.js';
+export {
+  answerConversationQuestion,
+  appendConversationQuestion,
+  findConversationTurnByIdempotencyKey,
+  getConversationTurn,
+  getOpenConversationQuestion,
+  listConversationTurns,
+  rowToConversationTurn,
+} from './product-reset/infra/pg/conversationTurns.js';
+export type {
+  ConversationTurn,
+  ConversationTurnRow,
+  ConversationTurnType,
+  ConversationQuestionTurn,
+  ConversationAnswerTurn,
+  AppendConversationQuestionInput,
+  AnswerConversationQuestionInput,
+} from './product-reset/infra/pg/conversationTurns.js';
