@@ -28,7 +28,11 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     process.env['AGENTBOARD_CREDENTIALS_KEY'] = '0123456789abcdef0123456789abcdef';
     pool = createPool(DB_URL);
     await migrate(DB_URL);
-    app = await buildServer({ pool, workspaceBaseUrl: 'https://agentboard.example.test' });
+    app = await buildServer({
+      pool,
+      workspaceBaseUrl: 'https://agentboard.example.test',
+      serveUi: false,
+    });
     await app.ready();
 
     // Clean slate for api_keys used in tests
@@ -70,10 +74,9 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     expect(JSON.parse(res.body)).toEqual({ ok: true });
   });
 
-  it('GET /ui redirects to /ui/', async () => {
+  it('does not register the optional UI surface when server tests disable it', async () => {
     const res = await app.inject({ method: 'GET', url: '/ui' });
-    expect(res.statusCode).toBe(302);
-    expect(res.headers.location).toBe('/ui/');
+    expect(res.statusCode).toBe(404);
   });
 
   // ---- Auth ----

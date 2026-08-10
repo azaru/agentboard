@@ -20,6 +20,14 @@ export interface ServerOpts {
    * accidentally publish links to an internal or guessed address.
    */
   workspaceBaseUrl: string;
+  /** Test seam for the built typed UI; production uses packages/web/dist. */
+  uiRoot?: string;
+  /**
+   * Disable only the static UI registration for server-only tests. The
+   * production composition defaults to true, so a missing web build remains
+   * an explicit startup error rather than silently serving the legacy UI.
+   */
+  serveUi?: boolean;
   /** Test seam for the HTTP boundary; production composes the PostgreSQL service. */
   productResetService?: ProductResetHttpService;
 }
@@ -108,7 +116,9 @@ export async function buildServer(opts: ServerOpts) {
   });
 
   registerEventRoutes(fastify, { pool, auth, getAuth });
-  await registerStaticUi(fastify);
+  if (opts.serveUi !== false) {
+    await registerStaticUi(fastify, { uiRoot: opts.uiRoot });
+  }
 
   return fastify;
 }

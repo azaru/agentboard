@@ -31,6 +31,7 @@ describe('server composition', () => {
     const app = await buildServer({
       pool: {} as Pool,
       workspaceBaseUrl: 'https://agentboard.example.test',
+      serveUi: false,
       productResetService: service,
     });
     apps.push(app);
@@ -61,6 +62,7 @@ describe('server composition', () => {
     await expect(buildServer({
       pool: {} as Pool,
       workspaceBaseUrl,
+      serveUi: false,
       productResetService: service,
     })).rejects.toThrow('workspaceBaseUrl must be an absolute HTTP(S) URL');
   });
@@ -68,7 +70,17 @@ describe('server composition', () => {
   it('does not accept an omitted public workspace URL', async () => {
     await expect(buildServer({
       pool: {} as Pool,
+      serveUi: false,
       productResetService: {} as ProductResetHttpService,
     } as Parameters<typeof buildServer>[0])).rejects.toThrow();
+  });
+
+  it('fails startup explicitly when the production UI build is unavailable', async () => {
+    await expect(buildServer({
+      pool: {} as Pool,
+      workspaceBaseUrl: 'https://agentboard.example.test',
+      uiRoot: '/tmp/agentboard-ui-build-does-not-exist',
+      productResetService: {} as ProductResetHttpService,
+    })).rejects.toThrow('web build is missing or invalid');
   });
 });

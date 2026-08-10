@@ -38,7 +38,11 @@ describe.skipIf(shouldSkipIntegrationTests())('product-reset server composition'
       capabilities: ['collaborative_edit'],
     });
     scopedWorkerToken = worker.token;
-    app = await buildServer({ pool, workspaceBaseUrl: 'https://agentboard.example.test' });
+    app = await buildServer({
+      pool,
+      workspaceBaseUrl: 'https://agentboard.example.test',
+      serveUi: false,
+    });
     await app.ready();
   });
 
