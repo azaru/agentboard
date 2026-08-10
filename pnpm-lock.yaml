@@ -41,6 +41,9 @@ importers:
       '@agentboard/adapter-kit':
         specifier: workspace:*
         version: link:../adapter-kit
+      '@agentboard/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@agentboard/core':
         specifier: workspace:*
         version: link:../core

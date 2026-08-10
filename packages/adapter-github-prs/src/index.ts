@@ -27,6 +27,13 @@ import {
   type GitHubWebhookBody,
 } from './normalizers.js';
 import { planGitHubPullRequest } from './planners.js';
+export {
+  readGitHubRepositoryIdentity,
+  GitHubRepositoryError,
+  type GitHubRepositoryErrorKind,
+  type GitHubRepositoryIdentityRequest,
+  type ReadGitHubRepositoryIdentityInput,
+} from './productReset.js';
 
 type PrOpenJob = Parameters<NonNullable<OpenPullRequestCapability['openPr']>>[0]['job'];
 
