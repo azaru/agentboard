@@ -23,6 +23,22 @@ import {
   listJiraProjects,
 } from './client.js';
 export {
+  applyJiraIssuePatch,
+  computeJiraIssueSnapshotHash,
+  jiraWorkspaceRemoteLinkGlobalId,
+  readJiraIssueSnapshot,
+  upsertJiraWorkspaceLink,
+  JiraProviderError,
+  JiraIssueRevisionConflictError,
+  type ApplyJiraIssuePatchInput,
+  type ApplyJiraIssuePatchResult,
+  type JiraCredentials,
+  type JiraProviderAction,
+  type JiraWorkspaceLinkResult,
+  type ReadJiraIssueSnapshotInput,
+  type UpsertJiraWorkspaceLinkInput,
+} from './productReset.js';
+export {
   deriveDeliveryId,
   flattenAdf,
   normalizeJiraComment,
