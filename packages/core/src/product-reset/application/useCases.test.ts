@@ -77,8 +77,9 @@ class MemorySessions implements CollaborativeEditSessionRepository {
   readonly values = new Map<string, CollaborativeEditSession>();
   conflictOnNextInsert = false;
 
-  async getById(sessionId: string): Promise<CollaborativeEditSession | null> {
-    return this.values.get(sessionId) ?? null;
+  async getById(input: { projectId: string; sessionId: string }): Promise<CollaborativeEditSession | null> {
+    const session = this.values.get(input.sessionId);
+    return session?.projectId === input.projectId ? session : null;
   }
 
   async findByStartIdempotencyKey(input: {
@@ -119,16 +120,25 @@ class MemorySessions implements CollaborativeEditSessionRepository {
 
 class MemoryConversations implements ConversationRepository {
   readonly values = new Map<string, ConversationTurn[]>();
+  readonly projectBySession = new Map<string, string>();
 
-  async listTurns(sessionId: string): Promise<readonly ConversationTurn[]> {
-    return [...(this.values.get(sessionId) ?? [])];
+  async listTurns(input: { projectId: string; sessionId: string }): Promise<readonly ConversationTurn[]> {
+    if (this.projectBySession.get(input.sessionId) !== input.projectId) return [];
+    return [...(this.values.get(input.sessionId) ?? [])];
   }
 
-  async findTurnByIdempotencyKey(input: { sessionId: string; idempotencyKey: string }): Promise<ConversationTurn | null> {
+  async findTurnByIdempotencyKey(input: { projectId: string; sessionId: string; idempotencyKey: string }): Promise<ConversationTurn | null> {
+    if (this.projectBySession.get(input.sessionId) !== input.projectId) return null;
     return (this.values.get(input.sessionId) ?? []).find(turn => turn.idempotencyKey === input.idempotencyKey) ?? null;
   }
 
-  async appendTurn(turn: ConversationTurn): Promise<void> {
+  async appendTurn(input: { projectId: string; turn: ConversationTurn }): Promise<void> {
+    const turn = input.turn;
+    const existingProject = this.projectBySession.get(turn.sessionId);
+    if (existingProject !== undefined && existingProject !== input.projectId) {
+      throw new Error(`Conversation session '${turn.sessionId}' belongs to another project`);
+    }
+    this.projectBySession.set(turn.sessionId, input.projectId);
     const turns = this.values.get(turn.sessionId) ?? [];
     turns.push(turn);
     this.values.set(turn.sessionId, turns);
@@ -137,13 +147,15 @@ class MemoryConversations implements ConversationRepository {
 
 class MemoryJobs implements AgentJobQueue {
   readonly values = new Map<string, AgentJob>();
+  readonly idempotencyKeys = new Map<string, string>();
   readonly leases = new Map<string, AgentJobLease>();
   failEnqueue = false;
   private fence = 0;
 
   async enqueue(input: NewAgentJob): Promise<EnqueueAgentJobResult> {
     if (this.failEnqueue) throw new Error('agent queue unavailable');
-    const existing = [...this.values.values()].find(job => job.idempotencyKey === input.idempotencyKey);
+    const existingId = this.idempotencyKeys.get(input.idempotencyKey);
+    const existing = existingId === undefined ? undefined : this.values.get(existingId);
     if (existing) return { kind: 'already_enqueued', job: existing };
     const job: AgentJob = {
       ...input,
@@ -154,6 +166,7 @@ class MemoryJobs implements AgentJobQueue {
       updatedAt: input.createdAt,
     };
     this.values.set(job.id, job);
+    this.idempotencyKeys.set(input.idempotencyKey, job.id);
     return { kind: 'enqueued', job };
   }
 
@@ -219,6 +232,25 @@ class MemoryOutbox implements JiraUpdateOutbox {
     this.values.set(input.idempotencyKey, { ...input, jobId });
     return { kind: 'enqueued', jobId };
   }
+
+  async retry(input: {
+    projectId: string;
+    integrationId: string;
+    sessionId: string;
+    publicationJobId: string;
+    idempotencyKey: string;
+    jiraIssue: JiraIssueIdentity;
+    expectedBaseRevision: JiraRevision;
+    patch: JiraIssuePatch;
+  }): Promise<{ kind: 'retried' | 'already_pending'; jobId: string }> {
+    const existing = [...this.values.values()].find(value => value.jobId === input.publicationJobId);
+    if (!existing) throw new Error(`publication '${input.publicationJobId}' was not found`);
+    if (existing.projectId !== input.projectId || existing.sessionId !== input.sessionId ||
+        existing.idempotencyKey !== input.idempotencyKey) {
+      throw new Error('publication ownership mismatch');
+    }
+    return { kind: 'retried', jobId: existing.jobId };
+  }
 }
 
 class MemoryWorkItems implements JiraWorkItemRepository {
@@ -279,7 +311,9 @@ class MemoryUow implements CollaborativeEditUnitOfWork {
     const conversationSnapshot = new Map<string, ConversationTurn[]>(
       [...this.conversations.values].map(([sessionId, turns]) => [sessionId, [...turns]]),
     );
+    const conversationProjectsSnapshot = new Map(this.conversations.projectBySession);
     const jobsSnapshot = new Map(this.jobs.values);
+    const jobIdempotencySnapshot = new Map(this.jobs.idempotencyKeys);
     const leasesSnapshot = new Map(this.jobs.leases);
     const outboxSnapshot = new Map(this.outbox.values);
     const workItemSnapshots = [...this.workItems.snapshots];
@@ -294,8 +328,12 @@ class MemoryUow implements CollaborativeEditUnitOfWork {
       for (const [id, value] of sessionSnapshot) this.sessions.values.set(id, value);
       this.conversations.values.clear();
       for (const [id, value] of conversationSnapshot) this.conversations.values.set(id, value);
+      this.conversations.projectBySession.clear();
+      for (const [id, value] of conversationProjectsSnapshot) this.conversations.projectBySession.set(id, value);
       this.jobs.values.clear();
       for (const [id, value] of jobsSnapshot) this.jobs.values.set(id, value);
+      this.jobs.idempotencyKeys.clear();
+      for (const [key, value] of jobIdempotencySnapshot) this.jobs.idempotencyKeys.set(key, value);
       this.jobs.leases.clear();
       for (const [id, value] of leasesSnapshot) this.jobs.leases.set(id, value);
       this.outbox.values.clear();
@@ -487,6 +525,7 @@ describe('CollaborativeEdit application policy', () => {
     const reclaimed = await claimAgentJob(state.ports, { projectId: 'project-1', ownerId: 'runner-2', leaseDurationMs: 60_000 });
     expect(reclaimed.ok && reclaimed.value.kind === 'claimed').toBe(true);
     const stale = await completeAgentJob(state.ports, {
+      projectId: 'project-1',
       jobId: state.claimed.job.id,
       lease: firstLease,
       result: proposalResult(state.claimed.job, { summary: 'should be rejected' }),
@@ -499,6 +538,7 @@ describe('CollaborativeEdit application policy', () => {
   it('records one question, answers it once, and schedules exactly one continuation job', async () => {
     const state = await startAndClaim();
     const completed = await completeAgentJob(state.ports, {
+      projectId: 'project-1',
       jobId: state.claimed.job.id,
       lease: state.claimed.lease,
       result: questionResult(state.claimed.job),
@@ -506,7 +546,45 @@ describe('CollaborativeEdit application policy', () => {
     expect(completed.ok && completed.value.kind === 'question_recorded').toBe(true);
     if (!completed.ok || completed.value.kind !== 'question_recorded') return;
     expect(completed.value.session.status).toBe('needs_human');
+    const recordedQuestion = completed.value.turn;
+    const completedReplay = await completeAgentJob(state.ports, {
+      projectId: 'project-1',
+      jobId: state.claimed.job.id,
+      lease: state.claimed.lease,
+      result: questionResult(state.claimed.job),
+    });
+    expect(completedReplay.ok && completedReplay.value.kind === 'already_succeeded').toBe(true);
+    const changedCompletionReplay = await completeAgentJob(state.ports, {
+      projectId: 'project-1',
+      jobId: state.claimed.job.id,
+      lease: state.claimed.lease,
+      result: {
+        kind: 'question',
+        question: {
+          prompt: 'A different question',
+          rationale: 'A different rationale',
+          evidence: [],
+        },
+      },
+    });
+    expect(changedCompletionReplay.ok).toBe(false);
+    if (!changedCompletionReplay.ok) {
+      expect(changedCompletionReplay.error.code).toBe('idempotency_conflict');
+      if (changedCompletionReplay.error.code === 'idempotency_conflict') {
+        expect(changedCompletionReplay.error.idempotencyKey).toBe(state.claimed.job.id);
+      }
+    }
+    expect(await state.uow.run(tx => tx.conversations.listTurns({
+      projectId: 'project-2',
+      sessionId: completed.value.session.id,
+    }))).toHaveLength(0);
+    expect(await state.uow.run(tx => tx.conversations.findTurnByIdempotencyKey({
+      projectId: 'project-2',
+      sessionId: completed.value.session.id,
+      idempotencyKey: recordedQuestion.idempotencyKey,
+    }))).toBeNull();
     const answered = await answerQuestion(state.ports, {
+      projectId: 'project-1',
       sessionId: completed.value.session.id,
       questionId: completed.value.turn.id,
       answer: 'The operations manager owns it.',
@@ -519,6 +597,7 @@ describe('CollaborativeEdit application policy', () => {
     expect(state.conversations.values.get(completed.value.session.id)).toHaveLength(2);
     expect(state.jobs.values).toHaveLength(2);
     const duplicate = await answerQuestion(state.ports, {
+      projectId: 'project-1',
       sessionId: completed.value.session.id,
       questionId: completed.value.turn.id,
       answer: 'The operations manager owns it.',
@@ -528,12 +607,23 @@ describe('CollaborativeEdit application policy', () => {
     expect(duplicate.ok && duplicate.value.kind === 'already_answered').toBe(true);
     expect(state.conversations.values.get(completed.value.session.id)).toHaveLength(2);
     expect(state.jobs.values).toHaveLength(2);
+    const changedReplay = await answerQuestion(state.ports, {
+      projectId: 'project-1',
+      sessionId: completed.value.session.id,
+      questionId: completed.value.turn.id,
+      answer: 'A different answer',
+      author: 'alice',
+      idempotencyKey: 'answer-1',
+    });
+    expect(changedReplay.ok).toBe(false);
+    if (!changedReplay.ok) expect(changedReplay.error.code).toBe('idempotency_conflict');
   });
 
   it('rejects a proposal based on the wrong Jira revision', async () => {
     const state = await startAndClaim();
     const wrongRevision = { ...proposalResult(state.claimed.job), baseRevision: { revision: '0', hash: 'old' } };
     const completed = await completeAgentJob(state.ports, {
+      projectId: 'project-1',
       jobId: state.claimed.job.id,
       lease: state.claimed.lease,
       result: wrongRevision,
@@ -549,6 +639,7 @@ describe('CollaborativeEdit application policy', () => {
   it('does not silently overwrite a Jira drift and keeps the proposal for review', async () => {
     const state = await startAndClaim();
     const completed = await completeAgentJob(state.ports, {
+      projectId: 'project-1',
       jobId: state.claimed.job.id,
       lease: state.claimed.lease,
       result: proposalResult(state.claimed.job),
@@ -557,6 +648,7 @@ describe('CollaborativeEdit application policy', () => {
     if (!completed.ok || completed.value.kind !== 'proposal_recorded') return;
     state.jira.setRevision({ revision: '2', hash: 'hash-2' });
     const approval = await approveProposal(state.ports, {
+      projectId: 'project-1',
       sessionId: completed.value.session.id,
       proposalId: completed.value.session.proposalId!,
       expectedRevision: initialRevision,
@@ -578,6 +670,7 @@ describe('CollaborativeEdit application policy', () => {
   it('enqueues one idempotent Jira update and clears proposal fields only after verified publish', async () => {
     const state = await startAndClaim();
     const completed = await completeAgentJob(state.ports, {
+      projectId: 'project-1',
       jobId: state.claimed.job.id,
       lease: state.claimed.lease,
       result: proposalResult(state.claimed.job, { summary: 'Refined issue', labels: ['ready'] }),
@@ -585,6 +678,7 @@ describe('CollaborativeEdit application policy', () => {
     expect(completed.ok && completed.value.kind === 'proposal_recorded').toBe(true);
     if (!completed.ok || completed.value.kind !== 'proposal_recorded') return;
     const approvalInput = {
+      projectId: 'project-1',
       sessionId: completed.value.session.id,
       proposalId: completed.value.session.proposalId!,
       expectedRevision: initialRevision,
@@ -610,6 +704,7 @@ describe('CollaborativeEdit application policy', () => {
     const readsBeforeCompletion = state.jira.reads;
     state.jira.setRevision({ revision: '99', hash: 'hash-99' });
     const published = await markPublishCompleted(state.ports, {
+      projectId: 'project-1',
       sessionId: completed.value.session.id,
       publicationJobId: approval.value.publicationJobId,
       publishedRevision: { revision: '2', hash: 'hash-2' },
@@ -626,11 +721,20 @@ describe('CollaborativeEdit application policy', () => {
     expect(state.jiraWorkItems.published).toHaveLength(1);
     expect(state.jiraWorkItems.published[0]?.revision).toEqual({ revision: '2', hash: 'hash-2' });
     const duplicatePublish = await markPublishCompleted(state.ports, {
+      projectId: 'project-1',
       sessionId: completed.value.session.id,
       publicationJobId: approval.value.publicationJobId,
       publishedRevision: { revision: '2', hash: 'hash-2' },
     });
     expect(duplicatePublish).toEqual({ ok: true, value: { kind: 'already_completed', session: published.value.session } });
+    const changedPublishedRevision = await markPublishCompleted(state.ports, {
+      projectId: 'project-1',
+      sessionId: completed.value.session.id,
+      publicationJobId: approval.value.publicationJobId,
+      publishedRevision: { revision: '3', hash: 'hash-3' },
+    });
+    expect(changedPublishedRevision.ok).toBe(false);
+    if (!changedPublishedRevision.ok) expect(changedPublishedRevision.error.code).toBe('base_revision_conflict');
 
     const differentProposal = await approveProposal(state.ports, {
       ...approvalInput,
@@ -655,6 +759,7 @@ describe('CollaborativeEdit application policy', () => {
   it('keeps a failed publish retryable and never clears proposal fields', async () => {
     const state = await startAndClaim();
     const completed = await completeAgentJob(state.ports, {
+      projectId: 'project-1',
       jobId: state.claimed.job.id,
       lease: state.claimed.lease,
       result: proposalResult(state.claimed.job, {
@@ -663,6 +768,7 @@ describe('CollaborativeEdit application policy', () => {
     });
     if (!completed.ok || completed.value.kind !== 'proposal_recorded') return;
     const approval = await approveProposal(state.ports, {
+      projectId: 'project-1',
       sessionId: completed.value.session.id,
       proposalId: completed.value.session.proposalId!,
       expectedRevision: initialRevision,
@@ -670,6 +776,7 @@ describe('CollaborativeEdit application policy', () => {
     });
     if (!approval.ok || approval.value.kind !== 'publishing') return;
     const failed = await markPublishFailed(state.ports, {
+      projectId: 'project-1',
       sessionId: completed.value.session.id,
       publicationJobId: approval.value.publicationJobId,
       reason: 'Jira temporarily unavailable',
@@ -682,6 +789,7 @@ describe('CollaborativeEdit application policy', () => {
     expect(failed.value.session.publication?.jobId).toBe(approval.value.publicationJobId);
     expect(failed.value.session.lastPublishError).toBe('Jira temporarily unavailable');
     const duplicate = await markPublishFailed(state.ports, {
+      projectId: 'project-1',
       sessionId: completed.value.session.id,
       publicationJobId: approval.value.publicationJobId,
       reason: 'Jira temporarily unavailable',
@@ -689,6 +797,7 @@ describe('CollaborativeEdit application policy', () => {
     expect(duplicate.ok && duplicate.value.kind === 'already_failed').toBe(true);
 
     const retry = await retryPublish(state.ports, {
+      projectId: 'project-1',
       sessionId: completed.value.session.id,
       publicationJobId: approval.value.publicationJobId,
     });
@@ -697,6 +806,7 @@ describe('CollaborativeEdit application policy', () => {
     expect(retry.value.session.publication).toEqual(failed.value.session.publication);
     expect(retry.value.session.pendingPatch).toEqual(failed.value.session.pendingPatch);
     const republished = await markPublishCompleted(state.ports, {
+      projectId: 'project-1',
       sessionId: completed.value.session.id,
       publicationJobId: approval.value.publicationJobId,
       publishedRevision: { revision: '2', hash: 'hash-2' },
@@ -720,6 +830,7 @@ describe('CollaborativeEdit application policy', () => {
       status: 'failed',
     });
     const retry = await retryPublish(state.ports, {
+      projectId: 'project-1',
       sessionId: started.value.session.id,
       publicationJobId: 'missing-publication',
     });

@@ -22,7 +22,7 @@ export interface IdGenerator {
 }
 
 export interface CollaborativeEditSessionRepository {
-  getById(sessionId: string): Promise<CollaborativeEditSession | null>;
+  getById(input: { projectId: string; sessionId: string }): Promise<CollaborativeEditSession | null>;
   findByStartIdempotencyKey(input: {
     projectId: string;
     issueId: string;
@@ -35,12 +35,13 @@ export interface CollaborativeEditSessionRepository {
 }
 
 export interface ConversationRepository {
-  listTurns(sessionId: string): Promise<readonly ConversationTurn[]>;
+  listTurns(input: { projectId: string; sessionId: string }): Promise<readonly ConversationTurn[]>;
   findTurnByIdempotencyKey(input: {
+    projectId: string;
     sessionId: string;
     idempotencyKey: string;
   }): Promise<ConversationTurn | null>;
-  appendTurn(turn: ConversationTurn): Promise<void>;
+  appendTurn(input: { projectId: string; turn: ConversationTurn }): Promise<void>;
 }
 
 export interface EnqueueAgentJobResult {
@@ -64,6 +65,7 @@ export type CompleteAgentJobQueueResult =
   | { readonly kind: 'not_found' };
 
 export interface CompleteAgentJobInput {
+  readonly projectId: string;
   readonly jobId: string;
   readonly lease: AgentJobLease;
   readonly result: AgentJobResult;
@@ -116,6 +118,17 @@ export type EnqueueJiraUpdateResult =
 
 export interface JiraUpdateOutbox {
   enqueue(input: JiraUpdateRequest): Promise<EnqueueJiraUpdateResult>;
+  /** Reactivates the existing publication job after a failed/dead-lettered delivery. */
+  retry(input: {
+    readonly projectId: string;
+    readonly integrationId: string;
+    readonly sessionId: string;
+    readonly publicationJobId: string;
+    readonly idempotencyKey: string;
+    readonly jiraIssue: JiraIssueIdentity;
+    readonly expectedBaseRevision: JiraRevision;
+    readonly patch: JiraIssuePatch;
+  }): Promise<{ readonly kind: 'retried' | 'already_pending'; readonly jobId: string }>;
 }
 
 /** Derives the durable link shown to a human from the stable session identity. */

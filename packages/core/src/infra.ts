@@ -149,3 +149,71 @@ export {
   isClearlyTestDatabase,
   shouldSkipIntegrationTests,
 } from './integrationTestGuard.js';
+
+export { createPostgresCollaborativeEditUnitOfWork } from './product-reset/infra/pg/collaborativeEditUnitOfWork.js';
+export {
+  createCollaborativeEditSession,
+  getCollaborativeEditSession,
+  listCollaborativeEditSessions,
+  findCollaborativeEditSessionByStartIdempotencyKey,
+  getApplicationCollaborativeEditSession,
+  findApplicationCollaborativeEditSessionByStartIdempotencyKey,
+  insertApplicationCollaborativeEditSession,
+  saveApplicationCollaborativeEditSession,
+} from './product-reset/infra/pg/collaborativeEditSessions.js';
+export {
+  enqueueAgentJob,
+  enqueueAgentJobWithOutcome,
+  claimAgentJobs,
+  getAgentJob,
+  heartbeatAgentJob,
+  markAgentJobSucceeded,
+  markAgentJobFailed,
+} from './product-reset/infra/pg/agentJobs.js';
+export {
+  enqueueOutboxJob,
+  enqueueOutboxJobWithOutcome,
+  getOutboxJob,
+  claimOutboxJobs,
+  retryOutboxJob,
+  markOutboxJobSucceeded,
+  markOutboxJobFailed,
+} from './product-reset/infra/pg/outboxJobs.js';
+export {
+  getJiraWorkItem,
+  getJiraWorkItemById,
+  listJiraWorkItems,
+  updateJiraWorkItemRevision,
+  upsertJiraWorkItem,
+} from './product-reset/infra/pg/jiraWorkItems.js';
+export type {
+  AgentJob,
+  AgentJobClaim,
+  AgentJobStage,
+  AgentJobStatus,
+  EnqueueAgentJobInput,
+  EnqueueAgentJobOutcome,
+  ClaimAgentJobsInput,
+} from './product-reset/infra/pg/agentJobs.js';
+export type {
+  OutboxJob,
+  OutboxJobRow,
+  OutboxJobStatus,
+  EnqueueOutboxJobInput,
+  EnqueueOutboxJobOutcome,
+  ClaimOutboxJobsInput,
+} from './product-reset/infra/pg/outboxJobs.js';
+export type {
+  CollaborativeEditSessionRow,
+  CollaborativeEditSession,
+  CreateCollaborativeEditSessionInput,
+  InsertApplicationCollaborativeEditSessionInput,
+  SaveApplicationCollaborativeEditSessionInput,
+  CollaborativeEditSessionWithWorkItem,
+} from './product-reset/infra/pg/collaborativeEditSessions.js';
+export type {
+  JiraWorkItem,
+  JiraWorkItemRow,
+  JiraWorkItemLookup,
+  UpsertJiraWorkItemInput,
+} from './product-reset/infra/pg/jiraWorkItems.js';

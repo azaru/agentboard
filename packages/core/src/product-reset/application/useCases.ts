@@ -19,6 +19,7 @@ import {
 } from '../domain/errors.js';
 import {
   sameJiraRevision,
+  sameJsonValue,
   type AgentJob,
   type AgentJobLease,
   type AgentJobResult,
@@ -74,6 +75,7 @@ export type ClaimAgentJobValue =
   };
 
 export interface CompleteAgentJobInput {
+  readonly projectId: string;
   readonly jobId: string;
   readonly lease: AgentJobLease;
   readonly result: AgentJobResult;
@@ -98,6 +100,7 @@ export type CompleteAgentJobValue =
   };
 
 export interface AnswerQuestionInput {
+  readonly projectId: string;
   readonly sessionId: string;
   readonly questionId: string;
   readonly answer: string;
@@ -120,6 +123,7 @@ export type AnswerQuestionValue =
   };
 
 export interface ApproveProposalInput {
+  readonly projectId: string;
   readonly sessionId: string;
   readonly proposalId: string;
   readonly expectedRevision: JiraRevision;
@@ -137,6 +141,7 @@ export type ApproveProposalValue =
   | { readonly kind: 'already_completed'; readonly session: CollaborativeEditSession };
 
 export interface RetryPublishInput {
+  readonly projectId: string;
   readonly sessionId: string;
   readonly publicationJobId: string;
 }
@@ -147,6 +152,7 @@ export type RetryPublishValue =
   | { readonly kind: 'already_completed'; readonly session: CollaborativeEditSession };
 
 export interface PublishCompletionInput {
+  readonly projectId: string;
   readonly sessionId: string;
   readonly publicationJobId: string;
   /** Revision returned by the Jira outbox update, not a later ambient Jira read. */
@@ -158,6 +164,7 @@ export type PublishCompletionValue =
   | { readonly kind: 'already_completed'; readonly session: CollaborativeEditSession };
 
 export interface PublishFailureInput {
+  readonly projectId: string;
   readonly sessionId: string;
   readonly publicationJobId: string;
   readonly reason: string;
@@ -464,7 +471,7 @@ export async function claimAgentJob(
     const sessionId = jobSessionId(job);
     const stage = jobStage(job);
 
-    const session = await transaction.sessions.getById(sessionId);
+    const session = await transaction.sessions.getById({ projectId: input.projectId, sessionId });
     if (!session) return failure(sessionNotFound(sessionId));
     if (stage === null) {
       return failure({
@@ -501,7 +508,7 @@ export async function completeAgentJob(
   ports: CollaborativeEditPorts,
   input: CompleteAgentJobInput,
 ): UseCaseResult<CompleteAgentJobValue> {
-  if (input.jobId.trim().length === 0 ||
+  if (input.projectId.trim().length === 0 || input.jobId.trim().length === 0 ||
       input.lease.ownerId.trim().length === 0 ||
       input.lease.fencingToken.trim().length === 0) {
     return invalidInput('Completing an agent job requires a job id and a fenced lease');
@@ -516,6 +523,7 @@ export async function completeAgentJob(
 
   return runDomainTransaction<CompleteAgentJobValue>(ports.unitOfWork, async transaction => {
     const completed = await transaction.jobs.complete({
+      projectId: input.projectId,
       jobId: input.jobId,
       lease: input.lease,
       result: input.result,
@@ -542,7 +550,7 @@ export async function completeAgentJob(
       });
     }
     const stage = jobStage(completed.job);
-    const session = await transaction.sessions.getById(sessionId);
+    const session = await transaction.sessions.getById({ projectId: input.projectId, sessionId });
     if (!session) return failure(sessionNotFound(sessionId));
     if (stage === null) {
       return failure({
@@ -562,10 +570,17 @@ export async function completeAgentJob(
       });
     }
     if (completed.kind === 'already_succeeded') {
+      if (completed.job.result === null || !sameJsonValue(completed.job.result, input.result)) {
+        return failure({
+          code: 'idempotency_conflict',
+          idempotencyKey: completed.job.id,
+          message: `Agent job '${completed.job.id}' already succeeded with a different result`,
+        });
+      }
       return success({ kind: 'already_succeeded', job: completed.job, session });
     }
 
-    const turns = await transaction.conversations.listTurns(session.id);
+    const turns = await transaction.conversations.listTurns({ projectId: input.projectId, sessionId: session.id });
     const invariant = assertQuestionInvariant(session.id, turns);
     if (!invariant.ok) return failure(invariant.error);
 
@@ -588,7 +603,7 @@ export async function completeAgentJob(
       });
       if (!turn.ok) return failure(turn.error);
       const next = { ...moved.value, activeQuestionId: turn.value.id };
-      await transaction.conversations.appendTurn(turn.value);
+      await transaction.conversations.appendTurn({ projectId: input.projectId, turn: turn.value });
       await transaction.sessions.save(next);
       return success({ kind: 'question_recorded', job: completed.job, session: next, turn: turn.value });
     }
@@ -630,20 +645,22 @@ export async function answerQuestion(
   ports: CollaborativeEditPorts,
   input: AnswerQuestionInput,
 ): UseCaseResult<AnswerQuestionValue> {
-  if (input.sessionId.trim().length === 0 || input.questionId.trim().length === 0 || input.idempotencyKey.trim().length === 0) {
+  if (input.projectId.trim().length === 0 || input.sessionId.trim().length === 0 || input.questionId.trim().length === 0 || input.idempotencyKey.trim().length === 0) {
     return invalidInput('Answering a question requires session, question, and idempotency identifiers');
   }
 
   return runDomainTransaction<AnswerQuestionValue>(ports.unitOfWork, async transaction => {
-    const session = await transaction.sessions.getById(input.sessionId);
+    const session = await transaction.sessions.getById({ projectId: input.projectId, sessionId: input.sessionId });
     if (!session) return failure(sessionNotFound(input.sessionId));
 
     const existing = await transaction.conversations.findTurnByIdempotencyKey({
+      projectId: input.projectId,
       sessionId: input.sessionId,
       idempotencyKey: input.idempotencyKey,
     });
     if (existing) {
-      if (existing.kind !== 'answer' || existing.questionId !== input.questionId) {
+      if (existing.kind !== 'answer' || existing.questionId !== input.questionId ||
+          existing.answer !== input.answer.trim() || existing.author !== input.author.trim()) {
         return failure({
           code: 'idempotency_conflict',
           idempotencyKey: input.idempotencyKey,
@@ -656,7 +673,7 @@ export async function answerQuestion(
     const openQuestion = findOpenQuestion(
       input.sessionId,
       input.questionId,
-      await transaction.conversations.listTurns(input.sessionId),
+      await transaction.conversations.listTurns({ projectId: input.projectId, sessionId: input.sessionId }),
     );
     if (!openQuestion.ok) return failure(openQuestion.error);
     if (session.status !== 'needs_human') return sessionStatusError(session, 'agent_working');
@@ -683,7 +700,7 @@ export async function answerQuestion(
       idempotencyKey: enqueueKeyForContinuation(session.id, input.questionId, input.idempotencyKey),
       now: ports.clock.now(),
     });
-    await transaction.conversations.appendTurn(answer.value);
+    await transaction.conversations.appendTurn({ projectId: input.projectId, turn: answer.value });
     await transaction.sessions.save(next);
     const job = await transaction.jobs.enqueue(jobInput);
     if (job.job.payload.primitive !== 'collaborative_edit' ||
@@ -702,11 +719,11 @@ export async function approveProposal(
   ports: CollaborativeEditPorts,
   input: ApproveProposalInput,
 ): UseCaseResult<ApproveProposalValue> {
-  if (input.sessionId.trim().length === 0 || input.proposalId.trim().length === 0 || input.idempotencyKey.trim().length === 0) {
+  if (input.projectId.trim().length === 0 || input.sessionId.trim().length === 0 || input.proposalId.trim().length === 0 || input.idempotencyKey.trim().length === 0) {
     return invalidInput('Approving a proposal requires session, proposal, revision, and idempotency identifiers');
   }
 
-  const existing = await ports.unitOfWork.run(transaction => transaction.sessions.getById(input.sessionId));
+  const existing = await ports.unitOfWork.run(transaction => transaction.sessions.getById({ projectId: input.projectId, sessionId: input.sessionId }));
   if (!existing) return failure(sessionNotFound(input.sessionId));
   if (existing.status === 'publishing' || existing.status === 'completed') {
     const replay = approvalReplayError(existing, input);
@@ -747,6 +764,13 @@ export async function approveProposal(
       message: `Jira returned a different issue while approving session '${existing.id}'`,
     });
   }
+  if (current.integrationId !== existing.jiraIntegrationId) {
+    return failure({
+      code: 'jira_issue_mismatch',
+      sessionId: existing.id,
+      message: `Jira integration changed while approving session '${existing.id}'`,
+    });
+  }
   if (!sameJiraRevision(input.expectedRevision, current.snapshot.revision)) {
     return failure({
       code: 'base_revision_conflict',
@@ -758,7 +782,7 @@ export async function approveProposal(
   }
 
   return runDomainTransaction<ApproveProposalValue>(ports.unitOfWork, async transaction => {
-    const session = await transaction.sessions.getById(input.sessionId);
+    const session = await transaction.sessions.getById({ projectId: input.projectId, sessionId: input.sessionId });
     if (!session) return failure(sessionNotFound(input.sessionId));
     if (session.status === 'publishing' || session.status === 'completed') {
       const replay = approvalReplayError(session, input);
@@ -828,12 +852,12 @@ export async function retryPublish(
   ports: CollaborativeEditPorts,
   input: RetryPublishInput,
 ): UseCaseResult<RetryPublishValue> {
-  if (input.sessionId.trim().length === 0 || input.publicationJobId.trim().length === 0) {
+  if (input.projectId.trim().length === 0 || input.sessionId.trim().length === 0 || input.publicationJobId.trim().length === 0) {
     return invalidInput('Retrying a publication requires session and publication identifiers');
   }
 
   return runDomainTransaction<RetryPublishValue>(ports.unitOfWork, async transaction => {
-    const session = await transaction.sessions.getById(input.sessionId);
+    const session = await transaction.sessions.getById({ projectId: input.projectId, sessionId: input.sessionId });
     if (!session) return failure(sessionNotFound(input.sessionId));
     if (session.status === 'publishing') {
       if (session.publication?.jobId !== input.publicationJobId) {
@@ -881,6 +905,25 @@ export async function retryPublish(
     }
     const moved = retryFailedPublication(session, ports.clock.now());
     if (!moved.ok) return failure(moved.error);
+    const retried = await transaction.jiraUpdates.retry({
+      projectId: session.projectId,
+      integrationId: session.jiraIntegrationId,
+      sessionId: session.id,
+      publicationJobId: session.publication.jobId,
+      idempotencyKey: session.publication.idempotencyKey,
+      jiraIssue: session.jiraIssue,
+      expectedBaseRevision: session.publication.expectedBaseRevision,
+      patch: session.pendingPatch,
+    });
+    if (retried.jobId !== session.publication.jobId) {
+      return failure({
+        code: 'publication_job_mismatch',
+        sessionId: session.id,
+        expectedJobId: session.publication.jobId,
+        actualJobId: retried.jobId,
+        message: `Publication retry returned a different job for session '${session.id}'`,
+      });
+    }
     const next = { ...moved.value, lastPublishError: null };
     await transaction.sessions.save(next);
     return success({ kind: 'publishing', session: next });
@@ -891,10 +934,22 @@ export async function markPublishCompleted(
   ports: CollaborativeEditPorts,
   input: PublishCompletionInput,
 ): UseCaseResult<PublishCompletionValue> {
-  const existing = await ports.unitOfWork.run(transaction => transaction.sessions.getById(input.sessionId));
+  if (input.projectId.trim().length === 0 || input.sessionId.trim().length === 0 || input.publicationJobId.trim().length === 0) {
+    return invalidInput('Publishing completion requires project, session, and publication identifiers');
+  }
+  const existing = await ports.unitOfWork.run(transaction => transaction.sessions.getById({ projectId: input.projectId, sessionId: input.sessionId }));
   if (!existing) return failure(sessionNotFound(input.sessionId));
   if (existing.status === 'completed') {
     if (existing.lastPublishedJobId === input.publicationJobId) {
+      if (!sameJiraRevision(existing.baseJiraRevision, input.publishedRevision)) {
+        return failure({
+          code: 'base_revision_conflict',
+          sessionId: existing.id,
+          expected: existing.baseJiraRevision,
+          actual: input.publishedRevision,
+          message: `Publication replay returned a different Jira revision for session '${existing.id}'`,
+        });
+      }
       return success({ kind: 'already_completed', session: existing });
     }
     return failure({
@@ -918,9 +973,18 @@ export async function markPublishCompleted(
   }
 
   return runDomainTransaction<PublishCompletionValue>(ports.unitOfWork, async transaction => {
-    const session = await transaction.sessions.getById(input.sessionId);
+    const session = await transaction.sessions.getById({ projectId: input.projectId, sessionId: input.sessionId });
     if (!session) return failure(sessionNotFound(input.sessionId));
     if (session.status === 'completed' && session.lastPublishedJobId === input.publicationJobId) {
+      if (!sameJiraRevision(session.baseJiraRevision, input.publishedRevision)) {
+        return failure({
+          code: 'base_revision_conflict',
+          sessionId: session.id,
+          expected: session.baseJiraRevision,
+          actual: input.publishedRevision,
+          message: `Publication replay returned a different Jira revision for session '${session.id}'`,
+        });
+      }
       return success({ kind: 'already_completed', session });
     }
     if (session.status !== 'publishing') return sessionStatusError(session, 'completed');
@@ -972,7 +1036,10 @@ export async function markPublishFailed(
   const reason = input.reason.trim();
   if (reason.length === 0) return failure({ code: 'invalid_publish_failure', message: 'A publish failure must include a reason' });
 
-  const existing = await ports.unitOfWork.run(transaction => transaction.sessions.getById(input.sessionId));
+  if (input.projectId.trim().length === 0 || input.sessionId.trim().length === 0 || input.publicationJobId.trim().length === 0) {
+    return invalidInput('Publishing failure requires project, session, and publication identifiers');
+  }
+  const existing = await ports.unitOfWork.run(transaction => transaction.sessions.getById({ projectId: input.projectId, sessionId: input.sessionId }));
   if (!existing) return failure(sessionNotFound(input.sessionId));
   if (existing.status === 'failed' && existing.publication?.jobId === input.publicationJobId) {
     return success({ kind: 'already_failed', session: existing });
@@ -990,7 +1057,7 @@ export async function markPublishFailed(
   }
 
   return runDomainTransaction<PublishFailureValue>(ports.unitOfWork, async transaction => {
-    const session = await transaction.sessions.getById(input.sessionId);
+    const session = await transaction.sessions.getById({ projectId: input.projectId, sessionId: input.sessionId });
     if (!session) return failure(sessionNotFound(input.sessionId));
     if (session.status === 'failed' && session.publication?.jobId === input.publicationJobId) {
       return success({ kind: 'already_failed', session });

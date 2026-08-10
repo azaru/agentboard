@@ -132,6 +132,18 @@ export async function enqueueOutboxJob(
   db: Db,
   input: EnqueueOutboxJobInput,
 ): Promise<OutboxJob> {
+  return (await enqueueOutboxJobWithOutcome(db, input)).job;
+}
+
+export type EnqueueOutboxJobOutcome =
+  | { kind: 'enqueued'; job: OutboxJob }
+  | { kind: 'already_enqueued'; job: OutboxJob };
+
+/** Idempotent enqueue with an explicit outcome for application ports. */
+export async function enqueueOutboxJobWithOutcome(
+  db: Db,
+  input: EnqueueOutboxJobInput,
+): Promise<EnqueueOutboxJobOutcome> {
   const maxAttempts = input.maxAttempts ?? 10;
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
     throw new Error('maxAttempts must be a positive integer');
@@ -145,20 +157,15 @@ export async function enqueueOutboxJob(
     throw new Error('Jira workspace link outbox jobs require integrationId and collaborativeEditSessionId');
   }
   const payload = parseJson(JsonObjectSchema, input.payload, 'outbox payload');
-  if (input.kind === 'jira_workspace_link') {
-    parseJson(JiraWorkspaceLinkPayloadSchema, payload, 'Jira workspace link payload');
-  }
-  if (input.kind === 'jira_issue_update') {
-    parseJson(JiraIssueUpdatePayloadSchema, payload, 'Jira issue update payload');
-  }
-  const result = await db.query<OutboxJobRow>(
+  if (input.kind === 'jira_workspace_link') parseJson(JiraWorkspaceLinkPayloadSchema, payload, 'Jira workspace link payload');
+  if (input.kind === 'jira_issue_update') parseJson(JiraIssueUpdatePayloadSchema, payload, 'Jira issue update payload');
+  const inserted = await db.query<OutboxJobRow>(
     `INSERT INTO outbox_jobs
        (project_id, integration_id, collaborative_edit_session_id, execution_session_id,
         kind, payload, idempotency_key, jira_base_revision, jira_base_hash,
         max_attempts, available_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11, now()))
-     ON CONFLICT (project_id, kind, idempotency_key) DO UPDATE
-       SET updated_at = outbox_jobs.updated_at
+     ON CONFLICT (project_id, kind, idempotency_key) DO NOTHING
      RETURNING *`,
     [
       input.projectId,
@@ -174,7 +181,16 @@ export async function enqueueOutboxJob(
       input.availableAt ?? null,
     ],
   );
-  return rowToOutboxJob(one(result.rows, 'Outbox job'));
+  if (inserted.rows.length > 0) {
+    return { kind: 'enqueued', job: rowToOutboxJob(inserted.rows[0]!) };
+  }
+  const existing = await db.query<OutboxJobRow>(
+    `SELECT * FROM outbox_jobs
+      WHERE project_id = $1 AND kind = $2 AND idempotency_key = $3
+      LIMIT 1`,
+    [input.projectId, input.kind, input.idempotencyKey],
+  );
+  return { kind: 'already_enqueued', job: rowToOutboxJob(one(existing.rows, 'Outbox job idempotency key')) };
 }
 
 export async function getOutboxJob(

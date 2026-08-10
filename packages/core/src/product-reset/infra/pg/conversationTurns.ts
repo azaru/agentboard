@@ -66,6 +66,7 @@ export interface ConversationAnswerTurn {
 export type ConversationTurn = ConversationQuestionTurn | ConversationAnswerTurn;
 
 export interface AppendConversationQuestionInput {
+  id?: string;
   projectId: string;
   sessionId: string;
   jobId: string;
@@ -77,6 +78,7 @@ export interface AppendConversationQuestionInput {
 }
 
 export interface AnswerConversationQuestionInput {
+  id?: string;
   projectId: string;
   sessionId: string;
   questionId: string;
@@ -139,7 +141,7 @@ export async function appendConversationQuestion(
     `WITH locked_session AS (
        SELECT id
        FROM collaborative_edit_sessions
-       WHERE id = $1 AND project_id = $2
+       WHERE id = $2 AND project_id = $3
        FOR UPDATE
      ), next_sequence AS (
        SELECT COALESCE(MAX(t.sequence_no), 0) + 1 AS sequence_no
@@ -147,12 +149,13 @@ export async function appendConversationQuestion(
        JOIN locked_session s ON s.id = t.session_id
      )
      INSERT INTO conversation_turns
-       (session_id, project_id, sequence_no, turn_type, job_id, idempotency_key,
+       (id, session_id, project_id, sequence_no, turn_type, job_id, idempotency_key,
         prompt, rationale, payload, author)
-     SELECT $1, $2, sequence_no, 'question', $3, $4, $5, $6, $7, $8
+     SELECT COALESCE($1, gen_random_uuid()), $2, $3, sequence_no, 'question', $4, $5, $6, $7, $8, $9
      FROM next_sequence
      RETURNING *`,
     [
+      input.id ?? null,
       input.sessionId,
       input.projectId,
       input.jobId,
@@ -178,15 +181,15 @@ export async function answerConversationQuestion(
     `WITH locked_session AS (
        SELECT id
        FROM collaborative_edit_sessions
-       WHERE id = $2 AND project_id = $3
+       WHERE id = $3 AND project_id = $4
        FOR UPDATE
      ), closed_question AS (
        UPDATE conversation_turns
        SET answered_at = now()
        FROM locked_session
-       WHERE conversation_turns.id = $1
+       WHERE conversation_turns.id = $2
          AND conversation_turns.session_id = locked_session.id
-         AND conversation_turns.project_id = $3
+         AND conversation_turns.project_id = $4
          AND turn_type = 'question' AND answered_at IS NULL
        RETURNING conversation_turns.id, conversation_turns.session_id, conversation_turns.project_id
      ), next_sequence AS (
@@ -199,12 +202,13 @@ export async function answerConversationQuestion(
        GROUP BY q.id, q.session_id, q.project_id
      )
      INSERT INTO conversation_turns
-       (session_id, project_id, sequence_no, turn_type, question_id, idempotency_key,
+       (id, session_id, project_id, sequence_no, turn_type, question_id, idempotency_key,
         answer, payload, author)
-     SELECT session_id, project_id, sequence_no, 'answer', question_id, $4, $5, $6, $7
+     SELECT COALESCE($1, gen_random_uuid()), session_id, project_id, sequence_no, 'answer', question_id, $5, $6, $7, $8
      FROM next_sequence
      RETURNING *`,
     [
+      input.id ?? null,
       input.questionId,
       input.sessionId,
       input.projectId,

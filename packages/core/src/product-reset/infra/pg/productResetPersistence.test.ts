@@ -6,9 +6,13 @@ import {
   answerConversationQuestion,
   appendConversationQuestion,
 } from './conversationTurns.js';
-import { createCollaborativeEditSession, saveCollaborativeEditProposal } from './collaborativeEditSessions.js';
+import {
+  createCollaborativeEditSession,
+  rowToCollaborativeEditSession,
+  saveCollaborativeEditProposal,
+} from './collaborativeEditSessions.js';
 import { claimAgentJobs, markAgentJobSucceeded } from './agentJobs.js';
-import { claimOutboxJobs, markOutboxJobFailed, enqueueOutboxJob, rowToOutboxJob } from './outboxJobs.js';
+import { claimOutboxJobs, markOutboxJobFailed, enqueueOutboxJob, retryOutboxJob, rowToOutboxJob } from './outboxJobs.js';
 import { registerRunner } from './runnerRegistrations.js';
 import { upsertProjectRepository } from './projectRepositories.js';
 import { upsertJiraWorkItem } from './jiraWorkItems.js';
@@ -93,6 +97,8 @@ describe('product-reset PostgreSQL repositories', () => {
       revisionHash: 'hash-17',
     });
     expect(query.mock.calls[0]?.[0]).toContain('ON CONFLICT (project_id, provider, external_id)');
+    expect(query.mock.calls[0]?.[0]).toContain('WHERE jira_work_items.integration_id = EXCLUDED.integration_id');
+    expect(query.mock.calls[0]?.[0]).toContain('jira_work_items.site_url = EXCLUDED.site_url');
     expect(query.mock.calls[0]?.[1]).toEqual([
       'project-1', 'integration-1', 'https://acme.atlassian.net', 'APP', '10001', 'APP-1', null, '17', 'hash-17',
     ]);
@@ -147,6 +153,23 @@ describe('product-reset PostgreSQL repositories', () => {
       'project-1',
       'session-1',
     ]);
+  });
+
+  it('rejects partially persisted publication ownership instead of fabricating nullable values', () => {
+    expect(() => rowToCollaborativeEditSession(sessionRow({ publication_job_id: 'publication-1' })))
+      .toThrow(/partially persisted publication/);
+    expect(() => rowToCollaborativeEditSession(sessionRow({ last_published_job_id: 'publication-1' })))
+      .toThrow(/partially persisted last publication/);
+  });
+
+  it('reactivates a failed/dead-lettered publication without changing its job id', async () => {
+    const { db, query } = dbReturning([outboxRow({ status: 'pending' })]);
+    const retried = await retryOutboxJob(db, {
+      projectId: 'project-1',
+      jobId: 'outbox-1',
+    });
+    expect(retried?.id).toBe('outbox-1');
+    expect(query.mock.calls[0]?.[0]).toContain("status IN ('failed', 'dead_letter')");
   });
 
   it('closes a question and inserts its answer atomically', async () => {

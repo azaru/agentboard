@@ -91,6 +91,11 @@ export async function upsertJiraWorkItem(
            revision_hash = EXCLUDED.revision_hash,
            last_seen_at = now(),
            updated_at = now()
+       WHERE jira_work_items.integration_id = EXCLUDED.integration_id
+         AND jira_work_items.provider = EXCLUDED.provider
+         AND jira_work_items.site_url = EXCLUDED.site_url
+         AND jira_work_items.project_key = EXCLUDED.project_key
+         AND jira_work_items.external_key = EXCLUDED.external_key
      RETURNING *`,
     [
       input.projectId,

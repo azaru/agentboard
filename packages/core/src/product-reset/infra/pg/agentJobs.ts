@@ -118,19 +118,30 @@ export async function enqueueAgentJob(
   db: Db,
   input: EnqueueAgentJobInput,
 ): Promise<AgentJob> {
+  return (await enqueueAgentJobWithOutcome(db, input)).job;
+}
+
+export type EnqueueAgentJobOutcome =
+  | { kind: 'enqueued'; job: AgentJob }
+  | { kind: 'already_enqueued'; job: AgentJob };
+
+/** Idempotent enqueue with an explicit outcome for application ports. */
+export async function enqueueAgentJobWithOutcome(
+  db: Db,
+  input: EnqueueAgentJobInput,
+): Promise<EnqueueAgentJobOutcome> {
   const maxAttempts = input.maxAttempts ?? 10;
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
     throw new Error('maxAttempts must be a positive integer');
   }
   const payload = jobPayload(input);
   const capability = input.stage === 'implementation' ? 'execution' : 'collaborative_edit';
-  const result = await db.query<AgentJobRow>(
+  const inserted = await db.query<AgentJobRow>(
     `INSERT INTO agent_jobs
        (id, project_id, collaborative_edit_session_id, execution_session_id,
         stage, capability, payload, max_attempts, idempotency_key, available_at)
      VALUES (COALESCE($1, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, now()))
-     ON CONFLICT (project_id, idempotency_key) DO UPDATE
-       SET updated_at = agent_jobs.updated_at
+     ON CONFLICT (project_id, idempotency_key) DO NOTHING
      RETURNING *`,
     [
       input.id ?? null,
@@ -145,7 +156,14 @@ export async function enqueueAgentJob(
       input.availableAt ?? null,
     ],
   );
-  return toAgentJob(one(result.rows, 'Agent job'));
+  if (inserted.rows.length > 0) {
+    return { kind: 'enqueued', job: toAgentJob(inserted.rows[0]!) };
+  }
+  const existing = await db.query<AgentJobRow>(
+    `SELECT * FROM agent_jobs WHERE project_id = $1 AND idempotency_key = $2 LIMIT 1`,
+    [input.projectId, input.idempotencyKey],
+  );
+  return { kind: 'already_enqueued', job: toAgentJob(one(existing.rows, 'Agent job idempotency key')) };
 }
 
 export async function getAgentJob(
