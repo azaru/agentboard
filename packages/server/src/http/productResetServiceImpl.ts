@@ -22,8 +22,10 @@ import {
   type CollaborativeEditSessionPublic,
   type ExecutionSession,
   type RepositoryMappingInput,
+  type RepositoryIdentity,
   type RunnerCapability,
   type JiraIssueIdentity,
+  type JiraIssueLocator,
   type JiraIssueSnapshot,
   type JiraIssueRevision,
 } from '@agentboard/contracts';
@@ -74,7 +76,7 @@ import {
 } from './productResetPostgres.js';
 
 export interface ProductResetJiraReader {
-  readIssue(input: { projectId: string; identity: JiraIssueIdentity }): Promise<{ integrationId: string; snapshot: JiraIssueSnapshot }>;
+  readIssue(input: { projectId: string; locator: JiraIssueLocator }): Promise<{ integrationId: string; snapshot: JiraIssueSnapshot }>;
 }
 
 export interface ProductResetContextReader {
@@ -116,6 +118,45 @@ function normalizeSiteUrl(value: unknown): string | null {
 
 function configSiteUrl(config: Record<string, unknown>): string | null {
   return normalizeSiteUrl(config.siteUrl ?? config.baseUrl ?? config.url);
+}
+
+function requestedGitHubFullName(locator: RepositoryMappingInput['repository']): string {
+  if (locator.fullName) return locator.fullName;
+  if (locator.owner && locator.name) return `${locator.owner}/${locator.name}`;
+  safeError('conflict', 'A GitHub repository locator must include fullName or owner and name');
+}
+
+function configuredGitHubFullName(config: Record<string, unknown>): string | null {
+  return typeof config.repository === 'string' && config.repository.trim()
+    ? config.repository.trim()
+    : null;
+}
+
+export interface GitHubIntegrationSelectionCandidate {
+  readonly id: string;
+  readonly projectId: string;
+  readonly config: Record<string, unknown>;
+}
+
+/**
+ * Selects one enabled project GitHub connection without treating a browser
+ * locator as a persisted identity. A configured repository is only a routing
+ * hint; the provider adapter still verifies and returns the canonical repo.
+ */
+export function selectGitHubIntegration(
+  candidates: readonly GitHubIntegrationSelectionCandidate[],
+  locator: RepositoryMappingInput['repository'],
+): GitHubIntegrationSelectionCandidate {
+  if (candidates.length === 0) safeError('not_found', 'No enabled GitHub integration is configured for this project');
+  const requestedFullName = requestedGitHubFullName(locator).toLowerCase();
+  const matchingRepository = candidates.filter(candidate => {
+    const configured = configuredGitHubFullName(candidate.config);
+    return configured !== null && configured.toLowerCase() === requestedFullName;
+  });
+  if (matchingRepository.length > 1 || (matchingRepository.length === 0 && candidates.length > 1)) {
+    safeError('conflict', 'Multiple enabled GitHub integrations match this repository');
+  }
+  return (matchingRepository[0] ?? candidates[0])!;
 }
 
 function contractJob(job: { id: string; projectId: string; status: string; payload: unknown; result: unknown; attempts: number; createdAt: Date; updatedAt: Date }): AgentJob {
@@ -164,6 +205,16 @@ function identityFromIssueRow(row: NonNullable<Awaited<ReturnType<typeof getSess
   return { provider: 'jira', siteUrl: row.site_url, projectKey: row.project_key, issueKey: row.external_key, issueId: row.external_id };
 }
 
+function locatorFromIdentity(identity: JiraIssueIdentity): JiraIssueLocator {
+  return {
+    provider: 'jira',
+    siteUrl: identity.siteUrl,
+    projectKey: identity.projectKey,
+    issueKey: identity.issueKey,
+    issueId: identity.issueId,
+  };
+}
+
 export function createProductResetHttpService(deps: ProductResetServiceDependencies): ProductResetHttpService {
   const pool = deps.pool;
   let workspaceRoot: string;
@@ -183,13 +234,13 @@ export function createProductResetHttpService(deps: ProductResetServiceDependenc
       const candidates = [];
       for (const integration of integrations) {
         if (integration.projectId !== input.projectId) continue;
-        if (configSiteUrl(integration.config) === normalizeSiteUrl(input.identity.siteUrl)) {
+        if (configSiteUrl(integration.config) === normalizeSiteUrl(input.locator.siteUrl)) {
           candidates.push(integration);
           continue;
         }
         if (configSiteUrl(integration.config) === null) {
           const credentials = await getProjectIntegrationCredentials(pool, integration.id);
-          if (normalizeSiteUrl(credentials?.baseUrl) === normalizeSiteUrl(input.identity.siteUrl)) candidates.push(integration);
+          if (normalizeSiteUrl(credentials?.baseUrl) === normalizeSiteUrl(input.locator.siteUrl)) candidates.push(integration);
         }
       }
       if (candidates.length === 0) safeError('not_found', 'No enabled Jira integration matches this site');
@@ -198,7 +249,7 @@ export function createProductResetHttpService(deps: ProductResetServiceDependenc
       const credentials = await getProjectIntegrationCredentials(pool, integration.id);
       if (!credentials) safeError('forbidden', 'Jira integration credentials are unavailable');
       try {
-        const snapshot = await readJiraIssueSnapshot({ identity: input.identity, credentials });
+        const snapshot = await readJiraIssueSnapshot({ locator: input.locator, credentials });
         return { integrationId: integration.id, snapshot };
       } catch {
         safeError('conflict', 'Jira issue could not be read');
@@ -244,7 +295,7 @@ export function createProductResetHttpService(deps: ProductResetServiceDependenc
 
   async function publicSession(row: SessionReadRow, issue: JiraIssueIdentity, snapshot?: JiraIssueSnapshot, readThrough = true): Promise<CollaborativeEditSessionPublic> {
     const currentRevision = snapshot?.revision ?? (readThrough
-      ? (await jira.readIssue({ projectId: row.project_id, identity: issue })).snapshot.revision
+      ? (await jira.readIssue({ projectId: row.project_id, locator: locatorFromIdentity(issue) })).snapshot.revision
       : { revision: row.current_jira_revision, hash: row.current_jira_hash });
     const parsed = CollaborativeEditSessionPublicSchema.safeParse({
       id: row.id, projectId: row.project_id, stage: row.stage, status: row.status,
@@ -259,7 +310,7 @@ export function createProductResetHttpService(deps: ProductResetServiceDependenc
   }
 
   async function detail(row: SessionReadRow, issue: JiraIssueIdentity, snapshot?: JiraIssueSnapshot): Promise<CollaborativeEditSessionDetail> {
-    const current = snapshot ?? (await jira.readIssue({ projectId: row.project_id, identity: issue })).snapshot;
+    const current = snapshot ?? (await jira.readIssue({ projectId: row.project_id, locator: locatorFromIdentity(issue) })).snapshot;
     const conversation = await getConversation(pool, row.project_id, row.id);
     const proposal = toProposal(row);
     const parsed = CollaborativeEditSessionDetailSchema.safeParse({
@@ -312,7 +363,7 @@ export function createProductResetHttpService(deps: ProductResetServiceDependenc
       })();
     if (!issueRow) safeError('not_found', 'Job subject was not found');
     const issue = identityFromIssueRow(issueRow);
-    const read = await jira.readIssue({ projectId, identity: issue });
+    const read = await jira.readIssue({ projectId, locator: locatorFromIdentity(issue) });
     const conversation = job.payload.primitive === 'collaborative_edit'
       ? await getConversation(pool, projectId, job.payload.sessionId)
       : [];
@@ -425,24 +476,16 @@ export function createProductResetHttpService(deps: ProductResetServiceDependenc
       await assertProject(input.projectId);
       const integrations = await listEnabledProjectIntegrationsByProvider(pool, 'github_prs');
       const candidates = integrations.filter(candidate => candidate.projectId === input.projectId);
-      if (candidates.length === 0) safeError('not_found', 'No enabled GitHub integration is configured for this project');
-      const matchingRepository = candidates.filter(candidate => candidate.config['repository'] === input.input.repository.fullName);
-      if (matchingRepository.length > 1 || (matchingRepository.length === 0 && candidates.length > 1)) {
-        safeError('conflict', 'Multiple enabled GitHub integrations match this repository');
-      }
-      const integration = (matchingRepository[0] ?? candidates[0])!;
+      const integration = selectGitHubIntegration(candidates, input.input.repository);
       const credentials = await getProjectIntegrationCredentials(pool, integration.id);
       if (!credentials) safeError('forbidden', 'GitHub integration credentials are unavailable');
-      let identity: RepositoryMappingInput['repository'];
+      let identity: RepositoryIdentity;
       try {
-        identity = await readGitHubRepositoryIdentity({ identity: input.input.repository, credentials });
+        identity = await readGitHubRepositoryIdentity({ locator: input.input.repository, credentials });
       } catch {
         safeError('conflict', 'GitHub repository could not be read');
       }
-      if (identity.repositoryId !== input.input.repository.repositoryId || identity.fullName.toLowerCase() !== input.input.repository.fullName.toLowerCase()) {
-        safeError('conflict', 'GitHub returned a different repository identity');
-      }
-      return upsertRepository(pool, { projectId: input.projectId, integrationId: integration.id, input: { ...input.input, repository: identity } });
+      return upsertRepository(pool, { projectId: input.projectId, integrationId: integration.id, input: input.input, canonicalRepository: identity });
     },
     async listRepositories(input) {
       return listRepositories(pool, input);
@@ -511,7 +554,7 @@ export function createProductResetHttpService(deps: ProductResetServiceDependenc
     },
     async createExecutionSession(input) {
       await assertProject(input.projectId);
-      const read = await jira.readIssue({ projectId: input.projectId, identity: input.input.jiraIssue });
+      const read = await jira.readIssue({ projectId: input.projectId, locator: locatorFromIdentity(input.input.jiraIssue) });
       const created = await createExecution(pool, { projectId: input.projectId, integrationId: read.integrationId, snapshot: read.snapshot, createdBy: input.actor.id, idempotencyKey: input.input.idempotencyKey });
       const row = await getExecution(pool, input.projectId, created.session.id);
       if (!row) safeError('not_found', 'Execution session could not be reloaded');

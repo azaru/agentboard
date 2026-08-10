@@ -45,6 +45,17 @@ const jiraIssue = {
   issueKey: 'APP-1',
   issueId: '1001',
 };
+const jiraLocator = {
+  provider: 'jira' as const,
+  siteUrl: jiraIssue.siteUrl,
+  projectKey: jiraIssue.projectKey,
+  issueKey: jiraIssue.issueKey,
+};
+const repositoryLocator = {
+  provider: 'github' as const,
+  owner: repository.owner,
+  name: repository.name,
+};
 
 const adfDescription = {
   version: 1 as const,
@@ -82,18 +93,18 @@ describe('product-reset contracts', () => {
   it('keeps project-scoped create inputs atomic and free of redundant scope/revision', () => {
     expect(CreateCollaborativeEditSessionInputSchema.safeParse({
       stage: 'business_refinement',
-      jiraIssue,
+      jiraIssue: jiraLocator,
       idempotencyKey: 'session-create-1',
     }).success).toBe(true);
     expect(CreateCollaborativeEditSessionInputSchema.safeParse({
       projectId: 'project-1',
       stage: 'business_refinement',
-      jiraIssue,
+      jiraIssue: jiraLocator,
       idempotencyKey: 'session-create-1',
     }).success).toBe(false);
     expect(CreateCollaborativeEditSessionInputSchema.safeParse({
       stage: 'business_refinement',
-      jiraIssue,
+      jiraIssue: jiraLocator,
       jiraRevision: revision,
       idempotencyKey: 'session-create-1',
     }).success).toBe(false);
@@ -112,6 +123,22 @@ describe('product-reset contracts', () => {
       stage: 'implementation',
       jiraIssue,
       idempotencyKey: 'execution-create-1',
+    }).success).toBe(false);
+  });
+
+  it('accepts human Jira/GitHub locators while keeping provider identities canonical', () => {
+    expect(CreateCollaborativeEditSessionInputSchema.safeParse({
+      stage: 'business_refinement',
+      jiraIssue: jiraLocator,
+      idempotencyKey: 'locator-1',
+    }).success).toBe(true);
+    expect(RepositoryMappingInputSchema.safeParse({
+      repository: { provider: 'github', fullName: 'Acme/Payments' },
+      mappingKey: 'payments',
+    }).success).toBe(true);
+    expect(RepositoryMappingInputSchema.safeParse({
+      repository: { provider: 'github', owner: 'acme', name: 'payments', repositoryId: 'browser-derived' },
+      mappingKey: 'payments',
     }).success).toBe(false);
   });
 
@@ -213,17 +240,17 @@ describe('product-reset contracts', () => {
 
   it('does not allow local checkout paths or project scope in repository mappings', () => {
     expect(RepositoryMappingInputSchema.safeParse({
-      repository,
+      repository: repositoryLocator,
       mappingKey: 'payments',
     }).success).toBe(true);
     expect(RepositoryMappingInputSchema.safeParse({
-      repository,
+      repository: repositoryLocator,
       mappingKey: 'payments',
       localPath: '/Users/customer/workspace/payments',
     }).success).toBe(false);
     expect(RepositoryMappingInputSchema.safeParse({
       projectId: 'project-1',
-      repository,
+      repository: repositoryLocator,
       mappingKey: 'payments',
     }).success).toBe(false);
   });

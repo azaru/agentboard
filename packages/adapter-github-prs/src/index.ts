@@ -31,7 +31,6 @@ export {
   readGitHubRepositoryIdentity,
   GitHubRepositoryError,
   type GitHubRepositoryErrorKind,
-  type GitHubRepositoryIdentityRequest,
   type ReadGitHubRepositoryIdentityInput,
 } from './productReset.js';
 

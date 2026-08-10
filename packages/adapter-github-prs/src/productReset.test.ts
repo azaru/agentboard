@@ -2,13 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   GitHubRepositoryError,
   readGitHubRepositoryIdentity,
-  type GitHubRepositoryIdentityRequest,
 } from './index.js';
 
-const identity: GitHubRepositoryIdentityRequest = {
+const locator = {
+  provider: 'github' as const,
   owner: 'acme',
   name: 'payments',
-  repositoryId: '123',
 };
 
 const credentials = {
@@ -24,7 +23,7 @@ describe('GitHub product-reset repository identity', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(jsonResponse(200, repositoryBody()));
 
-    const result = await readGitHubRepositoryIdentity({ identity, credentials });
+    const result = await readGitHubRepositoryIdentity({ locator, credentials });
 
     expect(result).toEqual({
       provider: 'github',
@@ -50,17 +49,25 @@ describe('GitHub product-reset repository identity', () => {
     expect(fetchMock.mock.calls[0]?.[1]).not.toHaveProperty('body');
   });
 
+  it('accepts a human locator and trusts only the canonical provider id', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse(200, repositoryBody({ id: 456 })));
+
+    const result = await readGitHubRepositoryIdentity({ locator, credentials });
+
+    expect(result.repositoryId).toBe('456');
+  });
+
   it('matches repository identity case-insensitively and returns provider casing', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(jsonResponse(200, repositoryBody()));
 
     const result = await readGitHubRepositoryIdentity({
-      identity: {
+      locator: {
+        provider: 'github',
         owner: 'Acme',
         name: 'Payments',
-        repositoryId: '123',
         fullName: 'Acme/Payments',
-        webUrl: 'https://github.com/Acme/Payments',
       },
       credentials,
     });
@@ -79,7 +86,7 @@ describe('GitHub product-reset repository identity', () => {
       .mockResolvedValueOnce(jsonResponse(200, repositoryBody()));
 
     await readGitHubRepositoryIdentity({
-      identity,
+      locator,
       credentials: { ...credentials, baseUrl: 'https://github.com/' },
     });
 
@@ -90,15 +97,15 @@ describe('GitHub product-reset repository identity', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch');
 
     await expect(readGitHubRepositoryIdentity({
-      identity: { ...identity, provider: 'gitlab' } as unknown as GitHubRepositoryIdentityRequest,
+      locator: { ...locator, provider: 'gitlab' } as unknown as typeof locator,
       credentials,
     })).rejects.toMatchObject({ name: 'ValidationError' });
     await expect(readGitHubRepositoryIdentity({
-      identity: { ...identity, webUrl: 'https://gitlab.example/acme/payments' },
+      locator: { ...locator, fullName: 'acme/other' },
       credentials,
     })).rejects.toMatchObject({ name: 'ValidationError' });
     await expect(readGitHubRepositoryIdentity({
-      identity,
+      locator,
       credentials: { ...credentials, baseUrl: 'https://gitlab.example/api/v3' },
     })).rejects.toMatchObject({ name: 'ValidationError' });
 
@@ -109,7 +116,7 @@ describe('GitHub product-reset repository identity', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch');
     for (const token of ['', '   ', null, 123, undefined]) {
       await expect(readGitHubRepositoryIdentity({
-        identity,
+        locator,
         credentials: { token },
       })).rejects.toMatchObject({
         name: 'ValidationError',
@@ -119,10 +126,9 @@ describe('GitHub product-reset repository identity', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('rejects repository identity drift for id, full name, owner, and name', async () => {
+  it('rejects repository identity drift for full name, owner, and name', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch');
     const variants = [
-      { id: 456 },
       { full_name: 'acme/other', name: 'other', html_url: 'https://github.com/acme/other' },
       { owner: { login: 'other' }, full_name: 'other/payments', html_url: 'https://github.com/other/payments' },
       { name: 'other', full_name: 'acme/other', html_url: 'https://github.com/acme/other' },
@@ -130,7 +136,7 @@ describe('GitHub product-reset repository identity', () => {
 
     for (const variant of variants) {
       fetchMock.mockReset().mockResolvedValueOnce(jsonResponse(200, repositoryBody(variant)));
-      await expect(readGitHubRepositoryIdentity({ identity, credentials }))
+      await expect(readGitHubRepositoryIdentity({ locator, credentials }))
         .rejects.toMatchObject({
           name: 'ValidationError',
           message: 'github repository read returned a repository identity mismatch',
@@ -151,7 +157,7 @@ describe('GitHub product-reset repository identity', () => {
 
     for (const testCase of cases) {
       fetchMock.mockReset().mockResolvedValueOnce(jsonResponse(testCase.status, { secret: 'not returned' }));
-      await expect(readGitHubRepositoryIdentity({ identity, credentials })).rejects.toEqual(
+      await expect(readGitHubRepositoryIdentity({ locator, credentials })).rejects.toEqual(
         expect.objectContaining({
           name: 'GitHubRepositoryError',
           kind: testCase.kind,
@@ -166,7 +172,7 @@ describe('GitHub product-reset repository identity', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch')
       .mockRejectedValueOnce(new Error('network failure github-secret-token'));
 
-    const error = await readGitHubRepositoryIdentity({ identity, credentials })
+    const error = await readGitHubRepositoryIdentity({ locator, credentials })
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(GitHubRepositoryError);

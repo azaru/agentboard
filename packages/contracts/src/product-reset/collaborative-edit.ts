@@ -5,6 +5,7 @@ import {
 } from './common.js';
 import {
   JiraIssueIdentitySchema,
+  JiraIssueLocatorSchema,
   JiraIssuePatchSchema,
   JiraIssueRevisionSchema,
   JiraIssueSnapshotSchema,
@@ -73,7 +74,7 @@ export const CollaborativeEditSessionDetailSchema =
  */
 export const CreateCollaborativeEditSessionInputSchema = z.object({
   stage: CollaborativeEditStageKindSchema,
-  jiraIssue: JiraIssueIdentitySchema,
+  jiraIssue: JiraIssueLocatorSchema,
   idempotencyKey: NonEmptyStringSchema.max(255),
 }).strict();
 

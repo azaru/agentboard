@@ -8,6 +8,12 @@ const jiraIssue = {
   issueKey: 'APP-1',
   issueId: '1001',
 };
+const jiraLocator = {
+  provider: 'jira' as const,
+  siteUrl: jiraIssue.siteUrl,
+  projectKey: jiraIssue.projectKey,
+  issueKey: jiraIssue.issueKey,
+};
 
 const revision = {
   revision: '17',
@@ -22,6 +28,11 @@ const repository = {
   fullName: 'acme/payments',
   webUrl: 'https://github.com/acme/payments',
   defaultBranch: 'main',
+};
+const repositoryLocator = {
+  provider: 'github' as const,
+  owner: repository.owner,
+  name: repository.name,
 };
 
 const timestamps = {
@@ -54,7 +65,7 @@ describe('product-reset API client resources', () => {
 
     await client.createCollaborativeEditSession('project-1', {
       stage: 'business_refinement',
-      jiraIssue,
+      jiraIssue: jiraLocator,
       idempotencyKey: 'session-create-1',
     });
     await client.listCollaborativeEditSessions('project-1', {
@@ -88,7 +99,7 @@ describe('product-reset API client resources', () => {
       method: 'POST',
       body: JSON.stringify({
         stage: 'business_refinement',
-        jiraIssue,
+        jiraIssue: jiraLocator,
         idempotencyKey: 'session-create-1',
       }),
     }));
@@ -127,7 +138,7 @@ describe('product-reset API client resources', () => {
       capabilities: [{ kind: 'collaborative_edit', stages: ['business_refinement'] }],
     });
     await client.registerProjectRepository('project-1', {
-      repository,
+      repository: repositoryLocator,
       mappingKey: 'payments',
       enabled: true,
     });

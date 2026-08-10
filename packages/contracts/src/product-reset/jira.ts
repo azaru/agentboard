@@ -67,6 +67,19 @@ export const JiraIssueIdentitySchema = z.object({
 }).strict();
 
 /**
+ * Human/provider locator accepted at an HTTP boundary. Jira's numeric issue id
+ * is intentionally optional here: it is an internal provider identifier and
+ * the adapter resolves it from the issue key before anything is persisted.
+ */
+export const JiraIssueLocatorSchema = z.object({
+  provider: z.literal('jira'),
+  siteUrl: z.string().url(),
+  projectKey: JiraProjectKeySchema,
+  issueKey: JiraIssueKeySchema,
+  issueId: NonEmptyStringSchema.optional(),
+}).strict();
+
+/**
  * `revision` is the provider revision (or a stable equivalent) and `hash` is
  * the exact snapshot hash used for optimistic concurrency.
  */
@@ -111,6 +124,7 @@ export const JiraIssuePatchSchema = z.object({
 export type JiraAdfNodeType = z.infer<typeof JiraAdfNodeSchema>;
 export type JiraAdfDocument = z.infer<typeof JiraAdfDocumentSchema>;
 export type JiraIssueIdentity = z.infer<typeof JiraIssueIdentitySchema>;
+export type JiraIssueLocator = z.infer<typeof JiraIssueLocatorSchema>;
 export type JiraIssueRevision = z.infer<typeof JiraIssueRevisionSchema>;
 export type JiraIssueFields = z.infer<typeof JiraIssueFieldsSchema>;
 export type JiraIssueSnapshot = z.infer<typeof JiraIssueSnapshotSchema>;

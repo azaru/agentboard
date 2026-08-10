@@ -11,6 +11,7 @@ import {
 import {
   JiraAdfDocumentSchema,
   JiraIssueIdentitySchema,
+  JiraIssueLocatorSchema,
   JiraIssuePatchSchema,
   JiraIssueRevisionSchema,
   JiraIssueSnapshotSchema,
@@ -20,24 +21,31 @@ import type {
   JiraAdfDocument,
   JiraIssueFields,
   JiraIssueIdentity,
+  JiraIssueLocator,
   JiraIssuePatch,
   JiraIssueRevision,
   JiraIssueSnapshot,
 } from '@agentboard/contracts';
 
+export type { JiraIssueLocator } from '@agentboard/contracts';
+
 export type JiraCredentials = Record<string, unknown>;
 
 export interface ReadJiraIssueSnapshotInput {
-  identity: JiraIssueIdentity;
+  locator: JiraIssueLocator;
   credentials: JiraCredentials;
 }
 
-export interface UpsertJiraWorkspaceLinkInput extends ReadJiraIssueSnapshotInput {
+export interface UpsertJiraWorkspaceLinkInput {
+  identity: JiraIssueIdentity;
+  credentials: JiraCredentials;
   sessionId: string;
   workspaceUrl: string;
 }
 
-export interface ApplyJiraIssuePatchInput extends ReadJiraIssueSnapshotInput {
+export interface ApplyJiraIssuePatchInput {
+  identity: JiraIssueIdentity;
+  credentials: JiraCredentials;
   expectedRevision: JiraIssueRevision;
   patch: JiraIssuePatch;
 }
@@ -84,21 +92,22 @@ export class JiraIssueRevisionConflictError extends ConflictError {
 /**
  * Reads the Jira issue into the canonical read-through DTO.  The issue key,
  * Jira id, project key and site URL are all checked against the requested
- * identity before a snapshot is returned.
+ * locator before a snapshot is returned, then returns the provider's complete
+ * canonical identity (including Jira's internal issue id).
  */
 export async function readJiraIssueSnapshot(
   input: ReadJiraIssueSnapshotInput,
 ): Promise<JiraIssueSnapshot> {
-  const identity = parseIssueIdentity(input.identity, 'read');
+  const locator = parseIssueLocator(input.locator, 'read');
   const auth = jiraAuth(input.credentials, 'read');
-  assertIssueSite(identity, auth.baseUrl, 'read');
+  assertIssueSite(locator, auth.baseUrl, 'read');
   const payload = await requestJson(
     'GET',
-    jiraIssueReadUrl(auth.baseUrl, identity.issueKey),
+    jiraIssueReadUrl(auth.baseUrl, locator.issueKey),
     { headers: basicJsonHeaders(auth.email, auth.apiToken) },
     'read',
   );
-  return snapshotFromPayload(identity, payload);
+  return snapshotFromPayload(locator, payload);
 }
 
 /**
@@ -113,7 +122,7 @@ export async function upsertJiraWorkspaceLink(
   const auth = jiraAuth(input.credentials, 'link');
   assertIssueSite(identity, auth.baseUrl, 'link');
   const workspaceUrl = validateWorkspaceUrl(input.workspaceUrl);
-  await readJiraIssueSnapshot({ identity, credentials: input.credentials });
+  await readJiraIssueSnapshot({ locator: locatorFromIdentity(identity), credentials: input.credentials });
 
   const globalId = jiraWorkspaceRemoteLinkGlobalId(input.sessionId, workspaceUrl);
   const response = await requestResponse(
@@ -159,7 +168,7 @@ export async function applyJiraIssuePatch(
   const patch = parseIssuePatch(input.patch);
   assertPatchCustomFieldKeys(patch);
   const expectedRevision = parseIssueRevision(input.expectedRevision);
-  const current = await readJiraIssueSnapshot({ identity, credentials: input.credentials });
+  const current = await readJiraIssueSnapshot({ locator: locatorFromIdentity(identity), credentials: input.credentials });
 
   if (!sameJiraRevision(current.revision, expectedRevision)) {
     if (patchAlreadyApplied(current.fields, patch)) {
@@ -191,7 +200,7 @@ export async function applyJiraIssuePatch(
 
   // Jira's successful update response is often 204 and does not contain a
   // revision. A second canonical read is therefore mandatory for success.
-  const snapshot = await readJiraIssueSnapshot({ identity, credentials: input.credentials });
+  const snapshot = await readJiraIssueSnapshot({ locator: locatorFromIdentity(identity), credentials: input.credentials });
   if (!patchAlreadyApplied(snapshot.fields, patch)) {
     throw new ValidationError(
       `jira issue update did not reflect the requested patch for '${identity.issueKey}'`,
@@ -262,6 +271,30 @@ function parseIssueIdentity(
   }
 }
 
+function parseIssueLocator(
+  locator: JiraIssueLocator,
+  action: 'read' | 'link' | 'update',
+): JiraIssueLocator {
+  try {
+    return JiraIssueLocatorSchema.parse(locator);
+  } catch {
+    throw new ValidationError(
+      `jira issue ${action} received an invalid issue locator`,
+      [`jira issue ${action} received an invalid issue locator`],
+    );
+  }
+}
+
+function locatorFromIdentity(identity: JiraIssueIdentity): JiraIssueLocator {
+  return {
+    provider: 'jira',
+    siteUrl: identity.siteUrl,
+    projectKey: identity.projectKey,
+    issueKey: identity.issueKey,
+    issueId: identity.issueId,
+  };
+}
+
 function parseIssuePatch(value: unknown): JiraIssuePatch {
   const parsed = JiraIssuePatchSchema.safeParse(value);
   if (!parsed.success) {
@@ -300,7 +333,7 @@ function requiredCredential(
 }
 
 function assertIssueSite(
-  identity: JiraIssueIdentity,
+  identity: Pick<JiraIssueIdentity, 'siteUrl'>,
   normalizedBaseUrl: string,
   action: 'read' | 'link' | 'update',
 ): void {
@@ -362,7 +395,7 @@ function throwProviderError(action: 'read' | 'link' | 'update', status: number):
 }
 
 function snapshotFromPayload(
-  identity: JiraIssueIdentity,
+  locator: JiraIssueLocator,
   payload: unknown,
 ): JiraIssueSnapshot {
   const root = asRecord(payload);
@@ -371,12 +404,26 @@ function snapshotFromPayload(
   const responseKey = stringValue(root['key']);
   const project = asRecord(fields['project']);
   const responseProjectKey = stringValue(project['key']);
-  if (responseId !== identity.issueId || responseKey !== identity.issueKey || responseProjectKey !== identity.projectKey) {
+  if (!responseId || !responseKey || !responseProjectKey) {
     throw new ValidationError(
-      `jira issue read returned an identity mismatch for '${identity.issueKey}'`,
-      [`jira issue read returned an identity mismatch for '${identity.issueKey}'`],
+      `jira issue read returned an incomplete issue identity for '${locator.issueKey}'`,
+      [`jira issue read returned an incomplete issue identity for '${locator.issueKey}'`],
     );
   }
+  const identity = JiraIssueIdentitySchema.safeParse({
+    provider: 'jira',
+    siteUrl: normalizeAtlassianBaseUrl(locator.siteUrl),
+    projectKey: responseProjectKey,
+    issueKey: responseKey,
+    issueId: responseId,
+  });
+  if (!identity.success) {
+    throw new ValidationError(
+      `jira issue read returned an invalid issue identity for '${locator.issueKey}'`,
+      [`jira issue read returned an invalid issue identity for '${locator.issueKey}'`],
+    );
+  }
+  assertRequestedLocator(locator, identity.data);
 
   const summary = stringValue(fields['summary']);
   if (!summary?.trim()) return invalidIssuePayload('summary');
@@ -391,7 +438,7 @@ function snapshotFromPayload(
     labels,
     customFields,
   };
-  const hash = computeJiraIssueSnapshotHash({ identity, fields: canonicalFields });
+  const hash = computeJiraIssueSnapshotHash({ identity: identity.data, fields: canonicalFields });
   const rawUpdated = stringValue(fields['updated']) ?? stringValue(root['updated']);
   const updatedAt = validIsoDate(rawUpdated);
   const revision = {
@@ -401,12 +448,26 @@ function snapshotFromPayload(
   };
   try {
     return JiraIssueSnapshotSchema.parse({
-      identity,
+      identity: identity.data,
       revision,
       fields: canonicalFields,
     });
   } catch {
     return invalidIssuePayload('canonical fields');
+  }
+}
+
+function assertRequestedLocator(locator: JiraIssueLocator, identity: JiraIssueIdentity): void {
+  if (
+    normalizeAtlassianBaseUrl(locator.siteUrl) !== identity.siteUrl ||
+    locator.projectKey !== identity.projectKey ||
+    locator.issueKey !== identity.issueKey ||
+    (locator.issueId !== undefined && locator.issueId !== identity.issueId)
+  ) {
+    throw new ValidationError(
+      `jira issue read returned an identity mismatch for '${locator.issueKey}'`,
+      [`jira issue read returned an identity mismatch for '${locator.issueKey}'`],
+    );
   }
 }
 

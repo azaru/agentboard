@@ -47,6 +47,12 @@ const jiraIssue: JiraIssueIdentity = {
   issueKey: 'APP-1',
   issueId: '100',
 };
+const jiraLocator = {
+  provider: 'jira' as const,
+  siteUrl: jiraIssue.siteUrl,
+  projectKey: jiraIssue.projectKey,
+  issueKey: jiraIssue.issueKey,
+};
 const initialRevision: JiraRevision = { revision: '1', hash: 'hash-1' };
 
 function issueSnapshot(revision: JiraRevision = initialRevision): JiraIssueSnapshot {
@@ -352,9 +358,9 @@ class FakeJira implements JiraIssueReader {
   snapshot: JiraIssueSnapshot = issueSnapshot();
   reads = 0;
 
-  async readIssue(input: { projectId: string; identity: JiraIssueIdentity }): Promise<{ integrationId: string; snapshot: JiraIssueSnapshot }> {
+  async readIssue(input: { projectId: string; locator: typeof jiraLocator }): Promise<{ integrationId: string; snapshot: JiraIssueSnapshot }> {
     this.reads += 1;
-    return { integrationId: 'jira-integration-1', snapshot: { ...this.snapshot, identity: input.identity } };
+    return { integrationId: 'jira-integration-1', snapshot: this.snapshot };
   }
 
   setRevision(revision: JiraRevision): void {
@@ -408,7 +414,7 @@ async function startAndClaim() {
   const started = await startCollaborativeEdit(state.ports, {
     projectId: 'project-1',
     createdBy: 'alice',
-    jiraIssue,
+    jiraIssue: jiraLocator,
     stage: 'business_refinement',
     idempotencyKey: 'start-1',
   });
@@ -428,7 +434,7 @@ describe('CollaborativeEdit application policy', () => {
   it('starts idempotently and moves queued to agent_working only on claim', async () => {
     const state = setup();
     const first = await startCollaborativeEdit(state.ports, {
-      projectId: 'project-1', createdBy: 'alice', jiraIssue, stage: 'business_refinement', idempotencyKey: 'start-1',
+      projectId: 'project-1', createdBy: 'alice', jiraIssue: jiraLocator, stage: 'business_refinement', idempotencyKey: 'start-1',
     });
     expect(first.ok).toBe(true);
     if (!first.ok) return;
@@ -446,7 +452,7 @@ describe('CollaborativeEdit application policy', () => {
     expect(link.integrationId).toBe('jira-integration-1');
     expect(link.workspaceUrl).toBe(first.value.workspaceUrl);
     const duplicate = await startCollaborativeEdit(state.ports, {
-      projectId: 'project-1', createdBy: 'alice', jiraIssue, stage: 'business_refinement', idempotencyKey: 'start-1',
+      projectId: 'project-1', createdBy: 'alice', jiraIssue: jiraLocator, stage: 'business_refinement', idempotencyKey: 'start-1',
     });
     expect(duplicate).toEqual({
       ok: true,
@@ -461,15 +467,44 @@ describe('CollaborativeEdit application policy', () => {
       },
     });
     expect(state.workspaceLinks.values).toHaveLength(1);
+    expect(state.jira.reads).toBe(2);
     const claimed = await claimAgentJob(state.ports, { projectId: 'project-1', ownerId: 'runner-1', leaseDurationMs: 60_000 });
     expect(claimed.ok && claimed.value.kind === 'claimed' && claimed.value.session.status === 'agent_working').toBe(true);
+  });
+
+  it('resolves Jira before replay and never replays a session for a different locator', async () => {
+    const state = setup();
+    const first = await startCollaborativeEdit(state.ports, {
+      projectId: 'project-1', createdBy: 'alice', jiraIssue: jiraLocator,
+      stage: 'business_refinement', idempotencyKey: 'shared-key',
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    state.jira.snapshot = {
+      ...state.jira.snapshot,
+      identity: { ...jiraIssue, issueKey: 'APP-2', issueId: '200' },
+    };
+    const second = await startCollaborativeEdit(state.ports, {
+      projectId: 'project-1', createdBy: 'alice',
+      jiraIssue: { ...jiraLocator, issueKey: 'APP-2' },
+      stage: 'business_refinement', idempotencyKey: 'shared-key',
+    });
+
+    expect(second.ok).toBe(true);
+    if (second.ok) {
+      expect(second.value.kind).toBe('started');
+      expect(second.value.session.id).not.toBe(first.value.session.id);
+      expect(second.value.session.jiraIssue.issueId).toBe('200');
+    }
+    expect(state.jira.reads).toBe(2);
   });
 
   it('uses atomic session insertion when a concurrent start wins the idempotency race', async () => {
     const state = setup();
     state.sessions.conflictOnNextInsert = true;
     const started = await startCollaborativeEdit(state.ports, {
-      projectId: 'project-1', createdBy: 'alice', jiraIssue, stage: 'business_refinement', idempotencyKey: 'concurrent-start',
+      projectId: 'project-1', createdBy: 'alice', jiraIssue: jiraLocator, stage: 'business_refinement', idempotencyKey: 'concurrent-start',
     });
 
     expect(started.ok && started.value.kind === 'already_started').toBe(true);
@@ -486,7 +521,7 @@ describe('CollaborativeEdit application policy', () => {
     await expect(startCollaborativeEdit(state.ports, {
       projectId: 'project-1',
       createdBy: 'alice',
-      jiraIssue,
+      jiraIssue: jiraLocator,
       stage: 'business_refinement',
       idempotencyKey: 'start-rollback',
     })).rejects.toThrow('agent queue unavailable');
@@ -821,7 +856,7 @@ describe('CollaborativeEdit application policy', () => {
   it('rejects retrying a failed session without publication ownership', async () => {
     const state = setup();
     const started = await startCollaborativeEdit(state.ports, {
-      projectId: 'project-1', createdBy: 'alice', jiraIssue, stage: 'business_refinement', idempotencyKey: 'start-no-publication',
+      projectId: 'project-1', createdBy: 'alice', jiraIssue: jiraLocator, stage: 'business_refinement', idempotencyKey: 'start-no-publication',
     });
     expect(started.ok).toBe(true);
     if (!started.ok) return;

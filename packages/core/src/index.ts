@@ -336,6 +336,7 @@ export type {
   ClaimedAgentJob,
   AgentJobResult,
   JiraIssueIdentity,
+  JiraIssueLocator,
   JiraRevision,
   JiraIssuePatch,
   JiraIssueSnapshot,

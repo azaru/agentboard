@@ -1,5 +1,6 @@
 import type {
   JiraIssueIdentity,
+  JiraIssueLocator,
 } from '@agentboard/contracts';
 import { failure, success, type DomainResult } from '../domain/result.js';
 import {
@@ -44,7 +45,7 @@ export interface StartCollaborativeEditInput {
   /** Internal audit actor supplied by the authenticated HTTP request. */
   readonly createdBy: string;
   readonly stage: CollaborativeEditStage;
-  readonly jiraIssue: JiraIssueIdentity;
+  readonly jiraIssue: JiraIssueLocator;
   readonly idempotencyKey: string;
 }
 
@@ -182,12 +183,36 @@ function invalidAgentResult(message: string): DomainResult<never, CollaborativeE
   return failure({ code: 'invalid_agent_result', message });
 }
 
-function issueMatches(left: JiraIssueIdentity, right: JiraIssueIdentity): boolean {
+function issueMatchesLocator(left: JiraIssueIdentity, right: JiraIssueLocator): boolean {
   return left.provider === right.provider &&
-    left.siteUrl === right.siteUrl &&
+    sameJiraSite(left.siteUrl, right.siteUrl) &&
     left.projectKey === right.projectKey &&
     left.issueKey === right.issueKey &&
-    left.issueId === right.issueId;
+    (right.issueId === undefined || left.issueId === right.issueId);
+}
+
+function sameJiraSite(left: string, right: string): boolean {
+  try {
+    const leftUrl = new URL(left);
+    const rightUrl = new URL(right);
+    if (leftUrl.hostname.toLowerCase().endsWith('.atlassian.net') || rightUrl.hostname.toLowerCase().endsWith('.atlassian.net')) {
+      return leftUrl.origin === rightUrl.origin;
+    }
+    return `${leftUrl.origin}${leftUrl.pathname.replace(/\/+$/, '')}` ===
+      `${rightUrl.origin}${rightUrl.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return left.replace(/\/+$/, '') === right.replace(/\/+$/, '');
+  }
+}
+
+function locatorFromIdentity(identity: JiraIssueIdentity): JiraIssueLocator {
+  return {
+    provider: 'jira',
+    siteUrl: identity.siteUrl,
+    projectKey: identity.projectKey,
+    issueKey: identity.issueKey,
+    issueId: identity.issueId,
+  };
 }
 
 function sessionStatusError(
@@ -321,14 +346,24 @@ export async function startCollaborativeEdit(
 ): UseCaseResult<StartCollaborativeEditValue> {
   const startIdempotencyKey = startKey(input);
   if (input.projectId.trim().length === 0 || input.createdBy.trim().length === 0 ||
-      input.jiraIssue.issueId.trim().length === 0 || input.idempotencyKey.trim().length === 0) {
-    return invalidInput('A collaborative edit requires a project, actor, and Jira issue id');
+      input.jiraIssue.siteUrl.trim().length === 0 || input.jiraIssue.projectKey.trim().length === 0 ||
+      input.jiraIssue.issueKey.trim().length === 0 || input.idempotencyKey.trim().length === 0) {
+    return invalidInput('A collaborative edit requires a project, actor, and Jira issue locator');
   }
 
+  const jiraRead = await ports.jira.readIssue({ projectId: input.projectId, locator: input.jiraIssue });
+  if (jiraRead.integrationId.trim().length === 0 || !issueMatchesLocator(jiraRead.snapshot.identity, input.jiraIssue)) {
+    return failure({
+      code: 'jira_issue_mismatch',
+      sessionId: '',
+      message: 'The Jira reader returned a different issue than the requested session locator',
+    });
+  }
+  const canonicalJiraIssue = jiraRead.snapshot.identity;
   const existing = await ports.unitOfWork.run(transaction =>
     transaction.sessions.findByStartIdempotencyKey({
       projectId: input.projectId,
-      issueId: input.jiraIssue.issueId,
+      issueId: canonicalJiraIssue.issueId,
       stage: input.stage,
       idempotencyKey: startIdempotencyKey,
     }));
@@ -344,14 +379,6 @@ export async function startCollaborativeEdit(
     });
   }
 
-  const jiraRead = await ports.jira.readIssue({ projectId: input.projectId, identity: input.jiraIssue });
-  if (jiraRead.integrationId.trim().length === 0 || !issueMatches(jiraRead.snapshot.identity, input.jiraIssue)) {
-    return failure({
-      code: 'jira_issue_mismatch',
-      sessionId: '',
-      message: 'The Jira reader returned a different issue than the requested session issue',
-    });
-  }
   const now = ports.clock.now();
   const sessionId = ports.ids.next();
   const jobId = ports.ids.next();
@@ -361,7 +388,7 @@ export async function startCollaborativeEdit(
     projectId: input.projectId,
     createdBy: input.createdBy.trim(),
     jiraIntegrationId: jiraRead.integrationId,
-    jiraIssue: input.jiraIssue,
+    jiraIssue: canonicalJiraIssue,
     stage: input.stage,
     revision: jiraRead.snapshot.revision,
     now,
@@ -385,7 +412,7 @@ export async function startCollaborativeEdit(
     if (inserted === 'already_exists') {
       const raced = await transaction.sessions.findByStartIdempotencyKey({
         projectId: input.projectId,
-        issueId: input.jiraIssue.issueId,
+        issueId: canonicalJiraIssue.issueId,
         stage: input.stage,
         idempotencyKey: startIdempotencyKey,
       });
@@ -756,8 +783,8 @@ export async function approveProposal(
     });
   }
 
-  const current = await ports.jira.readIssue({ projectId: existing.projectId, identity: existing.jiraIssue });
-  if (!issueMatches(current.snapshot.identity, existing.jiraIssue)) {
+  const current = await ports.jira.readIssue({ projectId: existing.projectId, locator: locatorFromIdentity(existing.jiraIssue) });
+  if (!issueMatchesLocator(current.snapshot.identity, locatorFromIdentity(existing.jiraIssue))) {
     return failure({
       code: 'jira_issue_mismatch',
       sessionId: existing.id,

@@ -5,6 +5,7 @@ import type {
   CollaborativeEditStage,
   ConversationTurn,
   JiraIssueIdentity,
+  JiraIssueLocator,
   JiraIssueSnapshot,
   JiraIssuePatch,
   JiraRevision,
@@ -82,7 +83,7 @@ export interface JiraIssueReader {
   /** The adapter resolves the project/site to a concrete Jira connection. */
   readIssue(input: {
     readonly projectId: string;
-    readonly identity: JiraIssueIdentity;
+    readonly locator: JiraIssueLocator;
   }): Promise<{ readonly integrationId: string; readonly snapshot: JiraIssueSnapshot }>;
 }
 

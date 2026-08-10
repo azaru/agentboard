@@ -1,6 +1,8 @@
 import { ValidationError } from '@agentboard/core';
 import {
   RepositoryIdentitySchema,
+  RepositoryLocatorSchema,
+  type RepositoryLocator,
   type RepositoryIdentity,
 } from '@agentboard/contracts';
 import { gitHubHeaders } from './client.js';
@@ -8,18 +10,8 @@ import { gitHubHeaders } from './client.js';
 const GITHUB_WEB_ORIGIN = 'https://github.com';
 const GITHUB_API_ORIGIN = 'https://api.github.com';
 
-export interface GitHubRepositoryIdentityRequest {
-  owner: string;
-  name: string;
-  repositoryId?: string;
-  provider?: 'github';
-  fullName?: string;
-  webUrl?: string;
-  defaultBranch?: string;
-}
-
 export interface ReadGitHubRepositoryIdentityInput {
-  identity: GitHubRepositoryIdentityRequest;
+  locator: RepositoryLocator;
   credentials: Record<string, unknown> | null | undefined;
 }
 
@@ -52,7 +44,7 @@ export class GitHubRepositoryError extends Error {
 export async function readGitHubRepositoryIdentity(
   input: ReadGitHubRepositoryIdentityInput,
 ): Promise<RepositoryIdentity> {
-  const requested = parseRequestedIdentity(input.identity);
+  const requested = parseRequestedLocator(input.locator);
   const { apiBaseUrl, token } = parseCredentials(input.credentials);
   const url = `${apiBaseUrl}/repos/${encodeURIComponent(requested.owner)}/${encodeURIComponent(requested.name)}`;
 
@@ -90,6 +82,12 @@ export async function readGitHubRepositoryIdentity(
 interface ParsedCredentials {
   apiBaseUrl: string;
   token?: string;
+}
+
+interface ResolvedRepositoryLocator {
+  owner: string;
+  name: string;
+  fullName?: string;
 }
 
 function parseCredentials(
@@ -156,77 +154,14 @@ function normalizeGitHubApiBaseUrl(value: unknown): string {
   }
 }
 
-function parseRequestedIdentity(value: unknown): GitHubRepositoryIdentityRequest {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw invalidRequestedIdentity();
+function parseRequestedLocator(value: unknown): ResolvedRepositoryLocator {
+  const parsed = RepositoryLocatorSchema.safeParse(value);
+  if (!parsed.success) throw invalidRequestedIdentity();
+  if (parsed.data.owner && parsed.data.name) {
+    return { owner: parsed.data.owner, name: parsed.data.name, ...(parsed.data.fullName ? { fullName: parsed.data.fullName } : {}) };
   }
-  const record = value as Record<string, unknown>;
-  const allowedKeys = new Set([
-    'provider',
-    'repositoryId',
-    'owner',
-    'name',
-    'fullName',
-    'webUrl',
-    'defaultBranch',
-  ]);
-  if (Object.keys(record).some((key) => !allowedKeys.has(key))) {
-    throw invalidRequestedIdentity();
-  }
-  if (record['provider'] !== undefined && record['provider'] !== 'github') {
-    throw invalidRequestedIdentity();
-  }
-
-  const owner = repositorySegment(record['owner'], 'owner');
-  const name = repositorySegment(record['name'], 'name');
-  const repositoryId = optionalIdentityValue(record['repositoryId'], 'repositoryId');
-  const fullName = optionalIdentityValue(record['fullName'], 'fullName');
-  const defaultBranch = optionalIdentityValue(record['defaultBranch'], 'defaultBranch');
-  if (fullName !== undefined && !sameRepositoryText(fullName, `${owner}/${name}`)) {
-    throw invalidRequestedIdentity();
-  }
-
-  let webUrl: string | undefined;
-  if (record['webUrl'] !== undefined) {
-    webUrl = normalizeGitHubWebUrl(record['webUrl']);
-    if (!sameRepositoryText(webUrl, `${GITHUB_WEB_ORIGIN}/${owner}/${name}`)) {
-      throw invalidRequestedIdentity();
-    }
-  }
-
-  return {
-    owner,
-    name,
-    ...(repositoryId !== undefined ? { repositoryId } : {}),
-    ...(fullName !== undefined ? { fullName } : {}),
-    ...(webUrl !== undefined ? { webUrl } : {}),
-    ...(defaultBranch !== undefined ? { defaultBranch } : {}),
-  };
-}
-
-function repositorySegment(value: unknown, field: 'owner' | 'name'): string {
-  if (
-    typeof value !== 'string' ||
-    !value.trim() ||
-    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value.trim())
-  ) {
-    throw new ValidationError(
-      `github repository read received an invalid ${field}`,
-      [`github repository read received an invalid ${field}`],
-    );
-  }
-  return value.trim();
-}
-
-function optionalIdentityValue(value: unknown, field: string): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string' || !value.trim()) {
-    throw new ValidationError(
-      `github repository read received an invalid ${field}`,
-      [`github repository read received an invalid ${field}`],
-    );
-  }
-  return value.trim();
+  const [owner, name] = parsed.data.fullName!.split('/');
+  return { owner, name, fullName: parsed.data.fullName };
 }
 
 function canonicalRepository(payload: unknown): RepositoryIdentity {
@@ -268,15 +203,13 @@ function canonicalRepository(payload: unknown): RepositoryIdentity {
 }
 
 function assertRequestedIdentity(
-  requested: GitHubRepositoryIdentityRequest,
+  requested: ResolvedRepositoryLocator,
   actual: RepositoryIdentity,
 ): void {
   if (
     !sameRepositoryText(actual.owner, requested.owner) ||
     !sameRepositoryText(actual.name, requested.name) ||
-    (requested.repositoryId !== undefined && actual.repositoryId !== requested.repositoryId) ||
-    (requested.fullName !== undefined && !sameRepositoryText(actual.fullName, requested.fullName)) ||
-    (requested.webUrl !== undefined && !sameRepositoryText(actual.webUrl ?? '', requested.webUrl))
+    (requested.fullName !== undefined && !sameRepositoryText(actual.fullName, requested.fullName))
   ) {
     throw new ValidationError(
       'github repository read returned a repository identity mismatch',

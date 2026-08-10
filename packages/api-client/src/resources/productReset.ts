@@ -79,6 +79,8 @@ export class CollaborativeEditResource {
     projectId: string,
     input: CreateCollaborativeEditSessionInput,
   ): Promise<CollaborativeEditSessionPublic> {
+    // Create accepts a human Jira locator; the server resolves and persists the
+    // provider's canonical issue identity before returning this response.
     const parsed = CreateCollaborativeEditSessionInputSchema.parse(input);
     const { status, body } = await this.api.request<unknown>(
       'POST',
@@ -264,6 +266,8 @@ export class ProjectRepositoryResource {
   constructor(private readonly api: ApiRequester) {}
 
   async register(projectId: string, input: RepositoryMappingInput): Promise<RepositoryMapping> {
+    // Registration accepts owner/name or fullName only. GitHub-derived ids and
+    // branch metadata are returned by the provider and never trusted from UI.
     const parsed = RepositoryMappingInputSchema.parse(input);
     const { status, body } = await this.api.request<unknown>(
       'POST',

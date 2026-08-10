@@ -19,6 +19,7 @@ import type {
 } from '../../application/ports.js';
 import type {
   JiraIssueIdentity,
+  JiraIssueLocator,
   JiraIssueSnapshot,
   JiraRevision,
 } from '../../domain/types.js';
@@ -37,13 +38,13 @@ class FakeJira implements JiraIssueReader {
     private readonly snapshot: JiraIssueSnapshot,
   ) {}
 
-  async readIssue(input: { projectId: string; identity: JiraIssueIdentity }): Promise<{
+  async readIssue(input: { projectId: string; locator: JiraIssueLocator }): Promise<{
     integrationId: string;
     snapshot: JiraIssueSnapshot;
   }> {
     return {
       integrationId: this.integrationId,
-      snapshot: { ...this.snapshot, identity: input.identity },
+      snapshot: this.snapshot,
     };
   }
 }
@@ -105,6 +106,12 @@ describe.skipIf(shouldSkipIntegrationTests())('CollaborativeEdit PostgreSQL unit
       revision: initialRevision,
       fields: { summary: 'Original', description: null, labels: [], customFields: {} },
     };
+    const jiraLocator: JiraIssueLocator = {
+      provider: 'jira',
+      siteUrl: jiraIssue.siteUrl,
+      projectKey: jiraIssue.projectKey,
+      issueKey: jiraIssue.issueKey,
+    };
     const ports: CollaborativeEditPorts = {
       unitOfWork: createPostgresCollaborativeEditUnitOfWork(pool),
       jira: new FakeJira(integrationId, jiraSnapshot),
@@ -116,7 +123,7 @@ describe.skipIf(shouldSkipIntegrationTests())('CollaborativeEdit PostgreSQL unit
     const started = await startCollaborativeEdit(ports, {
       projectId,
       createdBy: 'integration-test',
-      jiraIssue,
+      jiraIssue: jiraLocator,
       stage: 'business_refinement',
       idempotencyKey: `start-${randomUUID()}`,
     });

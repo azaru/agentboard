@@ -33,6 +33,7 @@ export {
   type ApplyJiraIssuePatchInput,
   type ApplyJiraIssuePatchResult,
   type JiraCredentials,
+  type JiraIssueLocator,
   type JiraProviderAction,
   type JiraWorkspaceLinkResult,
   type ReadJiraIssueSnapshotInput,

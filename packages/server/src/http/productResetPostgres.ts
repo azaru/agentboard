@@ -10,6 +10,7 @@ import {
   type ConversationTurn as ContractConversationTurn,
   type RepositoryMapping,
   type RepositoryMappingInput,
+  type RepositoryIdentity,
   type RunnerCapability,
   type RunnerPairingExchangeInput,
   type RunnerRegistration,
@@ -182,14 +183,15 @@ function repositoryDto(row: Awaited<ReturnType<typeof listProjectRepositories>>[
 
 export async function upsertRepository(
   db: Queryable,
-  input: { projectId: string; integrationId: string; input: RepositoryMappingInput },
+  input: { projectId: string; integrationId: string; input: RepositoryMappingInput; canonicalRepository: RepositoryIdentity },
 ): Promise<RepositoryMapping> {
+  const repository = input.canonicalRepository;
   const row = await upsertProjectRepository(db as Db, {
     projectId: input.projectId, integrationId: input.integrationId,
-    externalId: input.input.repository.repositoryId, owner: input.input.repository.owner,
-    name: input.input.repository.name, fullName: input.input.repository.fullName,
-    webUrl: input.input.repository.webUrl ?? null, mappingKey: input.input.mappingKey,
-    defaultBranch: input.input.repository.defaultBranch ?? null, enabled: input.input.enabled,
+    externalId: repository.repositoryId, owner: repository.owner,
+    name: repository.name, fullName: repository.fullName,
+    webUrl: repository.webUrl ?? null, mappingKey: input.input.mappingKey,
+    defaultBranch: repository.defaultBranch ?? null, enabled: input.input.enabled,
   });
   return repositoryDto(row);
 }

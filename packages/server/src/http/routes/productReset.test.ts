@@ -78,7 +78,6 @@ describe('product-reset HTTP routes', () => {
           provider: 'jira',
           siteUrl: 'https://jira.example.test',
           projectKey: 'OPS',
-          issueId: '100',
           issueKey: 'OPS-1',
         },
         idempotencyKey: 'create-1',
@@ -200,7 +199,6 @@ describe('product-reset HTTP routes', () => {
           provider: 'jira',
           siteUrl: 'https://jira.example.test',
           projectKey: 'OPS',
-          issueId: '100',
           issueKey: 'OPS-1',
         },
         idempotencyKey: 'create-2',
@@ -273,10 +271,8 @@ describe('product-reset HTTP routes', () => {
       payload: {
         repository: {
           provider: 'github',
-          repositoryId: 'repo-1',
           owner: 'acme',
           name: 'app',
-          fullName: 'acme/app',
         },
         mappingKey: 'default',
       },

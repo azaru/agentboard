@@ -17,6 +17,13 @@ const identity = {
   issueId: '1001',
 };
 
+const locator = {
+  provider: 'jira' as const,
+  siteUrl: identity.siteUrl,
+  projectKey: identity.projectKey,
+  issueKey: identity.issueKey,
+};
+
 const credentials = {
   baseUrl: 'https://acme.atlassian.net/jira/',
   email: 'agent@example.test',
@@ -42,8 +49,8 @@ describe('Jira product-reset capability', () => {
       .mockResolvedValueOnce(jsonResponse(200, jiraIssueBody()))
       .mockResolvedValueOnce(jsonResponse(200, jiraIssueBody()));
 
-    const first = await readJiraIssueSnapshot({ identity, credentials });
-    const second = await readJiraIssueSnapshot({ identity, credentials });
+    const first = await readJiraIssueSnapshot({ locator, credentials });
+    const second = await readJiraIssueSnapshot({ locator, credentials });
 
     expect(first.fields.description).toEqual(description);
     expect(first.fields.labels).toEqual(['payments', 'mvp']);
@@ -51,6 +58,7 @@ describe('Jira product-reset capability', () => {
       customfield_10001: { risk: 'low', owners: ['payments'] },
       customfield_10002: true,
     });
+    expect(first.identity).toEqual(identity);
     expect(first.revision.revision).toBe('2026-08-10T10:00:00.000+0000');
     expect(first.revision.updatedAt).toBe('2026-08-10T10:00:00.000Z');
     expect(first.revision.hash).toBe(second.revision.hash);
@@ -69,7 +77,7 @@ describe('Jira product-reset capability', () => {
 
   it('rejects site, project, issue-id, and issue-key mismatches before returning a snapshot', async () => {
     await expect(readJiraIssueSnapshot({
-      identity: { ...identity, siteUrl: 'https://other.atlassian.net' },
+      locator: { ...locator, siteUrl: 'https://other.atlassian.net' },
       credentials,
     })).rejects.toMatchObject({
       name: 'ValidationError',
@@ -84,11 +92,11 @@ describe('Jira product-reset capability', () => {
         fields: { ...jiraIssueBody().fields, project: { key: 'OTHER' } },
       }));
 
-    await expect(readJiraIssueSnapshot({ identity, credentials })).rejects.toMatchObject({
+    await expect(readJiraIssueSnapshot({ locator: { ...locator, issueId: identity.issueId }, credentials })).rejects.toMatchObject({
       name: 'ValidationError',
       message: expect.stringContaining('identity mismatch'),
     });
-    await expect(readJiraIssueSnapshot({ identity, credentials })).rejects.toMatchObject({
+    await expect(readJiraIssueSnapshot({ locator, credentials })).rejects.toMatchObject({
       name: 'ValidationError',
       message: expect.stringContaining('identity mismatch'),
     });
@@ -218,7 +226,7 @@ describe('Jira product-reset capability', () => {
   it('uses action-specific provider errors without leaking response bodies', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(jsonResponse(503, { secret: 'do-not-leak' }));
-    await expect(readJiraIssueSnapshot({ identity, credentials })).rejects.toMatchObject({
+    await expect(readJiraIssueSnapshot({ locator, credentials })).rejects.toMatchObject({
       name: 'JiraProviderError',
       action: 'read',
       status: 503,
@@ -261,7 +269,7 @@ describe('Jira product-reset capability', () => {
   it('classifies rate limits, client errors, and network failures safely', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(jsonResponse(429, { secret: 'do-not-leak' }));
-    await expect(readJiraIssueSnapshot({ identity, credentials })).rejects.toEqual(
+    await expect(readJiraIssueSnapshot({ locator, credentials })).rejects.toEqual(
       expect.objectContaining({
         name: 'JiraProviderError',
         action: 'read',
@@ -271,7 +279,7 @@ describe('Jira product-reset capability', () => {
     );
 
     fetchMock.mockReset().mockResolvedValueOnce(jsonResponse(400, { secret: 'do-not-leak' }));
-    await expect(readJiraIssueSnapshot({ identity, credentials })).rejects.toEqual(
+    await expect(readJiraIssueSnapshot({ locator, credentials })).rejects.toEqual(
       expect.objectContaining({
         name: 'JiraProviderError',
         action: 'read',
@@ -281,7 +289,7 @@ describe('Jira product-reset capability', () => {
     );
 
     fetchMock.mockReset().mockRejectedValueOnce(new Error('network secret'));
-    const networkError = await readJiraIssueSnapshot({ identity, credentials }).catch((error: unknown) => error);
+    const networkError = await readJiraIssueSnapshot({ locator, credentials }).catch((error: unknown) => error);
     expect(networkError).toBeInstanceOf(JiraProviderError);
     expect(networkError).toMatchObject({
       name: 'JiraProviderError',
@@ -295,7 +303,7 @@ describe('Jira product-reset capability', () => {
 
 async function snapshotWithoutFetch(payload: ReturnType<typeof jiraIssueBody>) {
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse(200, payload));
-  const snapshot = await readJiraIssueSnapshot({ identity, credentials });
+  const snapshot = await readJiraIssueSnapshot({ locator, credentials });
   fetchMock.mockRestore();
   return snapshot;
 }

@@ -6,6 +6,7 @@ import type {
   AgentJobStatus as ContractAgentJobStatus,
   EvidenceReference,
   JiraIssueIdentity as ContractJiraIssueIdentity,
+  JiraIssueLocator as ContractJiraIssueLocator,
   JiraIssuePatch as ContractJiraIssuePatch,
   JiraIssueRevision as ContractJiraIssueRevision,
   JiraIssueSnapshot as ContractJiraIssueSnapshot,
@@ -29,6 +30,7 @@ export type AgentJobStatus = ContractAgentJobStatus;
 
 /** Provider identity is deliberately independent from AgentBoard project membership. */
 export type JiraIssueIdentity = ContractJiraIssueIdentity;
+export type JiraIssueLocator = ContractJiraIssueLocator;
 export type JiraRevision = ContractJiraIssueRevision;
 export type JiraIssuePatch = ContractJiraIssuePatch;
 export type JiraIssueSnapshot = ContractJiraIssueSnapshot;
