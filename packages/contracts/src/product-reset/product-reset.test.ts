@@ -15,7 +15,10 @@ import {
   CreateCollaborativeEditSessionInputSchema,
   CreateExecutionSessionInputSchema,
   ExecutionCompletedResultSchema,
+  JiraCustomFieldsSchema,
+  JiraIssueFieldsSchema,
   JiraIssuePatchSchema,
+  JiraIssueSnapshotSchema,
   RepositoryEvidenceReferenceSchema,
   RepositoryMappingInputSchema,
   RunnerPairingCreateInputSchema,
@@ -115,10 +118,36 @@ describe('product-reset contracts', () => {
   it('rejects Jira patch no-ops and fields outside the edit allow-list', () => {
     expect(JiraIssuePatchSchema.safeParse({ summary: 'Updated summary' }).success).toBe(true);
     expect(JiraIssuePatchSchema.safeParse({ description: adfDescription }).success).toBe(true);
-    expect(JiraIssuePatchSchema.safeParse({ customFields: { priority: 'High' } }).success).toBe(true);
+    expect(JiraIssuePatchSchema.safeParse({ customFields: { customfield_10001: 'High' } }).success).toBe(true);
     expect(JiraIssuePatchSchema.safeParse({}).success).toBe(false);
     expect(JiraIssuePatchSchema.safeParse({ summary: 'Updated', status: 'Done' }).success).toBe(false);
     expect(JiraIssuePatchSchema.safeParse({ summary: 'Updated', description: { type: 'doc' } }).success).toBe(false);
+  });
+
+  it('restricts Jira custom fields to numeric customfield ids in snapshots and patches', () => {
+    expect(JiraCustomFieldsSchema.safeParse({
+      customfield_10001: 'High',
+      customfield_20002: { enabled: true },
+    }).success).toBe(true);
+
+    for (const key of ['summary', 'description', 'arbitrary', 'customfield_name']) {
+      expect(JiraCustomFieldsSchema.safeParse({ [key]: 'unexpected' }).success).toBe(false);
+      expect(JiraIssueFieldsSchema.safeParse({
+        ...jiraSnapshot.fields,
+        customFields: { [key]: 'unexpected' },
+      }).success).toBe(false);
+      expect(JiraIssueSnapshotSchema.safeParse({
+        ...jiraSnapshot,
+        fields: {
+          ...jiraSnapshot.fields,
+          customFields: { [key]: 'unexpected' },
+        },
+      }).success).toBe(false);
+      expect(JiraIssuePatchSchema.safeParse({
+        summary: 'Updated summary',
+        customFields: { [key]: 'unexpected' },
+      }).success).toBe(false);
+    }
   });
 
   it('requires idempotency for durable human mutations and strict approval concurrency', () => {

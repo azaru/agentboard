@@ -14,6 +14,13 @@ const JiraIssueKeySchema = NonEmptyStringSchema
   .max(100)
   .regex(/^[A-Za-z][A-Za-z0-9_-]*-[0-9]+$/);
 const JiraLabelSchema = NonEmptyStringSchema.max(255);
+const JiraCustomFieldKeySchema = z.string().regex(/^customfield_[0-9]+$/);
+
+/** Jira custom-field ids are the only keys allowed across the custom-fields boundary. */
+export const JiraCustomFieldsSchema = z.record(
+  JiraCustomFieldKeySchema,
+  JsonValueSchema,
+);
 
 export const JiraAdfMarkSchema = z.object({
   type: NonEmptyStringSchema,
@@ -73,7 +80,7 @@ export const JiraIssueFieldsSchema = z.object({
   summary: NonEmptyStringSchema,
   description: JiraAdfDocumentSchema.nullable(),
   labels: z.array(JiraLabelSchema).max(100),
-  customFields: JsonObjectSchema,
+  customFields: JiraCustomFieldsSchema,
 }).strict();
 
 /** A read-through Jira view. It is not an approved artifact copy. */
@@ -91,7 +98,7 @@ export const JiraIssuePatchSchema = z.object({
   summary: NonEmptyStringSchema.max(255).optional(),
   description: JiraAdfDocumentSchema.nullable().optional(),
   labels: z.array(JiraLabelSchema).max(100).optional(),
-  customFields: JsonObjectSchema.optional(),
+  customFields: JiraCustomFieldsSchema.optional(),
 }).strict().superRefine((patch, context) => {
   if (Object.keys(patch).length === 0) {
     context.addIssue({
@@ -108,3 +115,4 @@ export type JiraIssueRevision = z.infer<typeof JiraIssueRevisionSchema>;
 export type JiraIssueFields = z.infer<typeof JiraIssueFieldsSchema>;
 export type JiraIssueSnapshot = z.infer<typeof JiraIssueSnapshotSchema>;
 export type JiraIssuePatch = z.infer<typeof JiraIssuePatchSchema>;
+export type JiraCustomFields = z.infer<typeof JiraCustomFieldsSchema>;
