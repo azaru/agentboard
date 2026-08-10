@@ -282,7 +282,7 @@ describe('product-reset HTTP routes', () => {
       url: '/v1/projects/project-a/execution-sessions',
       payload: {
         stage: 'implementation',
-        jiraIssue: jiraIssue(),
+        jiraIssue: jiraLocator(),
         idempotencyKey: 'execution-1',
       },
     });
@@ -300,6 +300,9 @@ describe('product-reset HTTP routes', () => {
     expect(() => RepositoryMappingSchema.parse(JSON.parse(repository.body))).not.toThrow();
     expect(execution.statusCode).toBe(201);
     expect(() => ExecutionSessionSchema.parse(JSON.parse(execution.body))).not.toThrow();
+    expect(service.createExecutionSession).toHaveBeenCalledWith(expect.objectContaining({
+      input: expect.objectContaining({ jiraIssue: jiraLocator() }),
+    }));
     expect(pairing.statusCode).toBe(201);
     expect(() => RunnerPairingCreatedSchema.parse(JSON.parse(pairing.body))).not.toThrow();
     await app.close();
@@ -356,6 +359,15 @@ function jiraIssue() {
     siteUrl: 'https://jira.example.test',
     projectKey: 'OPS',
     issueId: '100',
+    issueKey: 'OPS-1',
+  };
+}
+
+function jiraLocator() {
+  return {
+    provider: 'jira' as const,
+    siteUrl: 'https://jira.example.test',
+    projectKey: 'OPS',
     issueKey: 'OPS-1',
   };
 }

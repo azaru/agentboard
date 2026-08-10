@@ -115,13 +115,13 @@ describe('product-reset contracts', () => {
 
     expect(CreateExecutionSessionInputSchema.safeParse({
       stage: 'implementation',
-      jiraIssue,
+      jiraIssue: jiraLocator,
       idempotencyKey: 'execution-create-1',
     }).success).toBe(true);
     expect(CreateExecutionSessionInputSchema.safeParse({
       projectId: 'project-1',
       stage: 'implementation',
-      jiraIssue,
+      jiraIssue: jiraLocator,
       idempotencyKey: 'execution-create-1',
     }).success).toBe(false);
   });

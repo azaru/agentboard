@@ -64,8 +64,8 @@ export async function runProductResetOnce(
     throw new Error('claimed agent job lease owner does not match configured runner');
   }
 
-  if (claim.job.payload.primitive !== 'collaborative_edit') {
-    return await failClaim(api, config, claim, 'unsupported agent job primitive', false);
+  if (!supportsClaimedJob(config, claim)) {
+    return await failClaim(api, config, claim, 'runner capability does not support claimed job', false);
   }
 
   let repositories: VerifiedRepositoryMapping[];
@@ -197,8 +197,31 @@ async function executeClaim(
   if (resultContainsLocalPath(result, repositories)) {
     return await failClaim(api, config, claim, 'agent result contained a local repository path', false, lease);
   }
+  if (!resultMatchesClaim(claim, result)) {
+    return await failClaim(api, config, claim, 'agent result kind does not match claimed job primitive', false, lease);
+  }
   await api.completeAgentJob(config.projectId, claim.job.id, { lease, result });
   return { status: 'completed', jobId: claim.job.id, result };
+}
+
+function supportsClaimedJob(
+  config: ProductResetRunnerConfig,
+  claim: AgentJobClaimResponse,
+): boolean {
+  const payload = claim.job.payload;
+  if (payload.primitive === 'execution') {
+    return config.capabilities.some(capability =>
+      capability.kind === 'execution' && capability.stages.includes(payload.stage));
+  }
+  return config.capabilities.some(capability =>
+    capability.kind === 'collaborative_edit' && capability.stages.includes(payload.stage));
+}
+
+function resultMatchesClaim(claim: AgentJobClaimResponse, result: AgentJobResult): boolean {
+  if (claim.job.payload.primitive === 'execution') {
+    return result.kind === 'execution_completed' || result.kind === 'execution_failed';
+  }
+  return result.kind === 'question' || result.kind === 'proposal';
 }
 
 function parseAgentResult(stdout: string): AgentJobResult {

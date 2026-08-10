@@ -519,7 +519,7 @@ export function createProductResetApplicationService(deps: ProductResetServiceDe
     },
     async createExecutionSession(input) {
       await assertProject(input.projectId);
-      const read = await jira.readIssue({ projectId: input.projectId, locator: locatorFromIdentity(input.input.jiraIssue) });
+      const read = await jira.readIssue({ projectId: input.projectId, locator: input.input.jiraIssue });
       const created = await repository.createExecution({ projectId: input.projectId, integrationId: read.integrationId, snapshot: read.snapshot, createdBy: input.actor.id, idempotencyKey: input.input.idempotencyKey });
       const row = await repository.getExecution(input.projectId, created.session.id);
       if (!row) safeError('not_found', 'Execution session could not be reloaded');

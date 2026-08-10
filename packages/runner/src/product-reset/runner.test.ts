@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentJobClaimResponse } from '@agentboard/contracts';
 
 const spawnArgvMock = vi.hoisted(() => vi.fn());
@@ -37,6 +37,10 @@ const result = {
 };
 
 describe('product-reset runner claim loop', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   it('handles a multi-repo claim and keeps local paths out of API mutations', async () => {
     const api = fakeApi(claim({
       repositories: [
@@ -159,6 +163,56 @@ describe('product-reset runner claim loop', () => {
     expect(api.completeAgentJob).not.toHaveBeenCalled();
     expect(JSON.stringify(api.failAgentJob.mock.calls[0]?.[2])).not.toContain('/customer/repos/payments');
   });
+
+  it('executes implementation jobs only with the declared execution capability', async () => {
+    const api = fakeApi(executionClaim({ repositories: [repositoryMapping('payments', 'payments')] }));
+    const executionConfig = {
+      ...config,
+      capabilities: [{ kind: 'execution' as const, stages: ['implementation' as const] }],
+    };
+    const executionResult = { kind: 'execution_completed' as const, deliveries: [] };
+    verifyRepositoryMappingsMock.mockResolvedValue(undefined);
+    spawnArgvMock.mockResolvedValue(commandResult(JSON.stringify(executionResult)));
+
+    const outcome = await runProductResetOnce(api, executionConfig);
+
+    expect(outcome).toMatchObject({ status: 'completed', jobId: 'job-1', result: executionResult });
+    expect(api.completeAgentJob).toHaveBeenCalledWith('project-1', 'job-1', expect.objectContaining({ result: executionResult }));
+    expect(api.failAgentJob).not.toHaveBeenCalled();
+  });
+
+  it('does not start an execution job when the local config lacks implementation capability', async () => {
+    const api = fakeApi(executionClaim({ repositories: [repositoryMapping('payments', 'payments')] }));
+
+    const outcome = await runProductResetOnce(api, config);
+
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      retryable: false,
+      reason: 'runner capability does not support claimed job',
+    });
+    expect(spawnArgvMock).not.toHaveBeenCalled();
+    expect(api.failAgentJob).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects collaborative results from an execution job before completion', async () => {
+    const api = fakeApi(executionClaim({ repositories: [repositoryMapping('payments', 'payments')] }));
+    const executionConfig = {
+      ...config,
+      capabilities: [{ kind: 'execution' as const, stages: ['implementation' as const] }],
+    };
+    verifyRepositoryMappingsMock.mockResolvedValue(undefined);
+    spawnArgvMock.mockResolvedValue(commandResult(JSON.stringify(result)));
+
+    const outcome = await runProductResetOnce(api, executionConfig);
+
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      retryable: false,
+      reason: 'agent result kind does not match claimed job primitive',
+    });
+    expect(api.completeAgentJob).not.toHaveBeenCalled();
+  });
 });
 
 function fakeApi(currentClaim: AgentJobClaimResponse) {
@@ -194,6 +248,17 @@ function claim(input: { repositories: unknown[] }): AgentJobClaimResponse {
       repositories: input.repositories as AgentJobClaimResponse['context']['repositories'],
       confluenceInputs: [],
       evidence: [],
+    },
+  };
+}
+
+function executionClaim(input: { repositories: unknown[] }): AgentJobClaimResponse {
+  const current = claim(input);
+  return {
+    ...current,
+    job: {
+      ...current.job,
+      payload: { primitive: 'execution', sessionId: 'execution-1', stage: 'implementation' },
     },
   };
 }

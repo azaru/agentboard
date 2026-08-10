@@ -324,7 +324,7 @@ export async function completeExecutionJob(
     if (!completed) return null;
     const subject = completed.payload.primitive === 'execution' ? completed.payload.sessionId : null;
     if (!subject) throw new ProductResetError('conflict', 'Execution job subject is invalid');
-    const target = input.result.kind === 'execution_failed' ? 'failed' : 'verifying';
+    const target = input.result.kind === 'execution_failed' ? 'failed' : 'completed';
     const transitioned = await transitionExecutionSession(db as Db, {
       projectId: input.projectId, sessionId: subject, toStatus: target, expectedStatus: 'running',
     });

@@ -227,7 +227,7 @@ describe('product-reset API client resources', () => {
 
     await client.createExecutionSession('project-1', {
       stage: 'implementation',
-      jiraIssue,
+      jiraIssue: jiraLocator,
       idempotencyKey: 'execution-create-1',
     });
     await client.listExecutionSessions('project-1');
@@ -240,7 +240,7 @@ describe('product-reset API client resources', () => {
     ]);
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
       stage: 'implementation',
-      jiraIssue,
+      jiraIssue: jiraLocator,
       idempotencyKey: 'execution-create-1',
     });
 
@@ -249,7 +249,7 @@ describe('product-reset API client resources', () => {
     );
     await expect(client.createExecutionSession('project-1', {
       stage: 'implementation',
-      jiraIssue,
+      jiraIssue: jiraLocator,
       idempotencyKey: 'execution-create-2',
     })).rejects.toMatchObject({
       issues: expect.arrayContaining([expect.objectContaining({ path: [] })]),

@@ -16,6 +16,12 @@ import {
 } from './collaborativeEditSessions.js';
 import { createExecutionSession } from './executionSessions.js';
 import {
+  claimExecutionJob,
+  completeExecutionJob,
+  createExecution,
+  getExecution,
+} from './productResetPersistence.js';
+import {
   claimAgentJobs,
   enqueueAgentJob,
   heartbeatAgentJob,
@@ -900,5 +906,70 @@ describe.skipIf(shouldSkipIntegrationTests())('product-reset PostgreSQL persiste
       name: 'Duplicate API-key runner',
       capabilities: [{ kind: 'execution', stages: ['implementation'] }],
     })).rejects.toMatchObject({ code: '23505' });
+  });
+
+  it('walks an execution from queued through capability claim to completed or failed terminal state', async () => {
+    const executionSnapshot = {
+      identity: {
+        provider: 'jira' as const,
+        siteUrl: 'https://acme.atlassian.net',
+        projectKey: 'APP',
+        issueKey: `APP-${Date.now()}`,
+        issueId: `execution-issue-${Date.now()}`,
+      },
+      revision: { revision: '1', hash: `sha256:execution-${Date.now()}` },
+      fields: { summary: 'Implement payments', description: null, labels: [], customFields: {} },
+    };
+    const created = await createExecution(pool, {
+      projectId,
+      integrationId,
+      snapshot: executionSnapshot,
+      createdBy: 'integration-test',
+      idempotencyKey: `execution-walking-skeleton-${Date.now()}`,
+    });
+
+    expect((await getExecution(pool, projectId, created.session.id))?.status).toBe('queued');
+    const claim = await claimExecutionJob(pool, {
+      projectId,
+      ownerId: `execution-runner-${Date.now()}`,
+      leaseSeconds: 60,
+    });
+    expect(claim?.job.id).toBe(created.job.id);
+    expect(claim?.job.payload).toEqual({
+      primitive: 'execution',
+      sessionId: created.session.id,
+      stage: 'implementation',
+    });
+    expect((await getExecution(pool, projectId, created.session.id))?.status).toBe('running');
+
+    const completed = await completeExecutionJob(pool, {
+      projectId,
+      jobId: created.job.id,
+      lease: claim!.lease,
+      result: { kind: 'execution_completed', deliveries: [] },
+    });
+    expect(completed?.status).toBe('succeeded');
+    expect((await getExecution(pool, projectId, created.session.id))?.status).toBe('completed');
+
+    const failedCreated = await createExecution(pool, {
+      projectId,
+      integrationId,
+      snapshot: executionSnapshot,
+      createdBy: 'integration-test',
+      idempotencyKey: `execution-failed-${Date.now()}`,
+    });
+    const failedClaim = await claimExecutionJob(pool, {
+      projectId,
+      ownerId: `execution-failed-runner-${Date.now()}`,
+      leaseSeconds: 60,
+    });
+    expect(failedClaim?.job.id).toBe(failedCreated.job.id);
+    await expect(completeExecutionJob(pool, {
+      projectId,
+      jobId: failedCreated.job.id,
+      lease: failedClaim!.lease,
+      result: { kind: 'execution_failed', error: 'agent failed', retryable: true },
+    })).resolves.toMatchObject({ status: 'succeeded' });
+    expect((await getExecution(pool, projectId, failedCreated.session.id))?.status).toBe('failed');
   });
 });

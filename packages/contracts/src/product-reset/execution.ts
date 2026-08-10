@@ -5,6 +5,7 @@ import {
 } from './common.js';
 import {
   JiraIssueIdentitySchema,
+  JiraIssueLocatorSchema,
   JiraIssueRevisionSchema,
 } from './jira.js';
 import {
@@ -36,7 +37,7 @@ export const ExecutionSessionSchema = z.object({
 
 export const CreateExecutionSessionInputSchema = z.object({
   stage: ExecutionStageKindSchema,
-  jiraIssue: JiraIssueIdentitySchema,
+  jiraIssue: JiraIssueLocatorSchema,
   idempotencyKey: NonEmptyStringSchema.max(255),
 }).strict();
 
