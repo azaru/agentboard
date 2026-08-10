@@ -63,6 +63,24 @@ export const ROUTE_PERMISSIONS = {
   'projects:agent-profiles:list': ['admin', 'worker', 'adapter'],
   'projects:agent-profiles:create': ['admin'],
   'projects:agent-profiles:update': ['admin'],
+  'projects:collaborative-edit:create': ['admin', 'adapter'],
+  'projects:collaborative-edit:list': ['admin'],
+  'projects:collaborative-edit:get': ['admin'],
+  'projects:collaborative-edit:workspace': ['admin'],
+  'projects:collaborative-edit:answer': ['admin'],
+  'projects:collaborative-edit:approve': ['admin'],
+  'projects:runner-pairings:create': ['admin'],
+  'projects:runners:list': ['admin'],
+  'projects:runners:heartbeat': ['worker'],
+  'projects:repositories:create': ['admin'],
+  'projects:repositories:list': ['admin'],
+  'projects:agent-jobs:claim': ['worker'],
+  'projects:agent-jobs:heartbeat': ['worker'],
+  'projects:agent-jobs:complete': ['worker'],
+  'projects:agent-jobs:fail': ['worker'],
+  'projects:execution:create': ['admin'],
+  'projects:execution:list': ['admin'],
+  'projects:execution:get': ['admin'],
   'runs:list': ['admin', 'worker', 'adapter'],
   'runs:get': ['admin', 'worker', 'adapter'],
   'runs:work-item': ['admin', 'worker'],
@@ -129,6 +147,19 @@ export function createAuthHelpers(pool: Pool) {
     return false;
   };
 
+  // Product-reset endpoints never allow a non-admin token with a null project
+  // scope to fan out across projects. Keep this stricter policy separate from
+  // the legacy route helper until those routes are migrated.
+  const requireProductResetProjectAccess = (
+    identity: AuthInfo,
+    projectId: string,
+    reply: FastifyReply,
+  ): boolean => {
+    if (identity.role === 'admin' || identity.projectId === projectId) return true;
+    err(reply, 403, 'forbidden', 'Token is not scoped to this project');
+    return false;
+  };
+
   const requireRunAccess = async (
     identity: AuthInfo,
     runId: string,
@@ -154,6 +185,7 @@ export function createAuthHelpers(pool: Pool) {
     hasCapabilityAccess,
     hasProjectAccess,
     requireProjectAccess,
+    requireProductResetProjectAccess,
     requireRunAccess,
   };
 }
