@@ -5,21 +5,9 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    "./verify": {
-      "types": "./dist/verify.d.ts",
-      "default": "./dist/verify.js"
-    },
-    "./executor": {
-      "types": "./dist/executor.d.ts",
-      "default": "./dist/executor.js"
-    },
-    "./config": {
-      "types": "./dist/config.d.ts",
-      "default": "./dist/config.js"
-    },
-    "./attestation": {
-      "types": "./dist/attestation.d.ts",
-      "default": "./dist/attestation.js"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     },
     "./product-reset": {
       "types": "./dist/product-reset/index.d.ts",
@@ -27,13 +15,11 @@
     }
   },
   "bin": {
-    "agentboard-runner": "./bin/agentboard-runner.js",
     "agentboard-product-reset-runner": "./bin/agentboard-product-reset-runner.js"
   },
   "dependencies": {
     "@agentboard/api-client": "workspace:*",
     "@agentboard/contracts": "workspace:*",
-    "@agentboard/core": "workspace:*",
     "yaml": "^2.6.0"
   }
 }

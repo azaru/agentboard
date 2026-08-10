@@ -6,7 +6,6 @@
     { "path": "packages/adapter-kit" },
     { "path": "packages/api-client" },
     { "path": "packages/server" },
-    { "path": "packages/cli" },
     { "path": "packages/runner" },
     { "path": "packages/adapter-jira" },
     { "path": "packages/adapter-github-prs" },
