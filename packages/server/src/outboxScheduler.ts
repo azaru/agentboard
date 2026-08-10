@@ -7,6 +7,7 @@ export interface OutboxScheduler {
 
 export function startOutboxScheduler(
   effects: Pick<ApplicationEffects,
+    | 'processDueProductResetOutboxJobs'
     | 'processDueCommentMirrorJobs'
     | 'processDuePublishJobs'
     | 'processDueClarificationSlaBreaches'
@@ -28,6 +29,7 @@ export function startOutboxScheduler(
     if (running) return;
     running = true;
     try {
+      await effects.processDueProductResetOutboxJobs();
       await effects.processDuePublishJobs();
       await effects.processDueSemanticMemoryJobs();
       await effects.processDueClarificationSlaBreaches();

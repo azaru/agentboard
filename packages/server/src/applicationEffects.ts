@@ -26,8 +26,10 @@ import {
   getAdapter,
 } from './adapters/registry.js';
 import { commentMirrorPlanners } from './adapters/commentMirrorPlanners.js';
+import { processDueProductResetOutboxJobs } from './productResetOutbox.js';
 
 export interface ApplicationEffects {
+  processDueProductResetOutboxJobs: () => Promise<void>;
   processDueWorkItemTransitionJobs: () => Promise<void>;
   processDuePublishJobs: () => Promise<void>;
   processDueClarificationSlaBreaches: () => Promise<void>;
@@ -341,7 +343,12 @@ export function createApplicationEffects(pool: Pool): ApplicationEffects {
     });
   };
 
+  const processDueProductResetOutboxJobsEffect: ApplicationEffects['processDueProductResetOutboxJobs'] = async () => {
+    await processDueProductResetOutboxJobs(pool);
+  };
+
   return {
+    processDueProductResetOutboxJobs: processDueProductResetOutboxJobsEffect,
     processDueClarificationSlaBreaches,
     processDueCommentMirrorJobs,
     processDuePublishJobs,

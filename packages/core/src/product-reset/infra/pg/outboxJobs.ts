@@ -313,24 +313,25 @@ export async function markOutboxJobFailed(
     fenceToken: string;
     error: string;
     retryDelay?: string;
+    retryable?: boolean;
   },
 ): Promise<OutboxJob | null> {
   const updated = await db.query<OutboxJobRow>(
     `UPDATE outbox_jobs
-     SET status = CASE WHEN attempts >= max_attempts THEN 'dead_letter' ELSE 'failed' END,
+     SET status = CASE WHEN NOT $2::boolean OR attempts >= max_attempts THEN 'dead_letter' ELSE 'failed' END,
          last_error = $1,
-         available_at = CASE WHEN attempts >= max_attempts THEN available_at ELSE now() + $2::interval END,
-         dead_lettered_at = CASE WHEN attempts >= max_attempts THEN now() ELSE NULL END,
+         available_at = CASE WHEN NOT $2::boolean OR attempts >= max_attempts THEN available_at ELSE now() + $3::interval END,
+         dead_lettered_at = CASE WHEN NOT $2::boolean OR attempts >= max_attempts THEN now() ELSE NULL END,
          lease_owner = NULL,
          lease_expires_at = NULL,
          fence_token = NULL,
          completed_at = NULL,
          updated_at = now()
-     WHERE project_id = $3 AND id = $4
-       AND status = 'running' AND lease_owner = $5 AND fence_token = $6
+     WHERE project_id = $4 AND id = $5
+       AND status = 'running' AND lease_owner = $6 AND fence_token = $7
        AND lease_expires_at > now()
      RETURNING *`,
-    [input.error, input.retryDelay ?? '5 minutes', input.projectId, input.jobId, input.workerId, input.fenceToken],
+    [input.error, input.retryable ?? true, input.retryDelay ?? '5 minutes', input.projectId, input.jobId, input.workerId, input.fenceToken],
   );
   const row = oneOrNull(updated.rows);
   return row ? rowToOutboxJob(row) : null;

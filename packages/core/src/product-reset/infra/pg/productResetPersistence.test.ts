@@ -12,7 +12,7 @@ import {
   saveCollaborativeEditProposal,
 } from './collaborativeEditSessions.js';
 import { claimAgentJobs, markAgentJobSucceeded } from './agentJobs.js';
-import { claimOutboxJobs, markOutboxJobFailed, enqueueOutboxJob, retryOutboxJob, rowToOutboxJob } from './outboxJobs.js';
+import { claimOutboxJobs, markOutboxJobFailed, markOutboxJobSucceeded, enqueueOutboxJob, retryOutboxJob, rowToOutboxJob } from './outboxJobs.js';
 import { registerRunner } from './runnerRegistrations.js';
 import { upsertProjectRepository } from './projectRepositories.js';
 import { upsertJiraWorkItem } from './jiraWorkItems.js';
@@ -257,9 +257,46 @@ describe('product-reset PostgreSQL repositories', () => {
     });
     expect(query.mock.calls[0]?.[0]).toContain('ON CONFLICT (project_id, kind, idempotency_key)');
     expect(query.mock.calls[1]?.[0]).toContain('FOR UPDATE SKIP LOCKED');
-    expect(query.mock.calls[2]?.[0]).toContain("CASE WHEN attempts >= max_attempts THEN 'dead_letter' ELSE 'failed' END");
-    expect(query.mock.calls[2]?.[0]).toContain("status = 'running' AND lease_owner = $5 AND fence_token = $6");
+    expect(query.mock.calls[2]?.[0]).toContain("CASE WHEN NOT $2::boolean OR attempts >= max_attempts THEN 'dead_letter' ELSE 'failed' END");
+    expect(query.mock.calls[2]?.[0]).toContain("status = 'running' AND lease_owner = $6 AND fence_token = $7");
     expect(query.mock.calls[2]?.[0]).toContain('lease_expires_at > now()');
+  });
+
+  it('does not treat a stale outbox fence as a successful mutation', async () => {
+    const { db, query } = dbReturning([]);
+    expect(await markOutboxJobSucceeded(db, {
+      projectId: 'project-1',
+      jobId: 'outbox-1',
+      workerId: 'worker-1',
+      fenceToken: 'stale-fence',
+      result: { outcome: 'applied' },
+      resultJiraRevision: '2',
+      resultJiraHash: 'hash-2',
+    })).toBeNull();
+    expect(await markOutboxJobFailed(db, {
+      projectId: 'project-1',
+      jobId: 'outbox-1',
+      workerId: 'worker-1',
+      fenceToken: 'stale-fence',
+      error: 'provider unavailable',
+    })).toBeNull();
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
+  it('dead-letters non-retryable outbox failures without scheduling them again', async () => {
+    const { db, query } = dbReturning([outboxRow({ status: 'dead_letter' })]);
+    await markOutboxJobFailed(db, {
+      projectId: 'project-1',
+      jobId: 'outbox-1',
+      workerId: 'worker-1',
+      fenceToken: 'fence-1',
+      error: 'Jira revision conflict',
+      retryable: false,
+    });
+    expect(query.mock.calls[0]?.[0]).toContain("CASE WHEN NOT $2::boolean OR attempts >= max_attempts THEN 'dead_letter'");
+    expect(query.mock.calls[0]?.[1]).toEqual([
+      'Jira revision conflict', false, '5 minutes', 'project-1', 'outbox-1', 'worker-1', 'fence-1',
+    ]);
   });
 
   it('keeps runner capabilities and repository mappings project-scoped', async () => {
