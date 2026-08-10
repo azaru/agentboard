@@ -50,6 +50,7 @@ export function SetupScreen({ client, projectId }: { client: WebApiClient; proje
           client={client}
           projectId={projectId}
           runners={setup.data.runners}
+          repositories={setup.data.repositories}
           onDone={handleDone}
           onError={handleError}
         />

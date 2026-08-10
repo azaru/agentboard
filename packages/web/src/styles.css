@@ -206,6 +206,11 @@ code { color: #b4d8e5; font-size: .9em; }
 .pairing-code { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; border: 1px solid rgba(104, 212, 220, .36); border-radius: 9px; padding: 13px; background: rgba(41, 103, 116, .14); }
 .pairing-code > div { display: grid; gap: 7px; }
 .pairing-code code { color: var(--cyan); font-size: 19px; letter-spacing: .08em; }
+.runner-onboarding { display: grid; gap: 16px; margin-top: 14px; border-top: 1px solid var(--line); padding-top: 16px; }
+.runner-onboarding__intro, .runner-onboarding__step { display: grid; gap: 7px; }
+.runner-onboarding__intro strong { color: var(--ink); font-size: 14px; }
+.runner-onboarding__intro p, .runner-onboarding__step p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.runner-onboarding__step .json-preview { white-space: pre; }
 .details-form { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 14px; }
 .details-form summary { cursor: pointer; color: var(--cyan); font-size: 12px; font-weight: 700; }
 .details-form[open] summary { margin-bottom: 17px; }
