@@ -33,6 +33,16 @@ import {
   markdownToConfluenceStorage,
 } from './renderers.js';
 
+export {
+  ConfluenceReadError,
+  readConfluencePage,
+  readConfluencePages,
+  type ConfluenceReadErrorKind,
+  type ReadConfluencePageInput,
+  type ReadConfluencePageSelection,
+  type ReadConfluencePagesInput,
+} from './productReset.js';
+
 type DocumentationPublishJob = Parameters<NonNullable<DocumentationCapability['publishJob']>>[0]['job'];
 
 interface ConfluenceConfig {
