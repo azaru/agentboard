@@ -28,7 +28,7 @@ describe.skipIf(shouldSkipIntegrationTests())('server integration', () => {
     process.env['AGENTBOARD_CREDENTIALS_KEY'] = '0123456789abcdef0123456789abcdef';
     pool = createPool(DB_URL);
     await migrate(DB_URL);
-    app = await buildServer({ pool });
+    app = await buildServer({ pool, workspaceBaseUrl: 'https://agentboard.example.test' });
     await app.ready();
 
     // Clean slate for api_keys used in tests

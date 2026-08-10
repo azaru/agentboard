@@ -5,16 +5,44 @@ import { adaptersWithCapability } from './adapters/registry.js';
 import { createAuthHelpers } from './http/auth.js';
 import { registerAdapterRoutes } from './http/routes/adapters.js';
 import { registerEventRoutes } from './http/routes/events.js';
+import { createProductResetHttpService } from './http/productResetServiceImpl.js';
 import { registerProjectRoutes } from './http/routes/projects.js';
+import { registerProductResetRoutes } from './http/routes/productReset.js';
 import { registerRunRoutes } from './http/routes/runs.js';
 import { registerStaticUi } from './http/static.js';
+import type { ProductResetHttpService } from './http/productResetService.js';
 
 export interface ServerOpts {
   pool: Pool;
+  /**
+   * Public origin used to build the stable collaborative-edit workspace link.
+   * The composition root requires this explicitly so deployments cannot
+   * accidentally publish links to an internal or guessed address.
+   */
+  workspaceBaseUrl: string;
+  /** Test seam for the HTTP boundary; production composes the PostgreSQL service. */
+  productResetService?: ProductResetHttpService;
+}
+
+function validateWorkspaceBaseUrl(value: string): string {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error('workspaceBaseUrl must be an absolute HTTP(S) URL');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error('workspaceBaseUrl must be an absolute HTTP(S) URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('workspaceBaseUrl must be an absolute HTTP(S) URL');
+  }
+  return value;
 }
 
 export async function buildServer(opts: ServerOpts) {
   const { pool } = opts;
+  const workspaceBaseUrl = validateWorkspaceBaseUrl(opts.workspaceBaseUrl);
 
   const fastify = Fastify({ logger: false });
   fastify.setErrorHandler((error, request, reply) => {
@@ -44,9 +72,14 @@ export async function buildServer(opts: ServerOpts) {
     auth,
     getAuth,
     requireProjectAccess,
+    requireProductResetProjectAccess,
     requireRunAccess,
   } = createAuthHelpers(pool);
   const commentPlanners = commentMirrorPlanners(adaptersWithCapability('comments'));
+  const productResetService = opts.productResetService ?? createProductResetHttpService({
+    pool,
+    workspaceBaseUrl,
+  });
 
   // ---- Health ----
   fastify.get('/health', async () => ({ ok: true }));
@@ -65,6 +98,13 @@ export async function buildServer(opts: ServerOpts) {
     getAuth,
     requireProjectAccess,
     commentPlanners,
+  });
+
+  registerProductResetRoutes(fastify, {
+    service: productResetService,
+    auth,
+    getAuth,
+    requireProductResetProjectAccess,
   });
 
   registerEventRoutes(fastify, { pool, auth, getAuth });
