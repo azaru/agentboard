@@ -152,6 +152,9 @@ export {
 
 export { createPostgresCollaborativeEditUnitOfWork } from './product-reset/infra/pg/collaborativeEditUnitOfWork.js';
 export {
+  createPostgresProductResetPersistence,
+} from './product-reset/infra/pg/productResetPersistence.js';
+export {
   createCollaborativeEditSession,
   getCollaborativeEditSession,
   listCollaborativeEditSessions,

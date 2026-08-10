@@ -144,6 +144,21 @@ export {
 } from './embeddingProvider.js';
 
 export {
+  createProductResetApplicationService,
+  ProductResetError,
+  selectGitHubIntegration,
+  type ProductResetActor,
+  type ProductResetApplicationService,
+  type ProductResetContextReader,
+  type ProductResetErrorCode,
+  type ProductResetGitHubReader,
+  type GitHubIntegrationSelectionCandidate,
+  type ProductResetJiraReader,
+  type ProductResetServiceDependencies,
+  type CollaborativeEditSessionListFilter,
+} from './product-reset/application/productResetService.js';
+
+export {
   type PolicyGateDecision,
   type PolicyGateReason,
 } from './domain/policyGates.js';

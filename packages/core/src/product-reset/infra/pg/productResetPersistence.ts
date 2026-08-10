@@ -17,30 +17,31 @@ import {
 } from '@agentboard/contracts';
 import {
   claimAgentJobs,
-  createExecutionSession,
-  createRunnerPairing,
   enqueueAgentJobWithOutcome,
-  exchangeRunnerPairing,
   getAgentJob,
-  getRunnerRegistration,
-  getRunnerRegistrationByApiKey,
   heartbeatAgentJob,
-  heartbeatRunner as persistRunnerHeartbeat,
-  hashRunnerPairingCode,
-  listConversationTurns,
-  listProjectRepositories,
-  listRunnerRegistrations,
   markAgentJobFailed,
   markAgentJobSucceeded,
+} from './agentJobs.js';
+import {
+  createExecutionSession,
   transitionExecutionSession,
-  upsertJiraWorkItem,
-  upsertProjectRepository,
-} from '@agentboard/core/infra';
-import { withTransaction } from '@agentboard/core/infra';
-import type { Db } from '@agentboard/core/infra';
-import { ProductResetHttpError } from './productResetService.js';
+} from './executionSessions.js';
+import { createRunnerPairing, exchangeRunnerPairing, hashRunnerPairingCode } from './runnerPairings.js';
+import { getRunnerRegistration, getRunnerRegistrationByApiKey, heartbeatRunner as persistRunnerHeartbeat, listRunnerRegistrations } from './runnerRegistrations.js';
+import { listConversationTurns } from './conversationTurns.js';
+import { listProjectRepositories, upsertProjectRepository } from './projectRepositories.js';
+import { upsertJiraWorkItem } from './jiraWorkItems.js';
+import { withTransaction } from '../../../db.js';
+import type { Db } from '../../../types.js';
+import { ProductResetError } from '../../application/productResetService.js';
+import { createPostgresCollaborativeEditUnitOfWork } from './collaborativeEditUnitOfWork.js';
+import type {
+  JiraIssueReadRow,
+  ProductResetPersistence,
+} from '../../application/persistence.js';
 
-type Queryable = pg.Pool | pg.PoolClient;
+type Queryable = Db;
 
 function date(value: Date | string, label: string): Date {
   const result = value instanceof Date ? value : new Date(value);
@@ -54,18 +55,18 @@ function safeDate(value: Date | string, label: string): string {
 
 function parseRunner(value: unknown): RunnerRegistration {
   const parsed = RunnerRegistrationSchema.safeParse(value);
-  if (!parsed.success) throw new ProductResetHttpError('conflict', 'Persisted runner registration is invalid');
+  if (!parsed.success) throw new ProductResetError('conflict', 'Persisted runner registration is invalid');
   return parsed.data;
 }
 
 function parseJob(value: unknown): AgentJob {
   const parsed = AgentJobSchema.safeParse(value);
-  if (!parsed.success) throw new ProductResetHttpError('conflict', 'Persisted agent job is invalid');
+  if (!parsed.success) throw new ProductResetError('conflict', 'Persisted agent job is invalid');
   return parsed.data;
 }
 
 function parseCapabilities(value: readonly RunnerCapability[]): readonly RunnerCapability[] {
-  if (value.length === 0) throw new ProductResetHttpError('conflict', 'Persisted runner has no capabilities');
+  if (value.length === 0) throw new ProductResetError('conflict', 'Persisted runner has no capabilities');
   return value;
 }
 
@@ -103,16 +104,6 @@ export async function getAuthenticatedRunner(
   return { registration: parsed, apiKeyId: input.apiKeyId, capabilities: parseCapabilities(parsed.capabilities) };
 }
 
-export function capabilityAllows(scopes: readonly string[], primitive: 'collaborative_edit' | 'execution'): boolean {
-  return scopes.length > 0 && scopes.includes(primitive);
-}
-
-export function runnerCapabilityAllows(
-  capabilities: readonly RunnerCapability[], primitive: 'collaborative_edit' | 'execution', stage: string,
-): boolean {
-  return capabilities.some(capability => capability.kind === primitive && capability.stages.some(candidate => candidate === stage));
-}
-
 export async function createPairing(
   db: Queryable,
   input: { projectId: string; createdBy: string; name: string; expiresAt: Date },
@@ -143,12 +134,12 @@ export async function exchangePairing(
     });
     return { runner: runnerDto(result.runner), runnerToken: result.runnerToken };
   } catch (error) {
-    if (error instanceof ProductResetHttpError) throw error;
+    if (error instanceof ProductResetError) throw error;
     const message = error instanceof Error ? error.message : '';
-    if (message === 'Runner pairing was not found') throw new ProductResetHttpError('not_found', 'Pairing code was not found');
-    if (message === 'Runner pairing has already been consumed') throw new ProductResetHttpError('conflict', 'Pairing code has already been consumed');
-    if (message === 'Runner pairing has expired') throw new ProductResetHttpError('conflict', 'Pairing code has expired');
-    throw new ProductResetHttpError('conflict', 'Pairing code could not be consumed');
+    if (message === 'Runner pairing was not found') throw new ProductResetError('not_found', 'Pairing code was not found');
+    if (message === 'Runner pairing has already been consumed') throw new ProductResetError('conflict', 'Pairing code has already been consumed');
+    if (message === 'Runner pairing has expired') throw new ProductResetError('conflict', 'Pairing code has expired');
+    throw new ProductResetError('conflict', 'Pairing code could not be consumed');
   }
 }
 
@@ -177,7 +168,7 @@ function repositoryDto(row: Awaited<ReturnType<typeof listProjectRepositories>>[
     mappingKey: row.mappingKey, enabled: row.enabled,
     createdAt: safeDate(row.createdAt, 'repository createdAt'), updatedAt: safeDate(row.updatedAt, 'repository updatedAt'),
   });
-  if (!parsed.success) throw new ProductResetHttpError('conflict', 'Persisted repository mapping is invalid');
+  if (!parsed.success) throw new ProductResetError('conflict', 'Persisted repository mapping is invalid');
   return parsed.data;
 }
 
@@ -210,6 +201,8 @@ export interface SessionReadRow {
   proposal_created_at: Date | null; active_question_id: string | null; last_publish_error: string | null;
   created_at: Date; updated_at: Date;
 }
+
+export type { SessionReadRow as CollaborativeEditSessionReadRow };
 
 export async function getSessionRow(db: Queryable, projectId: string, sessionId: string): Promise<SessionReadRow | null> {
   const result = await db.query<SessionReadRow>(
@@ -262,13 +255,13 @@ export async function getConversation(db: Queryable, projectId: string, sessionI
       : { id: turn.id, sessionId: turn.sessionId, kind: 'answer' as const, authorType: 'human' as const,
         questionId: turn.questionId, answer: turn.answer, createdAt: safeDate(turn.createdAt, 'conversation createdAt') };
     const parsed = ConversationTurnSchema.safeParse(value);
-    if (!parsed.success) throw new ProductResetHttpError('conflict', 'Persisted conversation turn is invalid');
+    if (!parsed.success) throw new ProductResetError('conflict', 'Persisted conversation turn is invalid');
     return parsed.data;
   });
 }
 
 export async function getSessionIssue(db: Queryable, projectId: string, workItemId: string) {
-  const result = await db.query<{ site_url: string; project_key: string; external_key: string; external_id: string; integration_id: string }>(
+  const result = await db.query<JiraIssueReadRow>(
     `SELECT site_url, project_key, external_key, external_id, integration_id FROM jira_work_items
       WHERE project_id = $1 AND id = $2 LIMIT 1`, [projectId, workItemId],
   );
@@ -314,7 +307,7 @@ export async function claimExecutionJob(
       projectId: input.projectId, sessionId: first.job.payload.primitive === 'execution' ? first.job.payload.sessionId : '',
       toStatus: 'running', expectedStatus: 'queued',
     });
-    if (!transitioned) throw new ProductResetHttpError('conflict', 'Execution session cannot start');
+    if (!transitioned) throw new ProductResetError('conflict', 'Execution session cannot start');
     return { job: parseJob(first.job), lease: first.lease };
   });
 }
@@ -324,18 +317,18 @@ export async function completeExecutionJob(
   input: { projectId: string; jobId: string; lease: AgentJobLease; result: AgentJob['result'] },
 ): Promise<AgentJob | null> {
   return withTransaction(pool, async db => {
-    if (input.result === null) throw new ProductResetHttpError('conflict', 'Execution result is required');
+    if (input.result === null) throw new ProductResetError('conflict', 'Execution result is required');
     const completed = await markAgentJobSucceeded(db as Db, {
       projectId: input.projectId, jobId: input.jobId, lease: input.lease, result: input.result,
     });
     if (!completed) return null;
     const subject = completed.payload.primitive === 'execution' ? completed.payload.sessionId : null;
-    if (!subject) throw new ProductResetHttpError('conflict', 'Execution job subject is invalid');
+    if (!subject) throw new ProductResetError('conflict', 'Execution job subject is invalid');
     const target = input.result.kind === 'execution_failed' ? 'failed' : 'verifying';
     const transitioned = await transitionExecutionSession(db as Db, {
       projectId: input.projectId, sessionId: subject, toStatus: target, expectedStatus: 'running',
     });
-    if (!transitioned) throw new ProductResetHttpError('conflict', 'Execution session cannot record job completion');
+    if (!transitioned) throw new ProductResetError('conflict', 'Execution session cannot record job completion');
     return parseJob(completed);
   });
 }
@@ -371,7 +364,7 @@ export async function failJob(
         projectId: input.projectId, sessionId: failed.payload.sessionId,
         toStatus: input.retryable ? 'queued' : 'failed', expectedStatus: 'running',
       });
-      if (!transitioned) throw new ProductResetHttpError('conflict', 'Execution session cannot record job failure');
+      if (!transitioned) throw new ProductResetError('conflict', 'Execution session cannot record job failure');
     }
     return parseJob(failed);
   });
@@ -383,6 +376,8 @@ export interface ExecutionReadRow {
   base_jira_revision: string; base_jira_hash: string; current_jira_revision: string; current_jira_hash: string;
   created_at: Date; updated_at: Date;
 }
+
+export type { ExecutionReadRow as ExecutionSessionReadRow };
 
 export async function getExecution(db: Queryable, projectId: string, sessionId: string): Promise<ExecutionReadRow | null> {
   const result = await db.query<ExecutionReadRow>(
@@ -400,6 +395,44 @@ export async function listExecutions(db: Queryable, projectId: string): Promise<
       WHERE project_id = $1 ORDER BY updated_at DESC, id`, [projectId],
   );
   return result.rows;
+}
+
+export async function assertProject(db: Queryable, projectId: string): Promise<boolean> {
+  const result = await db.query<{ id: string }>('SELECT id FROM projects WHERE id = $1 LIMIT 1', [projectId]);
+  return result.rows.length > 0;
+}
+
+/**
+ * Adapts the concrete Postgres primitives to the transport-neutral application
+ * port. No HTTP or provider concerns cross this boundary.
+ */
+export function createPostgresProductResetPersistence(db: pg.Pool): ProductResetPersistence {
+  return {
+    collaborativeEdits: createPostgresCollaborativeEditUnitOfWork(db),
+    assertProject: projectId => assertProject(db, projectId),
+    getAuthenticatedRunner: input => getAuthenticatedRunner(db, input),
+    getAgentJob: input => getAgentJob(db, input),
+    heartbeatAgentJob: input => heartbeatAgentJob(db, input),
+    markAgentJobFailed: input => markAgentJobFailed(db, input),
+    createPairing: input => createPairing(db, input),
+    exchangePairing: input => exchangePairing(db, input),
+    listRunners: projectId => listRunners(db, projectId),
+    heartbeatRunner: input => heartbeatRunner(db, input),
+    upsertRepository: input => upsertRepository(db, input),
+    listRepositories: input => listRepositories(db, input),
+    getSessionRow: (projectId, sessionId) => getSessionRow(db, projectId, sessionId),
+    listSessionRows: (projectId, filter) => listSessionRows(db, projectId, filter),
+    getOpenJobId: (projectId, sessionId) => getOpenJobId(db, projectId, sessionId),
+    getConversation: (projectId, sessionId) => getConversation(db, projectId, sessionId),
+    getSessionIssue: (projectId, workItemId) => getSessionIssue(db, projectId, workItemId),
+    createExecution: input => createExecution(db, input),
+    claimExecutionJob: input => claimExecutionJob(db, input),
+    completeExecutionJob: input => completeExecutionJob(db, input),
+    failExecutionContextJob: input => failExecutionContextJob(db, input),
+    failJob: input => failJob(db, input),
+    getExecution: (projectId, sessionId) => getExecution(db, projectId, sessionId),
+    listExecutions: projectId => listExecutions(db, projectId),
+  };
 }
 
 export { claimAgentJobs, getAgentJob, heartbeatAgentJob, markAgentJobFailed, markAgentJobSucceeded };

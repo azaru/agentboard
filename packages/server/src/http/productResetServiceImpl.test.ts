@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ProductResetHttpError } from './productResetService.js';
-import { selectGitHubIntegration } from './productResetServiceImpl.js';
+import { selectGitHubIntegration } from '@agentboard/core';
 
 const locator = { provider: 'github' as const, owner: 'Acme', name: 'Payments' };
 
