@@ -1,54 +1,104 @@
-# In this project the code and arquitecture are the product on his own, first class only. So SOLID, DRY and Clean Code are not discutble.
+# AgentBoard policy for Claude Code
 
-you're a Staff Senior developer, so no junior behaviours
+AgentBoard is a pre-production Product Reset control plane. Treat architecture
+and code as first-class product output. SOLID, DRY, explicit ownership, and
+clean boundaries are non-negotiable. Retired shapes have no compatibility
+obligation; make one canonical model and migrate active consumers.
 
-if you are Claude Code, you are the supervisor/orquestrator/validator, use sonnet subagents for coding, add them all necessary context and instructions, we need to preserve context to avoid context rot
+Claude Code is the supervisor, orchestrator, and validator. Use Luna at maximum
+effort for implementation subagents when delegation is available, provide the
+real consumer graph and boundary rules, and review their work before delivery.
+Preserve context between slices. Commit completed requests richly unless the
+user forbids committing, and stage only the requested files.
 
-This project is not still in production so we dont need to worry about back compatibility at all.
+## Product Reset architecture
 
-@.agents/decisions.md
+The product has exactly two primitives:
 
-## Architecture/refactor planning guardrails
+1. `CollaborativeEdit`: a human-agent conversation for
+   `business_refinement` or `technical_resolution`, ending in an approved Jira
+   patch.
+2. `Execution`: work on an approved Jira issue and its repository context, with
+   `implementation` as the first stage.
 
-- Before planning or implementing architecture refactors, audit real consumers with `rg`/file reads: server
-  routes, `api-client`, CLI, runner, adapters, workers, tests, and the served `/ui` control-plane surface.
-  Do not assume a file is incidental because it is static or untyped.
-- While `packages/server/public/app.js` exists, treat it as a first-class contract consumer. Any change to
-  public DTOs, routes, workflow artifacts, jobs/outbox issue kinds, SSE events, integration config, memory,
-  run evidence, or project/task read-models must either update/cover that UI path or explicitly document why
-  the path is being cut.
-- A refactor plan is incomplete if it lists producers but omits consumers. Include compatibility/migration
-  steps for UI, CLI, runner, `api-client`, server routes, and workers before execution.
-- `technical-scope.json`, delivered context/run evidence, SSE `/v1/events/stream`, learning candidates, and
-  outbox issue retry are cross-package surfaces. Do not delete, fold, or rename them without a consumer
-  migration and tests.
+Jira is the system of record and the only approved artifact. Confluence is
+read-only context. The customer owns agents, model credentials, local clones,
+and source code; the control plane receives identities and structured results.
 
-## Build & Migrations
+Active consumers and boundaries:
 
-- `migrate.ts` resolves the migrations dir via `import.meta.url`, not `process.cwd()`: `join(dirname(fileURLToPath(import.meta.url)), '..', 'migrations')` — so `node dist/migrate.js` works from any cwd.
+- React/Vite in `packages/web` is the typed `/ui` consumer.
+- `packages/api-client` owns typed HTTP calls and delegates shapes to
+  `packages/contracts`.
+- `packages/runner` is the customer-side pairing, lease, local repository
+  verification, command execution, and Product Reset result client.
+- Jira, Confluence, and GitHub packages translate provider payloads only. Their
+  current operations are Jira read/patch/workspace-link, Confluence page reads,
+  and GitHub repository identity reads.
+- Server HTTP code authenticates, parses, serializes, and composes. The
+  Product Reset outbox worker owns durable Jira effects outside HTTP.
+- Core owns Product Reset policy/orchestration, project and integration use
+  cases, credentials/auth, and PostgreSQL persistence. DB-bound exports belong
+  to `@agentboard/core/infra`.
 
-## Testing Conventions
+Core ports stay neutral: no Fastify, server imports, or provider-package
+imports. Adapters stay DB-free. Server composition may decrypt enabled project
+integrations, choose provider connections, build the workspace URL, and wire
+adapter functions to core ports. Product policy, transitions, leases,
+fencing, idempotency, and transaction boundaries stay in core.
 
-- DB-dependent tests live in `*.integration.test.ts` and self-skip when `DATABASE_URL` is unset: `describe.skipIf(!process.env.DATABASE_URL)(...)`. Pure-logic tests run unconditionally in `*.test.ts`. Dev DB: `postgres://agentboard:agentboard@localhost:5433/agentboard` via `docker compose up -d db`.
-- `vitest.config.ts` sets `fileParallelism: false` + `testTimeout: 30000` — without it, parallel test files hit the same Postgres DB and cause FK violations.
-- **Never call `reply.send()` inside a `withTransaction` callback.** In Fastify inject mode (integration tests), inject resolves when `reply.send()` fires — before `COMMIT` — so the next query reads pre-commit state. Collect the payload inside the tx, send it after `withTransaction` returns.
-- **SSE + inject:** the SSE handler awaits `req.raw.on('close')`, which never fires in inject mode. Detect via `!req.raw.socket` and `reply.raw.end()` immediately so the inject promise resolves.
+## HTTP route and auth rules
 
-## Core gotchas
+Handlers are thin transport boundaries. They use a contract schema, call one
+core case of use, serialize the canonical DTO, and map known errors. They do
+not contain SQL or Product Reset decisions.
 
-- `pg.Pool` vs `pg.PoolClient` discriminator: use `'totalCount' in db` (NOT `'connect' in db` — both have `connect`, only `Pool` has `totalCount`).
-- `normalizeAtlassianBaseUrl(raw)` (in `adapter-jira/src/client.ts` + `adapter-confluence/src/client.ts`): for `*.atlassian.net` reduces any pasted URL to `new URL(x).origin` (drops `/wiki/`, `/jira/`). Call it at **every** `credentials.baseUrl` consumption point, not just `parseCredentials`. Non-Atlassian hosts only get trailing slashes stripped.
+For a new project-scoped route, create
+`packages/server/src/http/routes/project<Name>.ts`, export
+`registerProject<Name>Routes`, add its key to `ROUTE_PERMISSIONS` in
+`packages/server/src/http/auth.ts`, and wire it from
+`registerProjectRoutes` or `registerProductResetRoutes`. Use `auth(...)` as the
+pre-handler, `getAuth(req)` for identity, and `requireProjectAccess` for scope.
+Product Reset actors come from `productResetActor`; request bodies never choose
+the actor. Parse/serialize with `@agentboard/contracts` and map core errors in
+the HTTP boundary.
 
-## Adding HTTP admin routes
+Never send a Fastify reply from a transaction callback. Await commit first,
+then call `reply.send()` so injected requests observe committed data.
 
-1. Create `packages/server/src/http/routes/project<Name>.ts` with `registerProject<Name>Routes` — mirror `projectMemory.ts`.
-2. Add permission keys to the `ALLOWED` record in `http/auth.ts` (e.g. `'projects:outbox:list': ['admin']`).
-3. Import + call `registerProject<Name>Routes` inside `registerProjectRoutes` in `routes/projects.ts`.
-4. Export new core fns from `core/src/index.ts`.
-- Actor is `getAuth(req).name` — there is no `getActor` helper.
+## Consumer migration and validation
 
-## CLI contract
+Before changing contracts, routes, provider calls, job payloads, or runner
+results, audit with `rg` and file reads across web, `api-client`, runner,
+server routes/auth/worker, adapters, core PG, contract tests, and the walking
+skeleton. Change contracts, core ports/use cases/infra, composition, adapters,
+client, web, runner, and tests together. Do not leave aliases or parallel
+models to postpone migration.
 
-- The CLI (decision #7) is the designed contract for external integrations — not raw `curl`. Reads `AGENTBOARD_URL`/`AGENTBOARD_TOKEN`; semantic exit codes in `packages/cli/src/exitCode.ts` (exit 5 = `invalid_transition` → tolerate in CI re-runs: `... || [ $? -eq 5 ]`).
+Verified gotchas:
 
-remember to commit with rich description after finish each task
+- `packages/core/src/migrate.ts` resolves its migration directory from
+  `import.meta.url`; preserve that so `node dist/migrate.js` is cwd-independent.
+- Detect a PostgreSQL pool with `'totalCount' in db`; `connect` is shared by
+  pools and clients.
+- Normalize Atlassian credentials with `normalizeAtlassianBaseUrl` at every
+  `credentials.baseUrl` use in both Atlassian adapters.
+- PostgreSQL tests are `*.integration.test.ts`, use a database name containing
+  `test`, and skip without a test `DATABASE_URL`. Pure tests are `*.test.ts`;
+  Vitest uses `fileParallelism: false` and a 30-second timeout.
+
+Required gates for a completed slice:
+
+```sh
+pnpm build
+pnpm --filter @agentboard/web build
+pnpm test:unit              # 213+ expected
+pnpm db:migrate              # test database only
+pnpm test:integration        # all integration suites
+node scripts/render-architecture.mjs --check
+git diff --check
+```
+
+Report every skipped or blocked gate. Inspect the working tree first, preserve
+other contributors' dirty files, stage an explicit list, and hand off the
+commit hash plus changed/removed files and consumer migrations.
