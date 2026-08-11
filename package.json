@@ -3,14 +3,22 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.12.4",
+  "engines": {
+    "node": ">=22 <23",
+    "pnpm": ">=10 <11"
+  },
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
     "build": "tsc -b",
+    "build:web": "pnpm --filter @agentboard/web build",
     "build:watch": "tsc -b --watch --preserveWatchOutput",
-    "test": "pnpm build && vitest run",
+    "typecheck": "tsc -b --pretty false",
+    "check": "tsc -b --pretty false && vitest run --exclude '**/*.integration.test.ts'",
+    "test": "tsc -b && vitest run",
     "test:unit": "vitest run --exclude '**/*.integration.test.ts'",
+    "test:integration": "vitest run packages/core/src/core.integration.test.ts packages/core/src/product-reset/infra/pg/collaborativeEditUnitOfWork.integration.test.ts packages/core/src/product-reset/infra/pg/productResetPersistence.integration.test.ts packages/server/src/productResetComposition.integration.test.ts packages/server/src/productResetWalkingSkeleton.integration.test.ts packages/server/src/server.integration.test.ts packages/adapter-jira/src/jira.integration.test.ts packages/adapter-github-prs/src/github-prs.integration.test.ts",
     "db:up": "docker compose up -d db",
     "db:down": "docker compose down",
     "db:migrate": "node packages/core/dist/migrate.js",
