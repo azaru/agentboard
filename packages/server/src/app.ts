@@ -1,14 +1,9 @@
 import Fastify from 'fastify';
 import type { Pool } from 'pg';
-import { commentMirrorPlanners } from './adapters/commentMirrorPlanners.js';
-import { adaptersWithCapability } from './adapters/registry.js';
 import { createAuthHelpers } from './http/auth.js';
-import { registerAdapterRoutes } from './http/routes/adapters.js';
-import { registerEventRoutes } from './http/routes/events.js';
 import { createProductResetHttpService } from './http/productResetServiceImpl.js';
 import { registerProjectRoutes } from './http/routes/projects.js';
 import { registerProductResetRoutes } from './http/routes/productReset.js';
-import { registerRunRoutes } from './http/routes/runs.js';
 import { registerStaticUi } from './http/static.js';
 import type { ProductResetHttpService } from './http/productResetService.js';
 
@@ -80,10 +75,7 @@ export async function buildServer(opts: ServerOpts) {
     auth,
     getAuth,
     requireProjectAccess,
-    requireProductResetProjectAccess,
-    requireRunAccess,
   } = createAuthHelpers(pool);
-  const commentPlanners = commentMirrorPlanners(adaptersWithCapability('comments'));
   const productResetService = opts.productResetService ?? createProductResetHttpService({
     pool,
     workspaceBaseUrl,
@@ -92,30 +84,15 @@ export async function buildServer(opts: ServerOpts) {
   // ---- Health ----
   fastify.get('/health', async () => ({ ok: true }));
 
-  await registerAdapterRoutes(fastify, { pool, auth });
-  registerRunRoutes(fastify, {
-    pool,
-    auth,
-    getAuth,
-    requireRunAccess,
-    commentPlanners,
-  });
-  registerProjectRoutes(fastify, {
-    pool,
-    auth,
-    getAuth,
-    requireProjectAccess,
-    commentPlanners,
-  });
+  registerProjectRoutes(fastify, { pool, auth, getAuth, requireProjectAccess });
 
   registerProductResetRoutes(fastify, {
     service: productResetService,
     auth,
     getAuth,
-    requireProductResetProjectAccess,
+    requireProjectAccess,
   });
 
-  registerEventRoutes(fastify, { pool, auth, getAuth });
   if (opts.serveUi !== false) {
     await registerStaticUi(fastify, { uiRoot: opts.uiRoot });
   }

@@ -342,7 +342,7 @@ function buildTestServer(service: ProductResetHttpService, identity: AuthInfo) {
       (request as typeof request & { auth: AuthInfo }).auth = identity;
     },
     getAuth: () => identity,
-    requireProductResetProjectAccess: (auth, projectId, reply) => {
+    requireProjectAccess: (auth, projectId, reply) => {
       if (auth.role === 'admin' || auth.projectId === projectId) return true;
       reply.code(403).send({ error: { code: 'forbidden', message: 'Token is not scoped to this project' } });
       return false;

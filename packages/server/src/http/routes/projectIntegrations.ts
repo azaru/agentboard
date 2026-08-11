@@ -2,42 +2,42 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import {
   ProjectIntegrationCreateInputSchema,
-  ProjectIntegrationCatalogInputSchema,
-  ProjectIntegrationDiscoverInputSchema,
   ProjectIntegrationUpdateInputSchema,
 } from '@agentboard/contracts';
 import {
   createProjectIntegrationSettings,
-  discoverProjectIntegrationSettings,
-  listProjectIntegrationCatalog,
   listProjectIntegrationSettings,
   updateProjectIntegrationSettings,
 } from '@agentboard/core';
-import { getAdapter } from '../../adapters/registry.js';
 import { err, mapError } from '../errors.js';
 import {
-  toProjectIntegrationCatalogResultDto,
-  toProjectIntegrationDiscoveryResultDto,
   toProjectIntegrationDto,
   toProjectIntegrationDtos,
 } from '../presenters/projectIntegrations.js';
 import type {
   AuthPreHandlerFactory,
+  GetAuth,
+  RequireProjectAccess,
 } from './projectRouteTypes.js';
+import { loadAuthorizedProject } from './projectRouteTypes.js';
 
 export function registerProjectIntegrationRoutes(
   app: FastifyInstance,
   input: {
     pool: Pool;
     auth: AuthPreHandlerFactory;
+    getAuth: GetAuth;
+    requireProjectAccess: RequireProjectAccess;
   }
 ): void {
-  const { pool, auth } = input;
+  const { pool, auth, getAuth, requireProjectAccess } = input;
 
   app.get('/v1/projects/:id/integrations', { preHandler: auth('projects:integrations:list') }, async (req, reply) => {
     const { id } = req.params as { id: string };
     try {
-      const integrations = await listProjectIntegrationSettings(pool, { projectId: id });
+      const project = await loadAuthorizedProject(pool, id, getAuth(req), requireProjectAccess, reply);
+      if (!project) return;
+      const integrations = await listProjectIntegrationSettings(pool, { projectId: project.id });
       return toProjectIntegrationDtos(integrations);
     } catch (e) {
       return mapError(e, reply);
@@ -52,8 +52,10 @@ export function registerProjectIntegrationRoutes(
     }
 
     try {
+      const project = await loadAuthorizedProject(pool, id, getAuth(req), requireProjectAccess, reply);
+      if (!project) return;
       const integration = await createProjectIntegrationSettings(pool, {
-        projectId: id,
+        projectId: project.id,
         provider: parsed.data.provider,
         name: parsed.data.name,
         config: parsed.data.config,
@@ -67,49 +69,6 @@ export function registerProjectIntegrationRoutes(
     }
   });
 
-  app.post('/v1/projects/:id/integrations/discover', { preHandler: auth('projects:integrations:discover') }, async (req, reply) => {
-    const { id } = req.params as { id: string };
-    const parsed = ProjectIntegrationDiscoverInputSchema.safeParse(req.body ?? {});
-    if (!parsed.success) {
-      return err(reply, 400, 'bad_request', parsed.error.issues[0]?.message ?? 'Invalid integration discover input');
-    }
-
-    try {
-      const result = await discoverProjectIntegrationSettings(pool, {
-        projectId: id,
-        provider: parsed.data.provider,
-        config: parsed.data.config,
-        credentials: parsed.data.credentials,
-        discoverCapabilityForProvider: provider => getAdapter(provider)?.capabilities.discover,
-      });
-      return toProjectIntegrationDiscoveryResultDto(result);
-    } catch (e) {
-      return mapError(e, reply);
-    }
-  });
-
-  app.post('/v1/projects/:id/integrations/catalog', { preHandler: auth('projects:integrations:discover') }, async (req, reply) => {
-    const { id } = req.params as { id: string };
-    const parsed = ProjectIntegrationCatalogInputSchema.safeParse(req.body ?? {});
-    if (!parsed.success) {
-      return err(reply, 400, 'bad_request', parsed.error.issues[0]?.message ?? 'Invalid integration catalog input');
-    }
-
-    try {
-      const result = await listProjectIntegrationCatalog(pool, {
-        projectId: id,
-        provider: parsed.data.provider,
-        resource: parsed.data.resource,
-        params: parsed.data.params,
-        credentials: parsed.data.credentials,
-        catalogCapabilityForProvider: provider => getAdapter(provider)?.capabilities.catalog,
-      });
-      return toProjectIntegrationCatalogResultDto(result);
-    } catch (e) {
-      return mapError(e, reply);
-    }
-  });
-
   app.patch('/v1/projects/:id/integrations/:integrationId', { preHandler: auth('projects:integrations:update') }, async (req, reply) => {
     const { id, integrationId } = req.params as { id: string; integrationId: string };
     const parsed = ProjectIntegrationUpdateInputSchema.safeParse(req.body ?? {});
@@ -118,8 +77,10 @@ export function registerProjectIntegrationRoutes(
     }
 
     try {
+      const project = await loadAuthorizedProject(pool, id, getAuth(req), requireProjectAccess, reply);
+      if (!project) return;
       const integration = await updateProjectIntegrationSettings(pool, {
-        projectId: id,
+        projectId: project.id,
         integrationId,
         name: parsed.data.name,
         config: parsed.data.config,

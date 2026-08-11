@@ -2,13 +2,14 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Pool } from 'pg';
 import { createPool } from '@agentboard/core/infra';
-import { createApplicationEffects } from './applicationEffects.js';
-import { startOutboxScheduler } from './outboxScheduler.js';
+import { processDueProductResetOutboxJobs } from './productResetOutbox.js';
 
 export interface StandaloneOutboxWorker {
   runOnce: () => Promise<void>;
   stop: () => Promise<void>;
 }
+
+type ProductResetOutboxProcessor = (pool: Pool) => Promise<unknown>;
 
 export function parseOutboxPollMs(value: string | undefined, defaultMs = 30_000): number {
   if (value === undefined || value.trim() === '') return defaultMs;
@@ -27,21 +28,38 @@ export function startStandaloneOutboxWorker(input: {
   pool?: Pool;
   pollMs?: number;
   runImmediately?: boolean;
+  process?: ProductResetOutboxProcessor;
   logger?: Pick<Console, 'error' | 'log'>;
 } = {}): StandaloneOutboxWorker {
   const ownsPool = input.pool === undefined;
   const pool = input.pool ?? createPool();
+  const process = input.process ?? processDueProductResetOutboxJobs;
   const logger = input.logger ?? console;
-  const scheduler = startOutboxScheduler(createApplicationEffects(pool), {
-    intervalMs: input.pollMs ?? 30_000,
-    runImmediately: input.runImmediately,
-    onError: (err) => logger.error('outbox worker failed', err),
-  });
+  const intervalMs = input.pollMs ?? 30_000;
+  let running = false;
+
+  const runOnce = async (): Promise<void> => {
+    if (running) return;
+    running = true;
+    try {
+      await process(pool);
+    } catch (error) {
+      logger.error('product-reset outbox worker failed', error);
+    } finally {
+      running = false;
+    }
+  };
+
+  const timer = setInterval(() => {
+    void runOnce();
+  }, intervalMs);
+  timer.unref?.();
+  if (input.runImmediately !== false) void runOnce();
 
   return {
-    runOnce: scheduler.runOnce,
+    runOnce,
     stop: async () => {
-      scheduler.stop();
+      clearInterval(timer);
       if (ownsPool) await pool.end();
     },
   };

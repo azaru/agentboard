@@ -1,7 +1,8 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import { isDirectEntrypoint, parseOutboxPollMs } from './outboxWorker.js';
+import type { Pool } from 'pg';
+import { describe, expect, it, vi } from 'vitest';
+import { isDirectEntrypoint, parseOutboxPollMs, startStandaloneOutboxWorker } from './outboxWorker.js';
 
 describe('outbox worker entrypoint', () => {
   it('parses a positive poll interval with the production default', () => {
@@ -18,5 +19,23 @@ describe('outbox worker entrypoint', () => {
     const entry = resolve('packages/server/dist/outboxWorker.js');
     expect(isDirectEntrypoint(pathToFileURL(entry).href, entry)).toBe(true);
     expect(isDirectEntrypoint('file:///other/module.js', entry)).toBe(false);
+  });
+
+  it('runs the Product Reset processor and does not close a caller-owned pool', async () => {
+    const pool = { end: vi.fn() } as unknown as Pool;
+    const process = vi.fn(async () => undefined);
+    const worker = startStandaloneOutboxWorker({
+      pool,
+      process,
+      pollMs: 60_000,
+      runImmediately: false,
+    });
+
+    await worker.runOnce();
+    await worker.stop();
+
+    expect(process).toHaveBeenCalledOnce();
+    expect(process).toHaveBeenCalledWith(pool);
+    expect(pool.end).not.toHaveBeenCalled();
   });
 });

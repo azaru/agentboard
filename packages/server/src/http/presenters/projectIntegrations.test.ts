@@ -1,14 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type {
-  ProjectIntegration as CoreProjectIntegration,
-  ProjectIntegrationCatalogResult as CoreProjectIntegrationCatalogResult,
-  ProjectIntegrationDiscoveryResult as CoreProjectIntegrationDiscoveryResult,
-} from '@agentboard/core';
-import {
-  toProjectIntegrationCatalogResultDto,
-  toProjectIntegrationDiscoveryResultDto,
-  toProjectIntegrationDto,
-} from './projectIntegrations.js';
+import type { ProjectIntegration as CoreProjectIntegration } from '@agentboard/core';
+import { toProjectIntegrationDto } from './projectIntegrations.js';
 
 describe('project integration presenters', () => {
   it('converts integration settings to canonical contract DTOs', () => {
@@ -37,33 +29,4 @@ describe('project integration presenters', () => {
     });
   });
 
-  it('validates discovery and catalog results through wire contracts', () => {
-    expect(toProjectIntegrationDiscoveryResultDto({
-      provider: 'jira',
-      config: { stateMap: { Done: 'done' } },
-      warnings: [],
-    } satisfies CoreProjectIntegrationDiscoveryResult)).toEqual({
-      provider: 'jira',
-      config: { stateMap: { Done: 'done' } },
-      warnings: [],
-    });
-
-    expect(toProjectIntegrationCatalogResultDto({
-      provider: 'confluence',
-      resource: 'spaces',
-      options: [{
-        value: 'ENG',
-        label: 'Engineering',
-        detail: 'Engineering docs',
-      }],
-    } satisfies CoreProjectIntegrationCatalogResult)).toEqual({
-      provider: 'confluence',
-      resource: 'spaces',
-      options: [{
-        value: 'ENG',
-        label: 'Engineering',
-        detail: 'Engineering docs',
-      }],
-    });
-  });
 });

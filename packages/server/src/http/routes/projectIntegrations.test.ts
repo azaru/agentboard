@@ -1,35 +1,24 @@
 import Fastify from 'fastify';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
-import type {
-  ProjectIntegration as CoreProjectIntegration,
-  ProjectIntegrationCatalogResult as CoreProjectIntegrationCatalogResult,
-  ProjectIntegrationDiscoveryResult as CoreProjectIntegrationDiscoveryResult,
-} from '@agentboard/core';
+import type { Project as CoreProject, ProjectIntegration as CoreProjectIntegration } from '@agentboard/core';
 import type { AuthInfo } from '../auth.js';
 
+const getProjectMock = vi.fn();
 const listProjectIntegrationSettingsMock = vi.fn();
 const createProjectIntegrationSettingsMock = vi.fn();
-const discoverProjectIntegrationSettingsMock = vi.fn();
-const listProjectIntegrationCatalogMock = vi.fn();
 const updateProjectIntegrationSettingsMock = vi.fn();
-const getAdapterMock = vi.fn();
 
 vi.mock('@agentboard/core', async () => {
   const actual = await vi.importActual<typeof import('@agentboard/core')>('@agentboard/core');
   return {
     ...actual,
-    createProjectIntegrationSettings: createProjectIntegrationSettingsMock,
-    discoverProjectIntegrationSettings: discoverProjectIntegrationSettingsMock,
-    listProjectIntegrationCatalog: listProjectIntegrationCatalogMock,
+    getProject: getProjectMock,
     listProjectIntegrationSettings: listProjectIntegrationSettingsMock,
+    createProjectIntegrationSettings: createProjectIntegrationSettingsMock,
     updateProjectIntegrationSettings: updateProjectIntegrationSettingsMock,
   };
 });
-
-vi.mock('../../adapters/registry.js', () => ({
-  getAdapter: getAdapterMock,
-}));
 
 const { registerProjectIntegrationRoutes } = await import('./projectIntegrations.js');
 
@@ -42,248 +31,121 @@ const adminAuth: AuthInfo = {
   capabilities: [],
 };
 
+const scopedWorkerAuth: AuthInfo = {
+  id: 'worker-1',
+  name: 'worker',
+  role: 'worker',
+  organizationId: 'org-1',
+  projectId: 'project-1',
+  capabilities: [],
+};
+
 describe('project integration routes', () => {
   beforeEach(() => {
+    getProjectMock.mockReset();
     listProjectIntegrationSettingsMock.mockReset();
     createProjectIntegrationSettingsMock.mockReset();
-    discoverProjectIntegrationSettingsMock.mockReset();
-    listProjectIntegrationCatalogMock.mockReset();
     updateProjectIntegrationSettingsMock.mockReset();
-    getAdapterMock.mockReset();
   });
 
-  it('lists project integrations as canonical DTOs', async () => {
+  it('lists integrations by canonical project UUID after resolving a slug', async () => {
+    getProjectMock.mockResolvedValue(project());
     listProjectIntegrationSettingsMock.mockResolvedValue([integration()]);
-    const app = buildIntegrationTestServer();
+    const app = buildIntegrationTestServer(scopedWorkerAuth);
 
-    const res = await app.inject({
-      method: 'GET',
-      url: '/v1/projects/project-1/integrations',
-    });
+    const res = await app.inject({ method: 'GET', url: '/v1/projects/api-project/integrations' });
 
-    expect(res.statusCode, res.body).toBe(200);
+    expect(res.statusCode).toBe(200);
     expect(JSON.parse(res.body)).toEqual([integrationDto()]);
-    expect(listProjectIntegrationSettingsMock).toHaveBeenCalledWith(expect.anything(), {
-      projectId: 'project-1',
-    });
+    expect(listProjectIntegrationSettingsMock).toHaveBeenCalledWith(expect.anything(), { projectId: 'project-1' });
     await app.close();
   });
 
-  it('creates a project integration through the canonical request body', async () => {
-    createProjectIntegrationSettingsMock.mockResolvedValue(integration({
-      id: 'integration-2',
-      name: 'Jira import',
-      config: { projectKey: 'OPS' },
-      hasCredentials: true,
-    }));
-    const app = buildIntegrationTestServer();
+  it('creates and updates integrations only within the authorized project', async () => {
+    getProjectMock.mockResolvedValue(project());
+    createProjectIntegrationSettingsMock.mockResolvedValue(integration({ id: 'integration-2' }));
+    updateProjectIntegrationSettingsMock.mockResolvedValue(integration({ enabled: false }));
+    const app = buildIntegrationTestServer(scopedWorkerAuth);
 
-    const res = await app.inject({
+    const created = await app.inject({
       method: 'POST',
-      url: '/v1/projects/project-1/integrations',
-      headers: { 'content-type': 'application/json' },
-      payload: JSON.stringify({
-        provider: 'jira',
-        name: 'Jira import',
-        config: { projectKey: 'OPS' },
-        credentials: {
-          baseUrl: 'https://example.atlassian.net',
-          email: 'ops@example.com',
-          apiToken: 'secret',
-        },
-        enabled: true,
-      }),
+      url: '/v1/projects/api-project/integrations',
+      payload: { provider: 'jira', config: { projectKey: 'OPS' }, credentials: { apiToken: 'secret' } },
     });
-
-    expect(res.statusCode, res.body).toBe(201);
-    expect(JSON.parse(res.body)).toMatchObject({
-      id: 'integration-2',
-      name: 'Jira import',
-      config: { projectKey: 'OPS' },
-      hasCredentials: true,
-    });
-    expect(createProjectIntegrationSettingsMock).toHaveBeenCalledWith(expect.anything(), {
-      projectId: 'project-1',
-      provider: 'jira',
-      name: 'Jira import',
-      config: { projectKey: 'OPS' },
-      credentialsRef: undefined,
-      credentials: {
-        baseUrl: 'https://example.atlassian.net',
-        email: 'ops@example.com',
-        apiToken: 'secret',
-      },
-      enabled: true,
-    });
-    await app.close();
-  });
-
-  it('discovers integration settings using the adapter discover capability lookup', async () => {
-    discoverProjectIntegrationSettingsMock.mockResolvedValue(discoveryResult());
-    const discoverCapability = vi.fn();
-    getAdapterMock.mockImplementation((provider: string) =>
-      provider === 'jira' ? { capabilities: { discover: discoverCapability } } : undefined
-    );
-    const app = buildIntegrationTestServer();
-
-    const res = await app.inject({
-      method: 'POST',
-      url: '/v1/projects/project-1/integrations/discover',
-      headers: { 'content-type': 'application/json' },
-      payload: JSON.stringify({
-        provider: 'jira',
-        config: { projectKey: 'OPS' },
-        credentials: { apiToken: 'secret' },
-      }),
-    });
-
-    expect(res.statusCode, res.body).toBe(200);
-    expect(JSON.parse(res.body)).toEqual(discoveryResult());
-    const call = discoverProjectIntegrationSettingsMock.mock.calls[0]?.[1];
-    expect(call).toMatchObject({
-      projectId: 'project-1',
-      provider: 'jira',
-      config: { projectKey: 'OPS' },
-      credentials: { apiToken: 'secret' },
-    });
-    expect(call.discoverCapabilityForProvider('jira')).toBe(discoverCapability);
-    expect(call.discoverCapabilityForProvider('unknown')).toBeUndefined();
-    expect(getAdapterMock).toHaveBeenCalledWith('jira');
-    expect(getAdapterMock).toHaveBeenCalledWith('unknown');
-    await app.close();
-  });
-
-  it('lists integration catalog options using the adapter catalog capability lookup', async () => {
-    listProjectIntegrationCatalogMock.mockResolvedValue(catalogResult());
-    const catalogCapability = vi.fn();
-    getAdapterMock.mockImplementation((provider: string) =>
-      provider === 'jira' ? { capabilities: { catalog: catalogCapability } } : undefined
-    );
-    const app = buildIntegrationTestServer();
-
-    const res = await app.inject({
-      method: 'POST',
-      url: '/v1/projects/project-1/integrations/catalog',
-      headers: { 'content-type': 'application/json' },
-      payload: JSON.stringify({
-        provider: 'jira',
-        resource: 'projects',
-        params: { query: 'ops' },
-        credentials: { apiToken: 'secret' },
-      }),
-    });
-
-    expect(res.statusCode, res.body).toBe(200);
-    expect(JSON.parse(res.body)).toEqual(catalogResult());
-    const call = listProjectIntegrationCatalogMock.mock.calls[0]?.[1];
-    expect(call).toMatchObject({
-      projectId: 'project-1',
-      provider: 'jira',
-      resource: 'projects',
-      params: { query: 'ops' },
-      credentials: { apiToken: 'secret' },
-    });
-    expect(call.catalogCapabilityForProvider('jira')).toBe(catalogCapability);
-    expect(call.catalogCapabilityForProvider('unknown')).toBeUndefined();
-    expect(getAdapterMock).toHaveBeenCalledWith('jira');
-    expect(getAdapterMock).toHaveBeenCalledWith('unknown');
-    await app.close();
-  });
-
-  it('updates an integration through the canonical patch body', async () => {
-    updateProjectIntegrationSettingsMock.mockResolvedValue(integration({
-      enabled: false,
-      config: { projectKey: 'OPS', statusMap: { Done: 'done' } },
-    }));
-    const app = buildIntegrationTestServer();
-
-    const res = await app.inject({
+    const updated = await app.inject({
       method: 'PATCH',
-      url: '/v1/projects/project-1/integrations/integration-1',
-      headers: { 'content-type': 'application/json' },
-      payload: JSON.stringify({
-        name: 'Jira ops',
-        enabled: false,
-        config: { projectKey: 'OPS', statusMap: { Done: 'done' } },
-        credentials: null,
-      }),
+      url: '/v1/projects/api-project/integrations/integration-1',
+      payload: { enabled: false },
     });
 
-    expect(res.statusCode, res.body).toBe(200);
-    expect(JSON.parse(res.body)).toMatchObject({
-      id: 'integration-1',
-      enabled: false,
-      config: { projectKey: 'OPS', statusMap: { Done: 'done' } },
-    });
-    expect(updateProjectIntegrationSettingsMock).toHaveBeenCalledWith(expect.anything(), {
-      projectId: 'project-1',
-      integrationId: 'integration-1',
-      name: 'Jira ops',
-      config: { projectKey: 'OPS', statusMap: { Done: 'done' } },
-      credentialsRef: undefined,
-      credentials: null,
-      enabled: false,
-    });
+    expect(created.statusCode).toBe(201);
+    expect(updated.statusCode).toBe(200);
+    expect(createProjectIntegrationSettingsMock).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ projectId: 'project-1' }));
+    expect(updateProjectIntegrationSettingsMock).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ projectId: 'project-1' }));
     await app.close();
   });
 
-  it('rejects invalid create bodies before calling core writes', async () => {
-    const app = buildIntegrationTestServer();
+  it('rejects a scoped worker accessing another project', async () => {
+    getProjectMock.mockResolvedValue(project({ id: 'project-2', slug: 'other-project' }));
+    const app = buildIntegrationTestServer(scopedWorkerAuth);
 
-    const res = await app.inject({
-      method: 'POST',
-      url: '/v1/projects/project-1/integrations',
-      headers: { 'content-type': 'application/json' },
-      payload: JSON.stringify({
-        config: { projectKey: 'OPS' },
-      }),
-    });
+    const res = await app.inject({ method: 'GET', url: '/v1/projects/other-project/integrations' });
 
-    expect(res.statusCode).toBe(400);
-    expect(JSON.parse(res.body).error.code).toBe('bad_request');
-    expect(createProjectIntegrationSettingsMock).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(403);
+    expect(listProjectIntegrationSettingsMock).not.toHaveBeenCalled();
     await app.close();
   });
 
-  it('rejects invalid discover, catalog, and update bodies before core calls', async () => {
+  it('rejects project-scoped integration access without a project scope', async () => {
+    const app = buildIntegrationTestServer({ ...scopedWorkerAuth, projectId: null });
+
+    const res = await app.inject({ method: 'GET', url: '/v1/projects/project-1/integrations' });
+
+    expect(res.statusCode).toBe(403);
+    expect(getProjectMock).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('does not mount discovery or catalog routes', async () => {
     const app = buildIntegrationTestServer();
 
-    const discoverRes = await app.inject({
-      method: 'POST',
-      url: '/v1/projects/project-1/integrations/discover',
-      headers: { 'content-type': 'application/json' },
-      payload: JSON.stringify({ config: {} }),
-    });
-    const catalogRes = await app.inject({
-      method: 'POST',
-      url: '/v1/projects/project-1/integrations/catalog',
-      headers: { 'content-type': 'application/json' },
-      payload: JSON.stringify({ provider: 'jira' }),
-    });
-    const updateRes = await app.inject({
-      method: 'PATCH',
-      url: '/v1/projects/project-1/integrations/integration-1',
-      headers: { 'content-type': 'application/json' },
-      payload: JSON.stringify({ enabled: 'false' }),
-    });
+    const discover = await app.inject({ method: 'POST', url: '/v1/projects/project-1/integrations/discover', payload: {} });
+    const catalog = await app.inject({ method: 'POST', url: '/v1/projects/project-1/integrations/catalog', payload: {} });
 
-    expect(discoverRes.statusCode).toBe(400);
-    expect(catalogRes.statusCode).toBe(400);
-    expect(updateRes.statusCode).toBe(400);
-    expect(discoverProjectIntegrationSettingsMock).not.toHaveBeenCalled();
-    expect(listProjectIntegrationCatalogMock).not.toHaveBeenCalled();
-    expect(updateProjectIntegrationSettingsMock).not.toHaveBeenCalled();
+    expect(discover.statusCode).toBe(404);
+    expect(catalog.statusCode).toBe(404);
     await app.close();
   });
 });
 
-function buildIntegrationTestServer(_identity: AuthInfo = adminAuth) {
+function buildIntegrationTestServer(identity: AuthInfo = adminAuth) {
   const app = Fastify({ logger: false });
   registerProjectIntegrationRoutes(app, {
     pool: {} as Pool,
     auth: () => async () => {},
+    getAuth: () => identity,
+    requireProjectAccess: (auth, projectId, reply) => {
+      if (auth.role === 'admin' || auth.projectId === projectId) return true;
+      reply.code(403).send({ error: { code: 'forbidden', message: 'Token is not scoped to this project' } });
+      return false;
+    },
   });
   return app;
+}
+
+function project(overrides: Partial<CoreProject> = {}): CoreProject {
+  return {
+    id: 'project-1',
+    organizationId: 'org-1',
+    slug: 'api-project',
+    name: 'API Project',
+    templateKey: 'software-team',
+    config: { name: 'API Project', initialState: 'backlog', doneState: 'done', states: {} },
+    configYaml: 'states: {}',
+    createdAt: new Date('2026-06-30T08:00:00.000Z'),
+    updatedAt: new Date('2026-06-30T08:15:00.000Z'),
+    ...overrides,
+  };
 }
 
 function integration(overrides: Partial<CoreProjectIntegration> = {}): CoreProjectIntegration {
@@ -314,28 +176,5 @@ function integrationDto() {
     enabled: true,
     createdAt: '2026-06-30T08:00:00.000Z',
     updatedAt: '2026-06-30T08:15:00.000Z',
-  };
-}
-
-function discoveryResult(): CoreProjectIntegrationDiscoveryResult {
-  return {
-    provider: 'jira',
-    config: {
-      projectKey: 'OPS',
-      statusMap: { Done: 'done' },
-    },
-    warnings: [],
-  };
-}
-
-function catalogResult(): CoreProjectIntegrationCatalogResult {
-  return {
-    provider: 'jira',
-    resource: 'projects',
-    options: [{
-      value: 'OPS',
-      label: 'Operations',
-      detail: 'Jira project',
-    }],
   };
 }

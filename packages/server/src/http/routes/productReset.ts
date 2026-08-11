@@ -86,7 +86,7 @@ export type ProductResetRouteInput = {
   service: ProductResetHttpService;
   auth: AuthPreHandlerFactory;
   getAuth: GetAuth;
-  requireProductResetProjectAccess: RequireProjectAccess;
+  requireProjectAccess: RequireProjectAccess;
 };
 
 function requestParams(request: FastifyRequest): Record<string, string> {
@@ -138,7 +138,7 @@ export function registerProductResetRoutes(
     service,
     auth,
     getAuth,
-    requireProductResetProjectAccess: requireProjectAccess,
+    requireProjectAccess,
   } = input;
 
   app.post('/v1/projects/:projectId/collaborative-edit-sessions', {

@@ -1,16 +1,8 @@
 import {
-  ProjectIntegrationCatalogResultSchema,
-  ProjectIntegrationDiscoveryResultSchema,
   ProjectIntegrationSchema,
   type ProjectIntegration,
-  type ProjectIntegrationCatalogResult,
-  type ProjectIntegrationDiscoveryResult,
 } from '@agentboard/contracts';
-import type {
-  ProjectIntegration as CoreProjectIntegration,
-  ProjectIntegrationCatalogResult as CoreProjectIntegrationCatalogResult,
-  ProjectIntegrationDiscoveryResult as CoreProjectIntegrationDiscoveryResult,
-} from '@agentboard/core';
+import type { ProjectIntegration as CoreProjectIntegration } from '@agentboard/core';
 
 export function toProjectIntegrationDto(integration: CoreProjectIntegration): ProjectIntegration {
   return ProjectIntegrationSchema.parse({
@@ -29,16 +21,4 @@ export function toProjectIntegrationDto(integration: CoreProjectIntegration): Pr
 
 export function toProjectIntegrationDtos(integrations: CoreProjectIntegration[]): ProjectIntegration[] {
   return integrations.map(toProjectIntegrationDto);
-}
-
-export function toProjectIntegrationDiscoveryResultDto(
-  result: CoreProjectIntegrationDiscoveryResult,
-): ProjectIntegrationDiscoveryResult {
-  return ProjectIntegrationDiscoveryResultSchema.parse(result);
-}
-
-export function toProjectIntegrationCatalogResultDto(
-  result: CoreProjectIntegrationCatalogResult,
-): ProjectIntegrationCatalogResult {
-  return ProjectIntegrationCatalogResultSchema.parse(result);
 }
