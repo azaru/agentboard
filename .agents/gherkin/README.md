@@ -114,7 +114,7 @@ ausencia actual o un objetivo futuro explícito.
 
 ## Matrices source-to-behavior
 
-Las seis matrices agrupan superficies repetitivas y explican por qué detalles
+Hay seis matrices más un índice en `coverage/README.md`; las matrices agrupan superficies repetitivas y explican por qué detalles
 privados sin efecto independiente no aparecen como filas:
 
 - [coverage/http-and-ui.md](coverage/http-and-ui.md): 27 rutas API, static/UI,

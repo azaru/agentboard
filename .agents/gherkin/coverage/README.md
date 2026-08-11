@@ -1,6 +1,7 @@
 # Coverage index
 
-Este índice reúne las seis matrices source-to-behavior de la auditoría Gherkin,
+Este índice reúne seis matrices source-to-behavior más un índice en
+`coverage/README.md` para la auditoría Gherkin,
 contrastadas con el estado actual de las fuentes el 2026-08-11. El contenido
 se mantiene manualmente y no se afirma que haya sido generado automáticamente
 ni que dependa de un hash de HEAD.

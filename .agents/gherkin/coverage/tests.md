@@ -80,22 +80,22 @@ The four previously supporting boundary tests are now first-class CP-009 evidenc
 
 | Supporting test behavior | Exact CP-owned Scenario | Evidence |
 | --- | --- | --- |
-| `packages/server/src/http/static.test.ts:83-95` API handler must survive static registration | [CP-009](../control-plane/CP-009-legacy-and-unmounted-surfaces.feature): `API paths stay outside the UI route` | Test-backed; [static.test.ts](../../../packages/server/src/http/static.test.ts#L83). |
-| `packages/server/src/http/routes/projects.test.ts:144-153` templates/tasks return 404 | [CP-009](../control-plane/CP-009-legacy-and-unmounted-surfaces.feature): `Templates and legacy project subroutes are not mounted` | Test-backed; [projects.test.ts](../../../packages/server/src/http/routes/projects.test.ts#L144). |
-| `packages/server/src/http/routes/projectIntegrations.test.ts:109-118` discovery/catalog return 404 | [CP-009](../control-plane/CP-009-legacy-and-unmounted-surfaces.feature): `Integration discovery and catalog routes are not mounted` | Test-backed; [projectIntegrations.test.ts](../../../packages/server/src/http/routes/projectIntegrations.test.ts#L109). |
-| `packages/server/src/server.integration.test.ts:97-111` legacy route families return 404 | [CP-009](../control-plane/CP-009-legacy-and-unmounted-surfaces.feature): `Legacy route families are absent from real server composition` | Test-backed but integration-skipped; [server.integration.test.ts](../../../packages/server/src/server.integration.test.ts#L97). |
+| `packages/server/src/http/static.test.ts:83-95` API handler must survive static registration | [CP-009](../control-plane/CP-009-legacy-and-unmounted-surfaces.feature): `API paths stay outside the UI route` | Test-backed; [packages/server/src/http/static.test.ts](../../../packages/server/src/http/static.test.ts#L83). |
+| `packages/server/src/http/routes/projects.test.ts:144-153` templates/tasks return 404 | [CP-009](../control-plane/CP-009-legacy-and-unmounted-surfaces.feature): `Templates and legacy project subroutes are not mounted` | Test-backed; [packages/server/src/http/routes/projects.test.ts](../../../packages/server/src/http/routes/projects.test.ts#L144). |
+| `packages/server/src/http/routes/projectIntegrations.test.ts:109-118` discovery/catalog return 404 | [CP-009](../control-plane/CP-009-legacy-and-unmounted-surfaces.feature): `Integration discovery and catalog routes are not mounted` | Test-backed; [packages/server/src/http/routes/projectIntegrations.test.ts](../../../packages/server/src/http/routes/projectIntegrations.test.ts#L109). |
+| `packages/server/src/server.integration.test.ts:97-111` legacy route families return 404 | [CP-009](../control-plane/CP-009-legacy-and-unmounted-surfaces.feature): `Legacy route families are absent from real server composition` | Test-backed but integration-skipped; [packages/server/src/server.integration.test.ts](../../../packages/server/src/server.integration.test.ts#L97). |
 
 ## Boundary-scoped rows and mechanical seams
 
 The boundary-scoped rows are not missing product cards. Their exact limits are recorded
 in the inventory rather than silently promoted to full coverage:
 
-- `client.test.ts` proves typed client CRUD/error behavior; it does not prove
+- `packages/api-client/src/client.test.ts` proves typed client CRUD/error behavior; it does not prove
   every route absent from the client surface.
-- `integrationTestGuard.test.ts` parser helpers, the UoW `sameJson` tests,
+- `packages/core/src/integrationTestGuard.test.ts` parser helpers, the UoW `sameJson` tests,
   persistence row guards, presenter tests, and the idempotency helper are
   supporting seams for named public Scenarios.
-- `app.test.ts` proves server composition URL validation, while provider/outbox
+- `packages/server/src/app.test.ts` proves server composition URL validation, while provider/outbox
   URL hardening remains in RT-004/GAP-005.
 - The broad Product Reset route DTO test covers several exact HTTP Scenarios in
   one declaration; it is not evidence for an untested UI.
