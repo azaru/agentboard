@@ -202,8 +202,6 @@ export interface SessionReadRow {
   created_at: Date; updated_at: Date;
 }
 
-export type { SessionReadRow as CollaborativeEditSessionReadRow };
-
 export async function getSessionRow(db: Queryable, projectId: string, sessionId: string): Promise<SessionReadRow | null> {
   const result = await db.query<SessionReadRow>(
     `SELECT id, project_id, jira_work_item_id, stage, status, base_jira_revision, base_jira_hash,
@@ -377,8 +375,6 @@ export interface ExecutionReadRow {
   created_at: Date; updated_at: Date;
 }
 
-export type { ExecutionReadRow as ExecutionSessionReadRow };
-
 export async function getExecution(db: Queryable, projectId: string, sessionId: string): Promise<ExecutionReadRow | null> {
   const result = await db.query<ExecutionReadRow>(
     `SELECT id, project_id, jira_work_item_id, stage, status, base_jira_revision, base_jira_hash,
@@ -434,5 +430,3 @@ export function createPostgresProductResetPersistence(db: pg.Pool): ProductReset
     listExecutions: projectId => listExecutions(db, projectId),
   };
 }
-
-export { claimAgentJobs, getAgentJob, heartbeatAgentJob, markAgentJobFailed, markAgentJobSucceeded };

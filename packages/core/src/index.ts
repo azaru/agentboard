@@ -1,7 +1,4 @@
 export type {
-  Db,
-  EnabledProjectIntegration,
-  Organization,
   Project,
   ProjectIntegration,
 } from './types.js';
@@ -20,32 +17,19 @@ export {
 } from './projects.js';
 export {
   createProjectWithIntegrations,
-  type ProjectIntegrationProvisionInput,
-  type ProjectProvisionInput,
-  type ProjectProvisionResult,
 } from './application/projectProvisioning.js';
 export {
   createProjectIntegrationSettings,
   listProjectIntegrationSettings,
   updateProjectIntegrationSettings,
-  type ProjectIntegrationCreateInput,
-  type ProjectIntegrationManagementInput,
-  type ProjectIntegrationUpdateInput,
 } from './application/projectIntegrationManagement.js';
-
-export {
-  ALLOW_NON_TEST_DATABASE_ENV,
-  extractDatabaseName,
-  isClearlyTestDatabase,
-  shouldSkipIntegrationTests,
-} from './integrationTestGuard.js';
+export { shouldSkipIntegrationTests } from './integrationTestGuard.js';
 
 export {
   createProductResetApplicationService,
   ProductResetError,
   selectGitHubIntegration,
   type CollaborativeEditSessionListFilter,
-  type GitHubIntegrationSelectionCandidate,
   type ProductResetActor,
   type ProductResetApplicationService,
   type ProductResetContextReader,

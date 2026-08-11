@@ -181,8 +181,3 @@ export function createProductResetHttpService(deps: ProductResetServiceDependenc
   };
   return createProductResetApplicationService(coreDeps);
 }
-
-export {
-  selectGitHubIntegration,
-  type GitHubIntegrationSelectionCandidate,
-} from '@agentboard/core';

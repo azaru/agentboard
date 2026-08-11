@@ -2,8 +2,6 @@
   "name": "@agentboard/server",
   "version": "0.1.0",
   "type": "module",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
   "dependencies": {
     "@agentboard/adapter-jira": "workspace:*",
     "@agentboard/adapter-github-prs": "workspace:*",

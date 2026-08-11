@@ -1,8 +1,5 @@
 import type { QueryResultRow } from 'pg';
 import { z } from 'zod';
-import type { Db } from '../../../types.js';
-
-export type ProductResetDb = Db;
 
 export function json(value: unknown): string {
   return JSON.stringify(value);
