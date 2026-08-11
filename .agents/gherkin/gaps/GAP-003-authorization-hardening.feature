@@ -17,6 +17,8 @@
 #   (runner/token/job checks and existence-only project assertion)
 # - packages/core/src/product-reset/application/productResetService.ts:130-150
 #   (application ports accept projectId/actor but not an organization policy)
+# - packages/core/migrations/001_init.sql:50-62
+#   (API-key organization_id and project_id are independent nullable FKs)
 
 @gap @future @phase_2
 Feature: GAP-003 Core authorization hardening for organization and role
@@ -60,3 +62,11 @@ Feature: GAP-003 Core authorization hardening for organization and role
       When the application asserts the project before a runner or Execution operation
       Then it rejects an unknown project
       But it does not independently reject a known project owned by another organization
+
+    @gap
+    Scenario: The current API-key schema does not bind project scope to organization scope
+      Given a persisted API key contains both organization_id and project_id
+      When PostgreSQL checks the API-key row
+      Then it validates each foreign key independently
+      But it does not prove that the referenced project belongs to the referenced organization
+      And the target policy requires one canonical organization/project authorization invariant in core and persistence

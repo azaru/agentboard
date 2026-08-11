@@ -52,7 +52,7 @@ Feature: RT-008 Runner CLI pairing, configuration loading, and daemon polling
       Then stderr contains the generic `[agentboard-product-reset-runner] failed` message
       And the process sets a non-zero exit code without printing a provider body or token
 
-  Rule: Runtime mode uses the documented fallback path and the loader has strict YAML semantics
+  Rule: Runtime mode uses the documented fallback path and the loader exposes its YAML semantics
     Scenario: Runtime mode falls back to runner-product-reset.yaml
       Given the first CLI argument is not `pair` or is absent
       When the CLI starts daemon mode

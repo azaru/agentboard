@@ -3,7 +3,7 @@
 # Evidence:
 # - packages/core/src/auth.ts:1-113
 # - packages/core/src/projects.ts:168-224
-# - packages/core/migrations/001_init.sql:98-119
+# - packages/core/migrations/001_init.sql:50-62,98-119
 # - packages/server/src/http/auth.ts:19-97
 # - packages/core/src/publicBarrel.test.ts:1-13
 # - packages/server/src/create-key.ts:1-44
@@ -81,3 +81,13 @@ Feature: DM-010 API keys, token lookup, and development authentication
       Then verifyToken returns the identity data
       But the project helpers and Product Reset project assertion do not perform an organization-membership authorization decision
       And HTTP route checks remain the current enforcement boundary
+
+  @gap
+  Rule: The API-key table keeps organization and project references independently
+    @gap
+    Scenario: API-key organization and project foreign keys do not enforce the same-org invariant
+      Given an API key row has nullable organization_id and project_id columns
+      When PostgreSQL validates the row
+      Then each identifier is checked against its own organizations or projects table
+      But the baseline has no compound foreign key proving that the project belongs to the organization
+      And direct core authorization remains responsible for the missing relationship policy

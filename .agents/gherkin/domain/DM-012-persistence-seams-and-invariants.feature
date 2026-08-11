@@ -11,6 +11,8 @@
 # - packages/core/src/product-reset/infra/pg/projectRepositories.ts:1-156
 # - packages/core/src/product-reset/infra/pg/productResetPersistence.ts:1-432
 # - packages/core/src/product-reset/infra/pg/collaborativeEditUnitOfWork.integration.test.ts:123-164
+# - packages/core/src/product-reset/infra/pg/collaborativeEditUnitOfWork.test.ts:1-16
+# - packages/core/migrations/001_init.sql:208-314,416-475
 
 @implemented @mvp
 Feature: DM-012 Canonical unit-of-work and raw PostgreSQL persistence seams
@@ -88,3 +90,34 @@ Feature: DM-012 Canonical unit-of-work and raw PostgreSQL persistence seams
       When an upsert supplies a different integration, site, project key, or issue key
       Then the existing row is not silently overwritten
       And the operation fails rather than creating a second conflicting identity
+
+  @gap
+  Rule: Raw SQL constraints are weaker than persistence payload schemas
+    @gap
+    Scenario: A raw conversation reference can target an answer or a closed question
+      Given conversation_turns and active_question_id use only the compound id/session foreign key
+      When a direct SQL caller points question_id or active_question_id at a row of the wrong turn type or status
+      Then the foreign key can accept the identifier if the session matches
+      And the canonical conversation application path remains stricter than this raw seam
+
+    @gap
+    Scenario: A raw outbox payload is checked as an object but not as a provider patch
+      Given an outbox row has a JSON object payload and kind `jira_issue_update`
+      When a direct SQL caller omits the nested Jira identity or sends an invalid patch object
+      Then the SQL object check alone does not validate the nested contract
+      And the canonical `outboxJobs` Zod payload schemas are bypassed by that raw insert
+
+    @gap
+    Scenario: SQL does not enforce every status and proposal combination
+      Given a collaborative-edit row satisfies the enum and all-or-none proposal checks
+      When a raw caller writes a product-invalid status/proposal combination not prohibited by the baseline checks
+      Then PostgreSQL can accept the enum-valid row
+      And only the canonical application transition and proposal policy can reject it
+
+    @gap
+    Scenario: SQL allows attempts above max_attempts unless the worker query filters them
+      Given an agent_jobs or outbox_jobs row has attempts greater than max_attempts
+      When a raw insert or update reaches PostgreSQL
+      Then the non-negative attempts and positive max_attempts checks still pass
+      And no database check enforces attempts less than or equal to max_attempts
+      And the canonical claim query remains the current operational guard

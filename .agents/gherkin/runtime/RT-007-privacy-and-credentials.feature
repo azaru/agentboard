@@ -17,6 +17,8 @@
 # - packages/adapter-kit/src/index.ts:15-20
 # - packages/core/src/credentials.ts:10-58
 # - packages/runner/src/product-reset/process.ts:137-143
+# - packages/server/src/http/presenters/projectIntegrations.ts:1-18
+# - packages/contracts/src/wire/projectAdmin.ts:24-61
 
 @implemented @boundary_simulated @mvp
 Feature: RT-007 Customer-host privacy and integration credentials
@@ -24,18 +26,26 @@ Feature: RT-007 Customer-host privacy and integration credentials
   Background:
     Given Product Reset follows the customer-host boundary from the decision log
 
-  Rule: Inline integration credentials are encrypted and never returned as plaintext DTO fields
+  Rule: Encrypted credential columns are hidden while free-form integration config remains a privacy boundary
     Scenario: An administrator saves inline provider credentials
       Given a project integration is created with inline credentials
       When core persists the integration
       Then it stores encrypted ciphertext, IV, and authentication tag
-      And the public integration DTO exposes only hasCredentials
+      And the public integration DTO exposes credential status through hasCredentials rather than plaintext credential fields
 
     Scenario: A provider operation lacks usable credentials
       Given an enabled integration has no inline encrypted credentials
       When composition resolves provider credentials for Jira, Confluence, or GitHub
       Then the operation returns a safe forbidden/error result
       And it is not recorded as a successful provider effect
+
+    @boundary_simulated @gap
+    Scenario: Encrypted credential columns are hidden but arbitrary integration config is returned
+      Given an integration stores provider secrets in encrypted credential columns and its free-form config contains a secret-like value
+      When the public integration DTO is serialized
+      Then ciphertext, IV, authentication tag, and plaintext credentials are not returned
+      But the current DTO returns the arbitrary config object unchanged
+      And the future target is GAP-009 — `Provider-specific integration config is projected without secret-bearing values`
 
     @boundary_simulated
     Scenario: Missing or invalid credentials encryption keys fail before plaintext persistence

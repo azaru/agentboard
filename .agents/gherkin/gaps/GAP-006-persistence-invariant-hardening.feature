@@ -7,7 +7,7 @@
 # - packages/core/src/product-reset/infra/pg/executionSessions.ts:131-194
 # - packages/core/src/product-reset/infra/pg/collaborativeEditUnitOfWork.ts:309-611
 # - packages/core/src/db.ts:8-27
-# - packages/core/migrations/001_init.sql:121-485
+# - packages/core/migrations/001_init.sql:50-62,121-485
 
 @gap @future @phase_2
 Feature: GAP-006 Persistence invariant hardening
@@ -44,3 +44,24 @@ Feature: GAP-006 Persistence invariant hardening
       When the transaction persists it
       Then a compound FK/check should reject the write before a partially valid aggregate is visible
       And the invariant should be covered by an integration test
+
+    @gap
+    Scenario: A raw conversation FK should require a question target with the expected open state
+      Given a direct SQL caller supplies question_id or active_question_id for a conversation row
+      When the referenced row belongs to the same session but is an answer or already answered question
+      Then the current compound FK can accept the identifier
+      And the future invariant must validate turn type and open-question state before commit
+
+    @gap
+    Scenario: A raw outbox insert should validate the complete Jira payload contract
+      Given a direct SQL caller inserts a `jira_issue_update` object payload
+      When the nested Jira identity, patch, or execution/collaborative subject is malformed
+      Then the current SQL checks only object/presence and selected subject columns
+      And the future invariant must apply the canonical provider payload schema at every persistence entry point
+
+    @gap
+    Scenario: Raw status and retry writes should enforce all lifecycle relationships
+      Given a raw caller writes an enum-valid session status or attempts/max_attempts pair
+      When the status/proposal relationship is product-invalid or attempts exceeds max_attempts
+      Then the current baseline can accept the row
+      And the future invariant must reject it consistently with the canonical application service

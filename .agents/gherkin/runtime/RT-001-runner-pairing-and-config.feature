@@ -14,12 +14,13 @@
 # - packages/core/src/product-reset/infra/pg/productResetPersistence.ts:107-143
 # - packages/runner/src/product-reset/pairing.ts:6-53
 # - packages/runner/src/product-reset/config.ts:41-165,168-196,244-277
+# - packages/contracts/src/product-reset/runner.ts:29-30,76-79
 # - packages/runner/bin/agentboard-product-reset-runner.js:4-21
 # - packages/runner/src/product-reset/pairing.test.ts:11-105
 # - packages/runner/src/product-reset/config.test.ts:23-60
 
 @implemented @boundary_simulated @mvp
-Feature: RT-001 Runner pairing, scope, and strict configuration
+Feature: RT-001 Runner pairing, scope, and configuration boundaries
 
   Background:
     Given Product Reset uses the canonical project and capability model
@@ -60,7 +61,7 @@ Feature: RT-001 Runner pairing, scope, and strict configuration
       Then the route or core service returns a forbidden or stale-fence error
       And the unrelated project or job is not mutated
 
-  Rule: The runtime file is strict and keeps unsafe values out of execution
+  Rule: The runtime file rejects unknown keys and unsafe boundaries while retaining observed permissive seams
     Scenario: A valid runner configuration receives canonical defaults
       Given a configuration with an HTTP(S) URL, project id, token, runner id, command, args, and absolute mappings
       When the runner configuration is parsed
@@ -71,6 +72,15 @@ Feature: RT-001 Runner pairing, scope, and strict configuration
       Given a relative or duplicate local path, an URL with credentials or query, an empty token, invalid timing, or an invalid capability stage
       When the configuration is parsed
       Then parsing fails before a child process or API mutation can start
+
+    @boundary_simulated @gap
+    Scenario: Positive timing, argv, and token length validation is currently permissive
+      Given the YAML contains a fractional positive pollSeconds, a very large positive timeoutSeconds, an argument with surrounding whitespace, or a token longer than the shared 4096-character RunnerToken contract
+      When the runner configuration is parsed
+      Then the current parser accepts positive fractions and has no upper bound for positiveNumber fields
+      And it preserves argument strings without trimming them
+      And it trims a non-empty token but does not enforce the shared runner-token length limit
+      And the future target is GAP-009 — `Runner configuration applies strict numeric, token, and argument normalization`
 
   Rule: Library configuration and CLI bootstrap have separate secret-output boundaries
     @boundary_simulated

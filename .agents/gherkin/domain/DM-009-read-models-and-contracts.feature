@@ -13,6 +13,7 @@
 # - packages/adapter-confluence/src/productReset.ts:33-61,142-196
 # - packages/adapter-github-prs/src/productReset.ts:18-42,80-155
 # - packages/server/src/http/productResetServiceImpl.ts:87-116,118-143,151-168
+# - packages/server/src/http/presenters/projectIntegrations.ts:7-23
 # - packages/server/src/http/errors.ts:8-16
 # - packages/server/src/http/routes/productReset.ts:108-125
 # - packages/contracts/src/product-reset/product-reset.test.ts:129-326
@@ -20,7 +21,8 @@
 @implemented @mvp
 Feature: DM-009 Project Reset read models and transport contracts
   Background:
-    Given contracts are strict Zod schemas at the HTTP boundary
+    Given public body and DTO contracts are strict Zod schemas at the HTTP boundary
+    And selected list-query parsers are separate manual safeParse boundaries with equivalent strict key checks
     And Jira remains the system of record while AgentBoard stores only collaboration state and pending publication metadata
 
   Rule: Public CollaborativeEdit reads are project-scoped and distinguish stored from read-through data
@@ -53,7 +55,8 @@ Feature: DM-009 Project Reset read models and transport contracts
     Scenario: A patch cannot become an unapproved artifact copy
       Given a Jira patch proposal
       When it is validated
-      Then only summary, ADF/null description, labels, and numeric custom fields are allowed
+      Then only summary, ADF/null description, labels, and custom fields keyed by `customfield_<digits>` are allowed
+      And each custom-field value may be any JSON value accepted by the contract
       And an empty patch or unsupported field is rejected
 
     Scenario: Structured evidence, durable jobs, and DTO fields protect local context
@@ -74,11 +77,19 @@ Feature: DM-009 Project Reset read models and transport contracts
       And provider selection/read failures can be normalized to 409
       And the internal adapter classes remain more specific than the consumer-facing conflict
 
-    Scenario: An integration read exposes configuration status without credentials
+    Scenario: An integration read exposes configuration status without dedicated credential columns
       Given an integration has encrypted credentials
       When its public DTO is serialized
       Then it includes provider, config, enabled state, and `hasCredentials`
-      And it does not include plaintext credentials
+      And it does not include the dedicated plaintext credential columns
+
+    @gap
+    Scenario: An integration config value is not proven secret-safe
+      Given an integration config contains a provider secret-shaped value rather than the dedicated credentials object
+      When its public DTO is serialized
+      Then the config value is returned intact because config is an arbitrary record
+      And only the dedicated encrypted credential columns are redacted
+      And provider-specific config projection or secret-key sanitization is not implemented
 
     Scenario: Adapter and core errors use distinct internal taxonomies
       Given a Jira adapter returns a typed provider/revision error or core returns a Product Reset error
@@ -102,3 +113,45 @@ Feature: DM-009 Project Reset read models and transport contracts
       And it does not return persisted deliveries, verification results, or a durable approval provenance link
       And the generic ValidationError boundary used by other HTTP routes maps to 422 `validation_failed`
       And `base_revision_conflict` and `jira_issue_mismatch` are normalized to the HTTP `jira_revision_conflict` code
+
+  Rule: Contract refinements and optional fields preserve their explicit boundaries
+    @implemented
+    Scenario: Repository evidence line ranges reject non-positive or inverted coordinates
+      Given repository evidence has optional lineStart and lineEnd coordinates
+      When either coordinate is zero, negative, fractional, or lineEnd is below lineStart
+      Then RepositoryEvidenceReferenceSchema rejects the evidence
+      And a positive integer range with lineEnd greater than or equal to lineStart remains valid
+
+    @implemented
+    Scenario Outline: Optional and nullable read fields preserve their documented shape
+      Given a canonical contract object omits or supplies the `<field>` field
+      When the object is parsed at the public boundary
+      Then `<field>` accepts the `<shape>` form and keeps omission distinct from explicit null where documented
+
+      Examples:
+        | field           | shape                         |
+        | Jira issueId    | omitted or non-empty string   |
+        | revision updatedAt | omitted or ISO datetime    |
+        | execution baseBranch | omitted or non-empty string |
+        | execution pullRequest | omitted or valid URL       |
+        | session activeJobId | non-null or explicit null    |
+        | session currentIssue | omitted read-through object |
+        | session proposal | explicit null or proposal object |
+        | session failure | explicit null or non-empty string |
+        | runner lastSeenAt | explicit null or ISO datetime |
+
+    @implemented
+    Scenario Outline: Public collection limits remain bounded by contract
+      Given a canonical read or result contains the `<collection>` collection
+      When its length is at most `<limit>` or exceeds `<limit>`
+      Then the contract accepts the bounded form and rejects the over-limit form
+
+      Examples:
+        | collection          | limit |
+        | conversation        | 500   |
+        | session evidence    | 500   |
+        | proposal evidence   | 250   |
+        | execution evidence  | 250   |
+        | execution deliveries | 100  |
+        | claim repositories  | 100   |
+        | claim Confluence    | 100   |
