@@ -11,31 +11,49 @@ function migrationFileNames(): string[] {
     .sort();
 }
 
-describe('project-native migrations', () => {
-  it('keeps the baseline schema project-native instead of board-first', () => {
+describe('Product Reset MVP migrations', () => {
+  it('keeps one clean project-scoped baseline', () => {
     const baseline = fs.readFileSync(baselinePath, 'utf8');
 
     for (const expectedTable of [
       'organizations',
       'projects',
-      'project_workflow',
       'project_integrations',
-      'tasks',
-      'events',
-      'runs',
+      'api_keys',
+      'jira_work_items',
+      'collaborative_edit_sessions',
+      'execution_sessions',
+      'conversation_turns',
+      'agent_jobs',
+      'runner_registrations',
+      'runner_pairings',
+      'project_repositories',
+      'outbox_jobs',
     ]) {
       expect(baseline).toMatch(new RegExp(`create table ${expectedTable}\\b`, 'i'));
     }
 
+    expect(migrationFileNames()).toEqual(['001_init.sql']);
+    for (const removedTable of [
+      'project_workflow',
+      'tasks',
+      'events',
+      'runs',
+      'context_docs',
+      'comments',
+      'processed_webhooks',
+      'agent_profiles',
+      'memory_embeddings',
+    ]) {
+      expect(baseline).not.toMatch(new RegExp(`create table ${removedTable}\\b`, 'i'));
+    }
+
     expect(baseline).not.toMatch(/\bboards\b/i);
     expect(baseline).not.toMatch(/\bboard_id\b/i);
+    expect(baseline).not.toMatch(/\bvector\b/i);
   });
 
-  it('does not carry board-to-project transition migrations', () => {
-    const transitionalMigrations = migrationFileNames().filter(name =>
-      /board.*project|project.*board/i.test(name)
-    );
-
-    expect(transitionalMigrations).toEqual([]);
+  it('does not carry transition or legacy migration files', () => {
+    expect(migrationFileNames()).toEqual(['001_init.sql']);
   });
 });

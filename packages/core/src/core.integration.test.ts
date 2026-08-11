@@ -47,12 +47,15 @@ describe.skipIf(shouldSkipIntegrationTests())('canonical project persistence', (
     expect(await getProject(pool, result.project.id)).toEqual(result.project);
     expect((await listProjects(pool)).some(project => project.id === result.project.id)).toBe(true);
 
-    const workflow = await pool.query('SELECT 1 FROM project_workflow WHERE project_id = $1', [result.project.id]);
-    const profiles = await pool.query('SELECT 1 FROM agent_profiles WHERE project_id = $1', [result.project.id]);
-    const events = await pool.query('SELECT 1 FROM events WHERE project_id = $1', [result.project.id]);
-    expect(workflow.rows).toHaveLength(0);
-    expect(profiles.rows).toHaveLength(0);
-    expect(events.rows).toHaveLength(0);
+    const legacy = await pool.query<{ table_name: string }>(
+      `SELECT table_name
+       FROM information_schema.tables
+       WHERE table_schema = 'public'
+         AND table_name = ANY($1::text[])
+       ORDER BY table_name`,
+      [['project_workflow', 'agent_profiles', 'events']],
+    );
+    expect(legacy.rows).toEqual([]);
 
     await pool.query('DELETE FROM projects WHERE id = $1', [result.project.id]);
   });

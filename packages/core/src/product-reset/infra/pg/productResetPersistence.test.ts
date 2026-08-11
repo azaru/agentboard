@@ -24,7 +24,7 @@ import {
 import { capabilityAllows, runnerCapabilityAllows } from '../../application/runnerCapabilities.js';
 import { createPairing } from './productResetPersistence.js';
 
-const migrationPath = fileURLToPath(new URL('../../../../migrations/028_product_reset_walking_skeleton.sql', import.meta.url));
+const migrationPath = fileURLToPath(new URL('../../../../migrations/001_init.sql', import.meta.url));
 
 describe('product-reset persistence migration', () => {
   const sql = readFileSync(migrationPath, 'utf8');
