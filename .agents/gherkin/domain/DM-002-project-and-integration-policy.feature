@@ -60,7 +60,8 @@ Feature: DM-002 Canonical projects and encrypted project integrations
     Scenario: Missing or ambiguous provider configuration is not success
       Given no matching enabled Jira integration, multiple matching integrations, missing provider credentials, or multiple enabled Confluence integrations
       When Product Reset assembles provider access
-      Then it returns not-found, conflict, or forbidden according to the failure
+      Then selection and credential policy returns not-found, conflict, or forbidden according to the failure
+      And adapter-specific provider read failures are caught by server composition and surfaced as a generic Product Reset conflict
       And it does not report a successful external effect
 
     Scenario: GitHub routing uses a canonical repository identity

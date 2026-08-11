@@ -14,5 +14,6 @@ runner.yaml
 .agentboard
 !.agents/
 .agents/*
+!.agents/decisions.md
 !.agents/gherkin/
 !.agents/gherkin/**

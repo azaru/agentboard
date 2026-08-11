@@ -53,8 +53,9 @@ Feature: RT-002 Multi-repository local context and Git verification
     Scenario: Context carries N repository identities to the local child
       Given the contract permits up to 100 repository identities and selected Confluence documents
       When a runner starts a valid claim
-      Then the runner keeps local paths and read-through source context in customer-host memory and passes them to the child on stdin
-      And the durable job payload does not gain a local path or source body
+      Then the runner keeps local paths and local checkout/source context in customer-host memory and passes those only to the local child on stdin
+      And structured AgentBoard durable job payloads and repository/evidence DTO fields never gain a local path or local source body
+      And free-form result strings are not proven sanitized by this boundary
       And complete/fail mutations send only bounded structured results or generic errors back to AgentBoard
 
     Scenario: A Git command times out, exceeds output, or exits non-zero

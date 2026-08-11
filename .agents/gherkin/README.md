@@ -44,6 +44,8 @@ El status principal se declara en el comentario `# Status:` y en el tag de la
 
 - `@implemented`: comportamiento vigente respaldado por código/tests.
 - `@gap`: ausencia o limitación observable; no es una capacidad entregada.
+- `@future`: comportamiento objetivo o hardening aún no entregado; se usa en
+  una `Rule`/`Scenario` junto con `@gap` cuando la ausencia es explícita.
 
 La fase es independiente del status:
 
@@ -52,23 +54,26 @@ La fase es independiente del status:
   implementado.
 
 Un `@gap` o `@future` colocado delante de una `Rule` o `Scenario` limita solo
-esa regla/escenario. No se propaga automáticamente al status principal de una
-tarjeta que también contiene comportamiento implementado. `@boundary_simulated`
-identifica una frontera HTTP, runner o provider comprobada con contratos,
-clientes o mocks, no una capacidad adicional de la UI. Los tags de dominio
-(`@auth`, `@projects`, `@runner`, `@contracts`, etc.) sirven para filtrar.
+esa regla/escenario. Un `@implemented` explícito en una regla/escenario marca
+comportamiento observado aunque la tarjeta catalogue una ausencia distinta;
+ningún tag de detalle cambia el status principal de la tarjeta. No se propaga
+automáticamente un gap a una tarjeta que también contiene comportamiento
+implementado. `@boundary_simulated` identifica una frontera HTTP, runner o
+provider comprobada con contratos, clientes o mocks, no una capacidad adicional
+de la UI. Los tags de dominio (`@auth`, `@projects`, `@runner`, `@contracts`,
+etc.) sirven para filtrar.
 
 ## Evidence and syntax
 
 Cada Feature tiene metadata normalizada:
 
 ```gherkin
-# Card: DM-000 — stable title
+# Card: <CARD-ID> — stable title
 # Status: @implemented
 # Evidence:
 # - packages/core/src/example.ts:10-20
 @implemented @mvp
-Feature: DM-000 Stable title
+Feature: <CARD-ID> Stable title
   Background:
     Given ...
   Rule: ...

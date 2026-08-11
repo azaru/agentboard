@@ -2,7 +2,7 @@
 
 # Status: @implemented
 # Identity-only MVP; catalog/discovery, Enterprise, and pull-request operations
-# are absent and tagged at their Rule.
+# are not exported by this surface and are tagged at their Rule.
 
 # Actor/capability
 # project administrator registers a repository; runner uses the canonical
@@ -10,6 +10,7 @@
 
 # Evidence:
 # - packages/adapter-github-prs/src/productReset.ts:39-80,93-155,167-271
+# - packages/adapter-github-prs/src/index.ts:1-6
 # - packages/adapter-github-prs/src/productReset.test.ts:22-187
 # - packages/core/src/product-reset/application/productResetService.ts:177-202,450-454
 # - packages/server/src/http/productResetServiceImpl.ts:151-169
@@ -44,6 +45,7 @@ Feature: RT-006 GitHub repository identity and integration selection
       Given no enabled integration, multiple matching integrations, or unavailable credentials
       When repository registration is requested
       Then it returns not_found, conflict, or forbidden and does not persist a fake identity
+      And when a selected integration's provider read fails, server composition collapses that read failure to generic Product Reset conflict
 
     Scenario: A non-GitHub locator fails contract validation
       Given a repository locator whose provider is not `github`
@@ -51,16 +53,18 @@ Feature: RT-006 GitHub repository identity and integration selection
       Then it returns HTTP 400 `bad_request`
       And it does not invoke integration selection or persist a repository identity
 
-  Rule: GitHub provider errors have stable retry taxonomy and safe messages
+  Rule: GitHub provider errors have an adapter-local retry taxonomy and safe messages
     Scenario: GitHub metadata status determines the provider outcome
       Given GitHub returns 404, 401/403, 429/5xx, another HTTP status, malformed JSON, or a network failure
       When the identity read completes
       Then the adapter returns not_found, forbidden, retryable, invalid, invalid, or retryable respectively
       And it does not expose response bodies or the bearer token
+      And these GitHubRepositoryError classes are not the HTTP Product Reset error classes
 
   @gap @future
-  Rule: Catalog, Enterprise and PR operations are deliberately absent from this runtime card
-    Scenario: Discovery and catalog routes are requested
-      Given a client requests the integration discovery or catalog endpoints
-      When the server resolves routes
-      Then it returns 404 because the identity-only MVP has no such operation
+  Rule: Catalog, Enterprise, and PR operations are outside the exported identity-only surface
+    Scenario: A consumer requires repository catalog or PR operations
+      Given the adapter exports `readGitHubRepositoryIdentity` only
+      When a consumer composes a catalog, Enterprise, or pull-request operation
+      Then the current adapter surface exposes no such operation
+      And this card makes no claim about an unexported HTTP route

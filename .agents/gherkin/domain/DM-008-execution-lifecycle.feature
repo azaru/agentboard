@@ -2,6 +2,8 @@
 # Status: @implemented (backend; no UI surface)
 # Evidence:
 # - packages/contracts/src/product-reset/execution.ts:16-113
+# - packages/adapter-jira/src/productReset.ts:90-108,395-469
+# - packages/adapter-jira/src/productReset.test.ts:78-103
 # - packages/core/src/product-reset/application/productResetService.ts:520-553
 # - packages/core/src/product-reset/infra/pg/productResetPersistence.ts:269-368
 # - packages/core/src/product-reset/infra/pg/executionSessions.ts:4-194
@@ -14,6 +16,7 @@
 Feature: DM-008 Execution backend lifecycle
   Background:
     Given a project-scoped Jira locator resolves to a canonical snapshot and repository context is available
+    And the official Jira adapter validates the locator site, project key, issue key, and optional issue id against the provider response
     And product policy expects the Jira issue to have been approved before Execution
     And the current backend does not verify or persist that approval provenance
     And the only Execution stage is `implementation`
@@ -25,7 +28,7 @@ Feature: DM-008 Execution backend lifecycle
       Then it records the canonical Jira work item identity and revision/hash
       And creates a queued Execution session
       And enqueues one durable execution job with an implementation payload
-      And it does not check for or store a preceding CollaborativeEdit approval reference
+      And core does not independently assert or store a preceding CollaborativeEdit approval/provenance reference
 
     Scenario: Repeating an Execution start replays the existing session
       Given an Execution already exists for the project, Jira work item, and start key

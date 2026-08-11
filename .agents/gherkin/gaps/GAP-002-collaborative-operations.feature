@@ -25,13 +25,13 @@ Feature: GAP-002 Collaborative edit reject, cancel, and public retry operations
   Background:
     Given a project-scoped collaborative-edit session is visible to an authorized actor
 
-  @implemented
-  Rule: Internal publication retry exists without a public surface
+  Rule: Internal publication retry is an observed seam, but public retry is absent
     Scenario: Core reopens a failed publication with the original ownership
       Given a failed publication retains its original outbox job id
       When the internal `retryPublish` use case is invoked
       Then it reopens the session for publication without creating a second Jira update job
       And no ProductResetApplicationService, HTTP route, typed client method, or web control exposes that retry
+      And the gap is the missing public service, HTTP, client, and UI operation
 
   Rule: A human should be able to reject a draft without publishing Jira
     Scenario: An administrator rejects a proposal

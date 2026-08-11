@@ -32,7 +32,10 @@ Feature: RT-004 Jira read, workspace link, patch, conflict, and outbox provider 
     Scenario: Jira identity drift, malformed JSON, incomplete fields, or missing credentials is observed safely
       Given the provider returns another site, project, issue key/id, invalid JSON, or incomplete fields
       When the read is attempted
-      Then the adapter returns a validation or provider error without exposing the response body
+      Then the adapter returns its ValidationError for malformed/mismatched input or JiraProviderError with action/status/retryable for provider/network failures
+      And it does not expose the response body
+      And these adapter classes are not the same as the HTTP Product Reset error classes
+      And the HTTP Product Reset composition collapses adapter read failures to generic Product Reset conflict before serialization
 
   Rule: Workspace publication is one stable remote link and never a Jira comment
     Scenario: A workspace link is upserted idempotently
@@ -71,4 +74,4 @@ Feature: RT-004 Jira read, workspace link, patch, conflict, and outbox provider 
     Scenario: Provider outage, non-retryable conflict, missing credentials, or stale fence is handled
       Given Jira returns network/429/5xx, a 4xx conflict, credentials are absent, or the acknowledgement fence is stale
       When the worker processes the effect
-      Then retryable failures return to failed with delay, non-retryable failures dead-letter, and stale acknowledgements do not mutate the session
+      Then retryable provider failures return to failed with delay, non-retryable failures dead-letter, and stale acknowledgements do not mutate the session

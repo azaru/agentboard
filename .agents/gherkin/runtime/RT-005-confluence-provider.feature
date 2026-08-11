@@ -38,6 +38,8 @@ Feature: RT-005 Confluence selected-page read-through
       When the page read completes
       Then the result is respectively not_found, forbidden, retryable, invalid, or retryable
       And response bodies and credential-bearing provider errors are not returned
+      And these ConfluenceReadError categories remain adapter-local rather than a uniform HTTP taxonomy
+      And server composition catches provider read failures and surfaces a generic Product Reset conflict
 
   Rule: Site and page identity are checked before context is delivered
     Scenario: A page URL outside the configured site is rejected before HTTP

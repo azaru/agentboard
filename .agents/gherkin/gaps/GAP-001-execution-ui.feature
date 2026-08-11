@@ -27,7 +27,7 @@ Feature: GAP-001 Execution UI and result read model
 
   Background:
     Given the current web application has no execution route or execution screen
-    And the future UI should start from an approved Jira issue even though the current backend does not enforce that gate
+    And the future UI should start from an approved Jira issue, although the current backend accepts a locator without proving approval provenance
 
   Rule: The control plane should expose execution creation and project-scoped history
     Scenario: An administrator starts an execution from an approved Jira issue

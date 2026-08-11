@@ -9,6 +9,10 @@
 # - packages/contracts/src/wire/apiError.ts:1-8
 # - packages/core/src/product-reset/application/productResetService.ts:272-356,540-553
 # - packages/core/src/product-reset/infra/pg/productResetPersistence.ts:216-258
+# - packages/adapter-jira/src/productReset.ts:62-108,258-343,358-469
+# - packages/adapter-confluence/src/productReset.ts:33-61,142-196
+# - packages/adapter-github-prs/src/productReset.ts:18-42,80-155
+# - packages/server/src/http/productResetServiceImpl.ts:87-116,118-143,151-168
 # - packages/server/src/http/errors.ts:8-16
 # - packages/server/src/http/routes/productReset.ts:108-125
 # - packages/contracts/src/product-reset/product-reset.test.ts:129-326
@@ -52,11 +56,13 @@ Feature: DM-009 Project Reset read models and transport contracts
       Then only summary, ADF/null description, labels, and numeric custom fields are allowed
       And an empty patch or unsupported field is rejected
 
-    Scenario: Repository and Confluence context is metadata-only at persistence boundaries
+    Scenario: Structured evidence, durable jobs, and DTO fields protect local context
       Given a runner claim includes repository identities and selected Confluence bodies
-      When evidence or durable job payloads are validated
-      Then repository evidence contains relative metadata only
-      And local paths, source bodies, model credentials, and Confluence bodies are not accepted in persisted contracts
+      When structured evidence, durable job payloads, or public DTO fields are validated or serialized
+      Then persisted repository evidence contains relative metadata only
+      And local checkout paths, local source bodies, and model credentials are not accepted in those structured fields
+      And read-through Confluence bodies remain ephemeral claim context rather than persisted data
+      And free-form question text, proposal rationale, and error strings are not proven sanitized by these schemas
 
   Rule: Public project and error DTOs are canonical and secret-safe
     Scenario: An integration read exposes configuration status without credentials
@@ -69,11 +75,13 @@ Feature: DM-009 Project Reset read models and transport contracts
       Given a Jira adapter returns a typed provider/revision error or core returns a Product Reset error
       When the outbox or HTTP boundary handles it
       Then provider retryability and revision conflicts remain adapter/outbox concerns for retry or dead-letter processing
-      And the HTTP boundary maps malformed input to 400, forbidden to 403, not-found to 404, and other Product Reset errors to 409
+      And adapter error classes are provider-specific rather than one uniform taxonomy
+      And server composition may collapse provider selection/read failures to a generic Product Reset conflict
 
     Scenario: Known transport errors use the canonical envelope
       Given a route parser or Product Reset service raises a known error
       When the server maps it
       Then the response shape is `{ error: { code, message } }`
-      And malformed input is 400 while forbidden, not-found, and conflict classes map to their documented status codes
+      And Product Reset route-parser errors are 400, Product Reset forbidden is 403, not-found is 404, and other Product Reset errors are 409
+      And the generic ValidationError boundary used by other HTTP routes maps to 422 `validation_failed`
       And `base_revision_conflict` and `jira_issue_mismatch` are normalized to the HTTP `jira_revision_conflict` code

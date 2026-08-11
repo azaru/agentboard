@@ -93,6 +93,7 @@ Feature: CP-004 GitHub repository mappings and runner pairing onboarding
       Then it uses the current AgentBoard origin and project ID
       And it includes placeholders for runner ID, runner token and local clone paths
       And it does not include model credentials, local Git credentials, or source content
+      And actual local clone paths, local model/agent credentials, and local Git credentials remain on the customer host
       And provider integration credentials remain in the separate encrypted server-side setup
 
   @gap @future
