@@ -7,6 +7,6 @@
   "include": ["src"],
   "references": [
     { "path": "../adapter-kit" },
-    { "path": "../core" }
+    { "path": "../contracts" }
   ]
 }

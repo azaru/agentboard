@@ -6,8 +6,6 @@
   "types": "./dist/index.d.ts",
   "dependencies": {
     "@agentboard/adapter-kit": "workspace:*",
-    "@agentboard/contracts": "workspace:*",
-    "@agentboard/core": "workspace:*",
-    "fastify": "^5.1.0"
+    "@agentboard/contracts": "workspace:*"
   }
 }

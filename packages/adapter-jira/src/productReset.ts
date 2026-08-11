@@ -1,13 +1,11 @@
 import { createHash } from 'node:crypto';
 import {
   basicJsonHeaders,
+  ConflictError,
   credentialString,
   normalizeAtlassianBaseUrl,
-} from '@agentboard/adapter-kit';
-import {
-  ConflictError,
   ValidationError,
-} from '@agentboard/core';
+} from '@agentboard/adapter-kit';
 import {
   JiraAdfDocumentSchema,
   JiraIssueIdentitySchema,

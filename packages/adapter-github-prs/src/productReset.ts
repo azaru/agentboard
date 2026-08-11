@@ -1,4 +1,4 @@
-import { ValidationError } from '@agentboard/core';
+import { ValidationError } from '@agentboard/adapter-kit';
 import {
   RepositoryIdentitySchema,
   RepositoryLocatorSchema,

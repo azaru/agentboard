@@ -9,7 +9,6 @@ import {
   type ConfluenceCredentials,
   type ConfluencePage,
 } from './client.js';
-import { confluenceStorageToMarkdown } from './renderers.js';
 
 const MAX_PAGES_PER_READ = 100;
 const MAX_BODY_CHARACTERS = 250_000;
@@ -274,12 +273,40 @@ function normalizeTitle(value: string | undefined, pageId: string): string {
 function pageBodyText(page: ConfluencePage): string {
   const body = page.body as ConfluenceBody | undefined;
   const storage = formatValue(body?.storage);
-  if (storage) return confluenceStorageToMarkdown(storage);
+  if (storage) return storageToMarkdown(storage);
   const plaintext = formatValue(body?.plaintext) ?? formatValue(body?.view) ?? formatValue(body?.export_view);
-  if (plaintext) return confluenceStorageToMarkdown(plaintext);
+  if (plaintext) return storageToMarkdown(plaintext);
   const atlas = formatValue(body?.atlas_doc_format);
   if (atlas) return atlasDocumentToText(atlas);
   return '';
+}
+
+function storageToMarkdown(storage: string): string {
+  return decodeEntities(storage)
+    .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, (_, text) => `\n# ${stripTags(text)}\n`)
+    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, (_, text) => `\n## ${stripTags(text)}\n`)
+    .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, (_, text) => `\n### ${stripTags(text)}\n`)
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_, text) => `\n- ${stripTags(text)}`)
+    .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, (_, text) => `\n${stripTags(text)}\n`)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function decodeEntities(value: string): string {
+  return value
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+}
+
+function stripTags(value: string): string {
+  return decodeEntities(value.replace(/<[^>]+>/g, ' ')).replace(/[ \t]+/g, ' ').trim();
 }
 
 function formatValue(value: ConfluenceBodyFormat | undefined): string | undefined {

@@ -1,18 +1,23 @@
-export function asRecord(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
+export class ValidationError extends Error {
+  constructor(message: string, readonly errors: string[] = [message]) {
+    super(message);
+    this.name = 'ValidationError';
+  }
 }
 
-export function optionalString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+export class ConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConflictError';
+  }
 }
 
 export function credentialString(
   credentials: Record<string, unknown> | null | undefined,
   key: string
 ): string | undefined {
-  return optionalString(asRecord(credentials)[key]);
+  const value = credentials?.[key];
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
 export function normalizeAtlassianBaseUrl(raw: string): string {
@@ -42,22 +47,4 @@ export function basicJsonHeaders(
     Accept: 'application/json',
     ...extraHeaders,
   };
-}
-
-export function readStateMap(
-  config: Record<string, unknown>,
-  aliases: string[] = []
-): Record<string, string> {
-  const keys = ['stateMap', ...aliases];
-  for (const key of keys) {
-    const value = config[key];
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      const result: Record<string, string> = {};
-      for (const [externalState, logicalState] of Object.entries(value)) {
-        if (typeof logicalState === 'string') result[externalState] = logicalState;
-      }
-      return result;
-    }
-  }
-  return {};
 }

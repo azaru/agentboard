@@ -32,9 +32,6 @@ importers:
       '@agentboard/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@agentboard/core':
-        specifier: workspace:*
-        version: link:../core
 
   packages/adapter-github-prs:
     dependencies:
@@ -44,12 +41,6 @@ importers:
       '@agentboard/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@agentboard/core':
-        specifier: workspace:*
-        version: link:../core
-      fastify:
-        specifier: ^5.1.0
-        version: 5.8.5
 
   packages/adapter-jira:
     dependencies:
@@ -59,12 +50,6 @@ importers:
       '@agentboard/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@agentboard/core':
-        specifier: workspace:*
-        version: link:../core
-      fastify:
-        specifier: ^5.1.0
-        version: 5.8.5
 
   packages/adapter-kit: {}
 
