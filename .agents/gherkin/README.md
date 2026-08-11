@@ -32,10 +32,14 @@ persiste únicamente coordinación, read models y el patch pendiente de
 publicación; no es un segundo ticket, especificación ni almacén documental.
 CollaborativeEdit conserva conversación/propuesta hasta la publicación; los
 read models de Execution conservan estado y revisiones, mientras que las
-entregas/resultados detallados siguen siendo un gap. Confluence es contexto
-read-only. El runner, clones locales, source code, credenciales Git/modelo y
-paths locales permanecen en el host del cliente; solo identidades y resultados
-estructurados cruzan la frontera AgentBoard.
+entregas/resultados detallados siguen siendo un gap. Jira snapshot y el
+contenido de Confluence seleccionado pueden fluir de forma efímera por el
+claim del control plane hacia el runner como contexto read-through; no se
+persisten como un artefacto aprobado paralelo ni como almacén de source.
+El runner, clones locales, source code, credenciales Git/modelo y paths locales
+permanecen en el host del cliente y no entran en payloads estructurados de
+AgentBoard; los strings libres tienen las limitaciones de sanitización
+documentadas en las tarjetas runtime.
 
 ## Status, phase and scope tags
 

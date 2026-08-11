@@ -29,7 +29,7 @@ Feature: RT-002 Multi-repository local context and Git verification
       When it verifies each mapping with Git before starting the agent
       Then each local root and origin are checked
       And no checkout state is written
-      And all local paths are provided only to the local child process
+      And the runner holds, resolves, and verifies those local paths in customer-host memory, then supplies the local context to the child through stdin/cwd
 
     Scenario: A missing, duplicate, or unconfigured mapping fails before execution
       Given a claim contains a mapping key absent from local configuration or repeats a key or path
@@ -53,8 +53,8 @@ Feature: RT-002 Multi-repository local context and Git verification
     Scenario: Context carries N repository identities to the local child
       Given the contract permits up to 100 repository identities and selected Confluence documents
       When a runner starts a valid claim
-      Then the runner keeps local paths and local checkout/source context in customer-host memory and passes those only to the local child on stdin
-      And structured AgentBoard durable job payloads and repository/evidence DTO fields never gain a local path or local source body
+      Then the runner holds local paths and local checkout/source context in customer-host memory and supplies them to the local child through stdin/cwd
+      And structured AgentBoard API payloads for durable jobs, evidence, and DTOs never include a local path or local source body
       And free-form result strings are not proven sanitized by this boundary
       And complete/fail mutations send only bounded structured results or generic errors back to AgentBoard
 

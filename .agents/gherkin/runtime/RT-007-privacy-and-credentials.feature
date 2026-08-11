@@ -39,8 +39,8 @@ Feature: RT-007 Customer-host privacy and integration credentials
     Scenario: A valid claim executes with local context
       Given the claim contains repository identities but no local paths
       When the runner starts the local child
-      Then the runner keeps local paths and local checkout/source context in customer-host memory and passes those only to the child
-      And structured AgentBoard claim metadata, durable job payloads, and DTO fields contain neither local paths nor local source bodies
+      Then the runner holds, resolves, and verifies local paths and local checkout/source context on the customer host and supplies them to the child through stdin/cwd
+      And structured AgentBoard API payloads for durable jobs, evidence, and DTOs contain neither local paths nor local source bodies
       And free-form question, rationale, and error strings are not proven sanitized by this boundary
       And complete/fail API payloads contain no local path
 

@@ -9,7 +9,7 @@
 # identity to verify a local clone.
 
 # Evidence:
-# - packages/adapter-github-prs/src/productReset.ts:39-80,93-155,167-271
+# - packages/adapter-github-prs/src/productReset.ts:1-7,39-80,93-155,167-285
 # - packages/adapter-github-prs/src/index.ts:1-6
 # - packages/adapter-github-prs/src/productReset.test.ts:22-187
 # - packages/core/src/product-reset/application/productResetService.ts:177-202,450-454
@@ -57,9 +57,10 @@ Feature: RT-006 GitHub repository identity and integration selection
     Scenario: GitHub metadata status determines the provider outcome
       Given GitHub returns 404, 401/403, 429/5xx, another HTTP status, malformed JSON, or a network failure
       When the identity read completes
-      Then the adapter returns not_found, forbidden, retryable, invalid, invalid, or retryable respectively
-      And it does not expose response bodies or the bearer token
-      And these GitHubRepositoryError classes are not the HTTP Product Reset error classes
+      Then provider HTTP statuses return GitHubRepositoryError with not_found, forbidden, retryable, or invalid status/retryability classification
+      And malformed JSON, incomplete payloads, and identity mismatches can surface adapter-kit ValidationError instead
+      And server composition normalizes either adapter failure to the documented consumer-facing Product Reset conflict
+      And neither path exposes response bodies or the bearer token
 
   @gap @future
   Rule: Catalog, Enterprise, and PR operations are outside the exported identity-only surface
