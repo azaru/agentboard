@@ -2,6 +2,7 @@
 # Status: @implemented
 # Evidence:
 # - packages/server/src/app.ts:46-98
+# - packages/server/src/app.ts:55-72
 # - packages/server/src/http/auth.ts:19-90
 # - packages/server/src/http/errors.ts:8-16
 # - packages/server/src/http/routes/projects.ts:34-80
@@ -83,6 +84,15 @@ Feature: CP-007 HTTP API surface and boundary contracts
       Then the corresponding stored value is retained
       When the same fields are supplied as `null`
       Then the corresponding reference or encrypted material is cleared
+
+  Rule: Unexpected exceptions use the global internal error boundary
+
+    @boundary_simulated @gap @privacy
+    Scenario: An unexpected handler error returns its raw message in internal_error
+      Given a route handler throws `Error('provider secret detail')`
+      When the global Fastify error handler catches the exception
+      Then it returns status 500 with `{ error: { code: "internal_error", message: "provider secret detail" } }`
+      And the current boundary logs the stack but does not redact the raw error message
 
   Rule: CollaborativeEdit routes expose the human-agent boundary and list filters
 

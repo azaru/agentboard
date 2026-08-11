@@ -1,5 +1,6 @@
 # Card: DM-008 — execution-lifecycle
-# Status: @implemented (backend; no UI surface)
+# Status: @implemented
+# Backend implementation is phase 2 and has no UI surface.
 # Evidence:
 # - packages/contracts/src/product-reset/execution.ts:16-113
 # - packages/adapter-jira/src/productReset.ts:90-108,395-469
@@ -16,7 +17,7 @@
 Feature: DM-008 Execution backend lifecycle
   Background:
     Given a project-scoped Jira locator resolves to a canonical snapshot and repository context is available
-    And the official Jira adapter validates the locator site, project key, issue key, and optional issue id against the provider response
+    And the official Jira adapter checks the configured credential base against the locator before HTTP and validates project key, issue key, and optional issue id from the response payload
     And product policy expects the Jira issue to have been approved before Execution
     And the current backend does not verify or persist that approval provenance
     And the only Execution stage is `implementation`

@@ -48,6 +48,17 @@ Feature: CP-001 admin session and same-origin bearer access
   @gap @future
   Rule: Token expiry and storage write failures have no dedicated recovery UI
 
+    Scenario: Session storage read throws at startup
+      Given `sessionStorage.getItem` throws while the application initializes
+      When the auth store reads the browser token
+      Then it returns no token and the application shows the admin token form
+
+    Scenario: Session storage clear throws during sign-out
+      Given an authenticated application and `sessionStorage.removeItem` throws
+      When the administrator presses `Sign out`
+      Then the storage exception is swallowed
+      And the in-memory token is cleared and the admin token form is shown
+
     Scenario: The stored token is rejected by the API
       Given `sessionStorage` contains a token that the server rejects with 401
       When the first API request is made

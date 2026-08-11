@@ -87,6 +87,17 @@ Feature: CP-004 GitHub repository mappings and runner pairing onboarding
       Then the server returns a canonical runner registration and scoped runner token
       And the browser is not involved in the exchange
 
+    Scenario: A revoked runner is rendered with a danger status
+      Given the runner list contains a registration with status `revoked`
+      When the Runner panel renders
+      Then it shows the runner row with the `Revoked` danger badge
+
+    Scenario: Pairing onboarding uses a mapping sentinel when none are enabled
+      Given the setup data contains no enabled repository mappings
+      When the web view builds onboarding text
+      Then the runtime config includes `<MAPPING_KEY_FROM_SETUP>` and a local clone placeholder
+      And no repository path is sent to the server
+
     Scenario: Pairing onboarding contains only customer-side placeholders
       Given enabled mapping keys are `payments` and `docs`
       When the web view builds onboarding text

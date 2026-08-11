@@ -5,6 +5,7 @@
 # - packages/adapter-jira/src/productReset.ts:162-209,458-469,496-525,549-561
 # - packages/adapter-jira/src/productReset.test.ts:137-150,197-224,226-300
 # - packages/server/src/productResetOutbox.ts:104-123,163-179
+# - packages/server/src/app.ts:55-72
 # - packages/core/src/product-reset/domain/transitions.ts:145-184
 # - packages/server/src/http/productResetServiceImpl.ts:57-84
 
@@ -44,6 +45,13 @@ Feature: GAP-007 Jira data, URL, and error safety
       When the value is persisted in conversation or session metadata
       Then it is not proven to be sanitized by the structured DTO schemas
       And outbox redaction does not retroactively sanitize arbitrary persisted free-form fields
+
+    @gap @privacy
+    Scenario: The global internal error boundary leaks an unexpected exception message
+      Given a route handler throws an error containing provider or credential detail
+      When the global HTTP error handler serializes the failure
+      Then the `internal_error` response contains the raw `error.message`
+      And a future privacy boundary should replace it with a safe generic message
 
   Rule: URLs must have one safe canonical policy across UI, outbox, and provider adapters
     @gap

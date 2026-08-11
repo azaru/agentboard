@@ -117,6 +117,12 @@ Feature: CP-005 CollaborativeEdit list, workspace and Jira approval
       And a successful detail response replaces the workspace
       And the answer textarea is cleared
 
+    Scenario: An answer error preserves the text for retry
+      Given the answer textarea contains a non-empty answer
+      When the answer request returns an API error
+      Then the conversation panel shows the API message
+      And it keeps the entered answer and leaves the Send answer action available for retry
+
     Scenario: An empty answer is submitted
       Given the answer textarea is blank
       When the administrator presses `Send answer`
@@ -156,6 +162,12 @@ Feature: CP-005 CollaborativeEdit list, workspace and Jira approval
       Then the workspace is refreshed
       And the proposal panel says `Jira changed before approval`
       And the administrator must review the refreshed diff before another approval
+
+    Scenario: An approval error does not silently publish
+      Given a draft-ready proposal is visible
+      When the approval request returns an API error
+      Then the proposal panel shows the API message
+      And it keeps the proposal and diff visible without changing the workspace to publishing
 
     Scenario: Approval is attempted before draft state
       Given the workspace status is queued, agent_working, publishing, completed or failed

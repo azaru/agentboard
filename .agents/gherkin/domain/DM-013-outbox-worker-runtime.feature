@@ -1,5 +1,6 @@
 # Card: DM-013 — outbox-worker-runtime
-# Status: @implemented (standalone worker; HTTP startup is separate)
+# Status: @implemented
+# The worker is standalone; HTTP startup is separate.
 # Evidence:
 # - packages/server/src/outboxWorker.ts:1-90
 # - packages/server/src/outboxWorker.test.ts:7-40

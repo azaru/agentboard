@@ -1,15 +1,16 @@
 # Coverage index
 
 Este índice reúne las tres matrices source-to-behavior de la auditoría
-Gherkin. La base de lectura es el estado de fuentes en c122e75, revisado el
-2026-08-11; el contenido es mantenido manualmente y no se afirma que haya sido
-generado automáticamente.
+Gherkin, contrastadas con el estado actual de las fuentes el 2026-08-11. El
+contenido es mantenido manualmente y no se afirma que haya sido generado
+automáticamente.
 
 ## Matrices
 
 - [HTTP, API-client and UI](http-and-ui.md): 27 superficies públicas de API,
-  entrega static/UI, 25 métodos públicos del AgentBoardApiClient y los flujos
-  de navegación, setup, CollaborativeEdit y feedback.
+  entrega static/UI, 25 métodos de producto del AgentBoardApiClient más los
+  dos métodos públicos heredados del transporte (`raw()` y `request()`), y los
+  flujos de navegación, setup, CollaborativeEdit y feedback.
 - [Runtime and providers](runtime-and-providers.md): runner barrel, CLI y
   daemon customer-owned, proceso hijo, pairing/config, leases, outbox worker,
   adapter-kit, Jira, Confluence, GitHub y composición server.
@@ -26,9 +27,10 @@ La cobertura se organiza por consumidores reales, no por nombres de archivos:
   Execution; la matriz distingue parser, auth, scope y errores normalizados.
 - Static/UI cubre el redirect y fallback SPA, cache headers, traversal,
   startup de build, navegación, setup, workspace y ausencia de UI Execution.
-- Los 25 métodos públicos del api-client se enumeran individualmente,
-  incluyendo serialización de filtros, 204 sin contenido y las operaciones de
-  runner/job.
+- Los 25 métodos públicos de producto del api-client se enumeran
+  individualmente, incluyendo serialización de filtros, 204 sin contenido y
+  las operaciones de runner/job; `raw()` y `request()` se indexan aparte como
+  los dos métodos públicos heredados del transporte.
 - Core/domain/PG/migration/outbox cubre los dos primitives, auth/API keys,
   proyectos, credenciales cifradas, conversación, propuestas, approval,
   idempotencia, optimistic concurrency, UoW frente a helpers raw, leases,

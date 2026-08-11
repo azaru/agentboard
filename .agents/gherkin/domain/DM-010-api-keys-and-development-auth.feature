@@ -5,7 +5,8 @@
 # - packages/core/src/projects.ts:168-224
 # - packages/core/migrations/001_init.sql:98-119
 # - packages/server/src/http/auth.ts:19-97
-# - packages/core/src/publicBarrel.test.ts:1-14
+# - packages/core/src/publicBarrel.test.ts:1-13
+# - packages/server/src/create-key.ts:1-44
 
 @implemented @mvp
 Feature: DM-010 API keys, token lookup, and development authentication
@@ -45,6 +46,32 @@ Feature: DM-010 API keys, token lookup, and development authentication
       When all persisted rows are later removed and the development token is presented
       Then the module does not restore the synthetic development identity
       And lookup remains database-only until the process/module is recreated
+
+  @operator_only @boundary_simulated
+  Rule: The create-key CLI is an operator security boundary
+    Scenario: Required CLI arguments are enforced before pool creation
+      Given create-key argv omits `--name` or `--role`
+      When the CLI parses and validates its arguments
+      Then it writes the usage line to stderr and exits with status 1
+      And it does not create a database pool
+
+    Scenario: Unknown CLI flags are ignored and the last recognized value wins
+      Given create-key argv contains an unknown flag and repeats `--name` or `--role`
+      When `parseArgs` scans the arguments
+      Then the unknown flag is ignored
+      And the last supplied value for each recognized option is retained
+
+    Scenario: Capabilities CSV is trimmed and forwarded with role and project
+      Given argv contains `--role worker`, `--project project-1` and `--capabilities clarify, ,implement`
+      When the CLI builds the `createApiKey` call
+      Then it passes role `worker`, project `project-1` and capabilities `['clarify', 'implement']`
+      And empty capability entries are omitted
+
+    Scenario: The CLI closes its pool and prints only the one-time plaintext token
+      Given required arguments are valid and `createApiKey` resolves `{ id, token }`
+      When the CLI completes the database operation
+      Then it awaits `pool.end()` from the `finally` block
+      And stdout contains the raw plaintext token only, not its hash or a JSON envelope
 
   Rule: Direct core callers retain an organization/project authorization seam
     @gap

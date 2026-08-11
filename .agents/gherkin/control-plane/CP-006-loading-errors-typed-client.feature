@@ -116,6 +116,20 @@ Feature: CP-006 loading, empty, error and strict typed-client behavior
       When the strict schema parses it
       Then the client rejects the response with a validation error
 
+  Rule: The inherited transport exposes generic raw and request operations
+
+    Scenario: Public raw preserves a non-JSON response
+      Given an `AgentBoardApiTransport` calls `raw('/health')`
+      When fetch returns a non-JSON response with status 200
+      Then it returns `ApiResponse` status, ok and the plain-text body
+      And it does not apply a resource schema
+
+    Scenario: Public request serializes a body through raw
+      Given an `AgentBoardApiTransport` calls `request('POST', '/v1/projects', { name: 'Acme' })`
+      When the request is sent
+      Then it delegates to `raw()` with the method and JSON-stringified body
+      And it returns the generic `ApiResponse` without resource parsing
+
   @gap @future
   Rule: Authentication errors do not have a global session recovery path
 

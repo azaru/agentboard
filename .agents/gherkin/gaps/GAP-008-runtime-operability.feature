@@ -17,12 +17,26 @@ Feature: GAP-008 Runtime operability and bounded external work
     And leases and external provider effects must remain recoverable during operational failure
 
   Rule: Current environment parsing and startup validation are observable but not fully coordinated
-    @implemented
-    Scenario: The standalone outbox interval rejects invalid values before starting
-      Given AGENTBOARD_OUTBOX_POLL_MS is zero, negative, or not an integer
+    @gap
+    Scenario: The standalone outbox parser accepts parseInt prefixes
+      Given AGENTBOARD_OUTBOX_POLL_MS is `1.5` or `1000junk`
+      When the outbox entrypoint parses its environment
+      Then it accepts intervals `1` or `1000` because `parseInt` stops at the first non-digit
+      And this permissive behavior is not strict integer validation
+
+    @gap
+    Scenario: The standalone outbox interval rejects non-positive parsed values
+      Given AGENTBOARD_OUTBOX_POLL_MS parses as NaN, zero, or a negative number
       When the outbox entrypoint parses its environment
       Then it throws a positive-integer configuration error
       And it does not start the polling worker
+      And an absent or blank value uses the 30,000 millisecond default instead of throwing
+
+    @future
+    Scenario: A strict outbox interval parser rejects fractional and trailing input
+      Given AGENTBOARD_OUTBOX_POLL_MS is `1.5` or `1000junk`
+      When the future configuration validator parses its environment
+      Then it rejects the value instead of accepting a numeric prefix
 
     @gap
     Scenario: Server resource creation precedes public URL validation

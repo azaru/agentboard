@@ -101,6 +101,12 @@ Feature: CP-003 Jira, Confluence and GitHub integration setup
       Then the client sends `PATCH /v1/projects/:projectId/integrations/:integrationId` with `{ enabled: false }`
       And Setup refreshes after a successful response
 
+    Scenario: A disabled integration is enabled
+      Given an integration card has `enabled: false`
+      When the administrator presses `Enable`
+      Then the client sends `PATCH /v1/projects/:projectId/integrations/:integrationId` with `{ enabled: true }`
+      And the success notice says the integration was enabled and Setup refreshes
+
     Scenario: A toggle request fails
       Given the integration PATCH returns an API error
       When the toggle finishes

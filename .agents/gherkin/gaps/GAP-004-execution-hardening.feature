@@ -12,8 +12,8 @@
 # - packages/contracts/src/product-reset/execution.ts:18-36 (verifying exists in
 #   the public enum, but no verification result/read model is defined)
 # - packages/adapter-jira/src/productReset.ts:90-108,395-469
-#   (the official adapter validates locator site/project/key/optional id against
-#   the provider response before returning a snapshot)
+#   (the adapter compares the configured credential base with the locator before
+#   HTTP, then validates project/key/optional id from the response payload)
 # - packages/adapter-jira/src/productReset.test.ts:78-103
 # - packages/core/src/product-reset/infra/pg/executionSessions.ts:76-99,131-179
 # - packages/core/src/product-reset/infra/pg/productResetPersistence.ts:293-331
@@ -71,12 +71,12 @@ Feature: GAP-004 Execution verification, result read model, approval provenance,
       When the administrator requests the execution
       Then the read model should expose failure category, retryable state, attempts, and the next action
 
-  Rule: The Jira adapter validates locator identity before core Execution policy
+  Rule: The Jira adapter validates configured base and payload identity before core Execution policy
     @implemented
     Scenario: The official Jira adapter rejects a stale or mismatched locator
       Given execution creation receives a site/project/key/id locator
-      And the Jira response has a different site, project key, issue key, or issue id
-      When the adapter compares the response with the locator
+      And either the configured credential base differs from the locator site or the response payload has a different project key, issue key, or issue id
+      When the adapter validates the configured base before HTTP and then compares the payload identity
       Then the read fails with a validation error before core can enqueue a job
 
   Rule: Execution retry semantics should be explicit

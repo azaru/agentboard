@@ -46,6 +46,13 @@ Feature: CP-002 navigation and project administration boundary
       Then the project identifier is `project/one`
       And the session identifier is `session-1`
 
+    @boundary_simulated
+    Scenario: Malformed percent-encoding remains a raw route segment
+      Given the path is `/ui/projects/%E0%A4%A/collaborative-edits/session-1`
+      When the route parser catches a `decodeURIComponent` failure
+      Then it keeps the malformed project segment as `%E0%A4%A`
+      And it still returns a workspace route without throwing
+
     Scenario: An unknown route is opened
       Given the path is `/ui/projects/project-1/other`
       When the route is parsed
@@ -85,6 +92,12 @@ Feature: CP-002 navigation and project administration boundary
       Then the client sends `POST /v1/projects` with `{ name: "Acme platform" }`
       And a 201 response is validated as `{ project, integrations }`
       And the browser navigates to that project's Setup route
+
+    Scenario: Project creation fails with an API error
+      Given the create-project request returns a typed API error
+      When the create form finishes
+      Then the inline notice shows the API message or its create-project fallback
+      And the form remains available without navigating to a project
 
     Scenario: An empty project name is submitted
       Given the project name is blank after trimming

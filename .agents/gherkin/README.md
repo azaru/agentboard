@@ -7,9 +7,9 @@ respaldados por código o tests. La auditoría no se genera automáticamente:
 cada afirmación se deriva de una lectura de las fuentes, consumidores,
 migraciones y pruebas del repositorio.
 
-Base de auditoría: c122e75 (docs(gherkin): tighten runtime boundary wording),
-2026-08-11. El commit de integración posterior queda registrado en la historia
-Git y no convierte este documento en una salida generada.
+Auditoría contrastada con el estado actual de las fuentes el 2026-08-11. El
+contenido se mantiene manualmente y no se afirma que haya sido generado
+automáticamente.
 
 ## Inventario
 
@@ -109,8 +109,8 @@ Las tres matrices agrupan superficies repetitivas y explican por qué detalles
 privados sin efecto independiente no aparecen como filas:
 
 - [coverage/http-and-ui.md](coverage/http-and-ui.md): las 27 rutas API,
-  static delivery, 25 métodos públicos del AgentBoardApiClient y las
-  superficies web.
+  static delivery, 25 métodos de producto más `raw()`/`request()` del
+  transporte público heredado y las superficies web.
 - [coverage/runtime-and-providers.md](coverage/runtime-and-providers.md):
   runner barrel/CLI/daemon, server runtime, outbox, adapter-kit y adapters
   Jira/Confluence/GitHub.
