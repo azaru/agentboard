@@ -5,7 +5,6 @@ dist/
 .DS_Store
 refactor.md
 .agents/*
-!.agents/decisions.md
 .codex/
 .pnpm-store/
 .claude/
@@ -13,3 +12,7 @@ roadmap/
 roadmap.md
 runner.yaml
 .agentboard
+!.agents/
+.agents/*
+!.agents/gherkin/
+!.agents/gherkin/**
