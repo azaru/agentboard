@@ -18,9 +18,6 @@ export function toProjectDto(project: Project): ProjectDto {
     organizationId: project.organizationId,
     slug: project.slug,
     name: project.name,
-    templateKey: project.templateKey,
-    config: project.config,
-    configYaml: project.configYaml,
     createdAt: project.createdAt.toISOString(),
     updatedAt: project.updatedAt.toISOString(),
   });

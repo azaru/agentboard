@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createApiKey, deleteProject } from '@agentboard/core';
+import { createApiKey, createProjectWithIntegrations, deleteProject } from '@agentboard/core';
 import {
   createPool,
-  createProject,
   migrate,
   shouldSkipIntegrationTests,
 } from '@agentboard/core/infra';
@@ -23,14 +22,14 @@ describe.skipIf(shouldSkipIntegrationTests())('product-reset server composition'
     pool = createPool(DATABASE_URL);
     await migrate(DATABASE_URL);
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    projectA = await createProject(pool, {
+    projectA = await createProjectWithIntegrations(pool, {
       name: `Product reset composition A ${suffix}`,
       slug: `product-reset-composition-a-${suffix}`,
-    });
-    projectB = await createProject(pool, {
+    }).then(result => result.project);
+    projectB = await createProjectWithIntegrations(pool, {
       name: `Product reset composition B ${suffix}`,
       slug: `product-reset-composition-b-${suffix}`,
-    });
+    }).then(result => result.project);
     const admin = await createApiKey(pool, `product-reset-composition-admin-${suffix}`, 'admin');
     adminToken = admin.token;
     const worker = await createApiKey(pool, `product-reset-composition-worker-${suffix}`, 'worker', {

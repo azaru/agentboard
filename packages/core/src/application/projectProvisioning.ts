@@ -1,14 +1,7 @@
 import type pg from 'pg';
-import type {
-  Db,
-  Project,
-  ProjectIntegration,
-} from '../types.js';
+import type { Db, Project, ProjectIntegration } from '../types.js';
 import { withTransaction } from '../db.js';
-import {
-  createProject,
-  createProjectIntegration,
-} from '../projects.js';
+import { createProject, createProjectIntegration } from '../projects.js';
 
 export interface ProjectIntegrationProvisionInput {
   provider: string;
@@ -22,7 +15,6 @@ export interface ProjectIntegrationProvisionInput {
 export interface ProjectProvisionInput {
   name: string;
   slug?: string;
-  templateKey?: string;
   integrations?: ProjectIntegrationProvisionInput[];
 }
 
@@ -39,7 +31,6 @@ export async function createProjectWithIntegrations(
     const project = await createProject(tx, {
       name: input.name,
       slug: input.slug,
-      templateKey: input.templateKey,
     });
     const integrations: ProjectIntegration[] = [];
     for (const integration of input.integrations ?? []) {
@@ -48,8 +39,6 @@ export async function createProjectWithIntegrations(
     return { project, integrations };
   };
 
-  if ('totalCount' in db) {
-    return withTransaction(db as pg.Pool, provision);
-  }
+  if ('totalCount' in db) return withTransaction(db as pg.Pool, provision);
   return provision(db as pg.PoolClient);
 }

@@ -91,13 +91,8 @@ function projectBody() {
     organizationId: 'org-1',
     slug: 'acme-platform',
     name: 'Acme platform',
-    templateKey: 'software-team',
-    config: {
-      name: 'acme-platform',
-      initialState: 'ready',
-      doneState: 'done',
-      states: {},
-    },
+    createdAt: '2026-06-30T08:00:00.000Z',
+    updatedAt: '2026-06-30T08:15:00.000Z',
   };
 }
 

@@ -17,11 +17,9 @@ import {
   type JiraIssueRevision,
   type JiraIssueSnapshot,
 } from '@agentboard/contracts';
-import { createApiKey, deleteProject } from '@agentboard/core';
+import { createApiKey, createProjectWithIntegrations, deleteProject } from '@agentboard/core';
 import {
   createPool,
-  createProject,
-  createProjectIntegration,
   getOutboxJob,
   migrate,
   shouldSkipIntegrationTests,
@@ -111,13 +109,6 @@ async function createWalkingSkeletonFixture(): Promise<WalkingSkeletonFixture> {
 
   try {
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const project = await createProject(pool, {
-      name: `Product reset walking skeleton ${suffix}`,
-      slug: `product-reset-walking-skeleton-${suffix}`,
-    });
-    projectId = project.id;
-    adminKeyName = `product-reset-walking-skeleton-admin-${suffix}`;
-    const admin = await createApiKey(pool, adminKeyName, 'admin');
 
     const issue: JiraIssueIdentity = {
       provider: 'jira',
@@ -150,43 +141,54 @@ async function createWalkingSkeletonFixture(): Promise<WalkingSkeletonFixture> {
       workspaceLinks: [],
     };
 
-    const jira = await createProjectIntegration(pool, project.id, {
-      provider: 'jira',
-      name: 'jira',
-      config: { siteUrl: issue.siteUrl },
-      credentials: {
-        baseUrl: issue.siteUrl,
-        email: 'walking-skeleton@example.test',
-        apiToken: 'encrypted-jira-token',
-      },
-      enabled: true,
+    const provisioned = await createProjectWithIntegrations(pool, {
+      name: `Product reset walking skeleton ${suffix}`,
+      slug: `product-reset-walking-skeleton-${suffix}`,
+      integrations: [
+        {
+          provider: 'jira',
+          name: 'jira',
+          config: { siteUrl: issue.siteUrl },
+          credentials: {
+            baseUrl: issue.siteUrl,
+            email: 'walking-skeleton@example.test',
+            apiToken: 'encrypted-jira-token',
+          },
+          enabled: true,
+        },
+        {
+          provider: 'confluence',
+          name: 'confluence',
+          config: {
+            readThroughPages: [{
+              pageId: 'page-42',
+              pageUrl: 'https://confluence.example.test/wiki/spaces/OPS/pages/page-42',
+            }],
+          },
+          credentials: {
+            baseUrl: 'https://confluence.example.test',
+            email: 'walking-skeleton@example.test',
+            apiToken: 'encrypted-confluence-token',
+          },
+          enabled: true,
+        },
+        {
+          provider: 'github_prs',
+          name: 'github',
+          config: { repository: 'acme/app' },
+          credentials: {
+            apiBaseUrl: 'https://api.github.com',
+            token: 'encrypted-github-token',
+          },
+          enabled: true,
+        },
+      ],
     });
-    await createProjectIntegration(pool, project.id, {
-      provider: 'confluence',
-      name: 'confluence',
-      config: {
-        readThroughPages: [{
-          pageId: 'page-42',
-          pageUrl: 'https://confluence.example.test/wiki/spaces/OPS/pages/page-42',
-        }],
-      },
-      credentials: {
-        baseUrl: 'https://confluence.example.test',
-        email: 'walking-skeleton@example.test',
-        apiToken: 'encrypted-confluence-token',
-      },
-      enabled: true,
-    });
-    await createProjectIntegration(pool, project.id, {
-      provider: 'github_prs',
-      name: 'github',
-      config: { repository: 'acme/app' },
-      credentials: {
-        apiBaseUrl: 'https://api.github.com',
-        token: 'encrypted-github-token',
-      },
-      enabled: true,
-    });
+    const project = provisioned.project;
+    projectId = project.id;
+    adminKeyName = `product-reset-walking-skeleton-admin-${suffix}`;
+    const admin = await createApiKey(pool, adminKeyName, 'admin');
+    const jira = provisioned.integrations.find(integration => integration.provider === 'jira')!;
 
     const persistedIntegrations = await pool.query<{
       provider: string;

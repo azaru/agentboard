@@ -1,10 +1,7 @@
 import type { AuthInfo } from './auth.js';
 import type { ProductResetActor } from '@agentboard/core';
 
-/**
- * HTTP keeps this module as a compatibility seam for the route layer while
- * the transport-neutral contract lives in core/application.
- */
+/** HTTP maps the transport-neutral Product Reset application contract to routes. */
 export {
   ProductResetError as ProductResetHttpError,
   type ProductResetActor,

@@ -13,14 +13,6 @@ const project = {
   organizationId: 'org-1',
   name: 'API Project',
   slug: 'api-project',
-  templateKey: 'software-team',
-  config: {
-    name: 'API Project',
-    initialState: 'intake',
-    doneState: 'done',
-    states: { intake: { transitions: ['done'] }, done: {} },
-  },
-  configYaml: 'states: {}',
   createdAt: new Date('2026-06-30T08:00:00.000Z'),
   updatedAt: new Date('2026-06-30T08:15:00.000Z'),
 } satisfies CoreProject;
@@ -32,7 +24,6 @@ describe('project presenters', () => {
       organizationId: 'org-1',
       slug: 'api-project',
       name: 'API Project',
-      templateKey: 'software-team',
       createdAt: '2026-06-30T08:00:00.000Z',
       updatedAt: '2026-06-30T08:15:00.000Z',
     });

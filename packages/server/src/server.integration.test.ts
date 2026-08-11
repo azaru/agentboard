@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createApiKey, deleteProject } from '@agentboard/core';
+import { createApiKey, createProjectWithIntegrations, deleteProject } from '@agentboard/core';
 import {
   createPool,
-  createProject,
   migrate,
   shouldSkipIntegrationTests,
 } from '@agentboard/core/infra';
@@ -24,14 +23,14 @@ describe.skipIf(shouldSkipIntegrationTests())('retained server composition', () 
     pool = createPool(DATABASE_URL);
     await migrate(DATABASE_URL);
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    projectA = await createProject(pool, {
+    projectA = await createProjectWithIntegrations(pool, {
       name: `Retained server A ${suffix}`,
       slug: `retained-server-a-${suffix}`,
-    });
-    projectB = await createProject(pool, {
+    }).then(result => result.project);
+    projectB = await createProjectWithIntegrations(pool, {
       name: `Retained server B ${suffix}`,
       slug: `retained-server-b-${suffix}`,
-    });
+    }).then(result => result.project);
     adminToken = (await createApiKey(pool, `retained-server-admin-${suffix}`, 'admin')).token;
     scopedWorkerToken = (await createApiKey(pool, `retained-server-scoped-${suffix}`, 'worker', {
       projectId: projectA.id,
