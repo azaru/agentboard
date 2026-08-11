@@ -63,7 +63,6 @@ corepack enable
 pnpm install
 pnpm db:up
 cp .env.example .env
-pnpm build
 pnpm db:migrate:dev
 pnpm create-key:dev -- --name dev --role admin
 pnpm start:dev
@@ -72,6 +71,15 @@ pnpm start:dev
 Open `http://localhost:4000/ui/` and paste the admin token into the login
 screen. The UI keeps that token in `sessionStorage` only; it is never read from
 the URL or `localStorage`.
+
+For a production-style server process, build both output trees before starting
+the server:
+
+```sh
+pnpm build
+pnpm --filter @agentboard/web build
+pnpm server
+```
 
 Run the dedicated Product Reset outbox worker in another process:
 
@@ -97,6 +105,7 @@ secrets.
 
 ```sh
 pnpm build              # TypeScript project build
+pnpm --filter @agentboard/web build # Type-check + Vite bundle at packages/web/dist
 pnpm typecheck          # TypeScript project build with compact output
 pnpm test:unit          # Unit tests only; no Postgres required
 pnpm check              # Build + unit tests
@@ -104,9 +113,17 @@ pnpm test               # Build + all Vitest files
 pnpm test:integration   # Guarded integration tests with a test database
 pnpm db:up              # Start local PostgreSQL
 pnpm db:migrate:dev     # Apply migrations using .env
-pnpm start:dev          # Run the HTTP server
+pnpm start:dev          # Build TS + web, then watch TS, Vite, and the HTTP server
+pnpm server              # Serve production output; build both TS and web first
 pnpm outbox-worker      # Run the Product Reset outbox worker
 ```
+
+`pnpm build` builds the TypeScript project graph; it intentionally does not
+bundle the private Vite application. `pnpm start:dev` runs that TypeScript
+build and `pnpm --filter @agentboard/web build` in order before starting its
+watchers, so it works from a clean checkout. For a production-style server,
+run both build commands explicitly before `pnpm server`; the server serves the
+prebuilt application from `packages/web/dist`.
 
 Integration tests skip unless `DATABASE_URL` points at a test database, unless
 `AGENTBOARD_ALLOW_NON_TEST_DATABASE=1` is explicitly set.
