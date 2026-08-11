@@ -51,9 +51,6 @@ export function formatProcessExit(label, result) {
 }
 
 const activeProcesses = new Set();
-let stopRequested = false;
-let requestedExitCode = 0;
-let shutdownPromise;
 
 function spawnManaged(spec) {
   let child;
@@ -126,25 +123,53 @@ async function stopActiveProcesses() {
   await Promise.all(survivors.map(process => process.exit));
 }
 
-function requestShutdown(exitCode) {
-  if (!stopRequested) {
-    stopRequested = true;
-    requestedExitCode = exitCode;
-    shutdownPromise = stopActiveProcesses();
-  } else if (exitCode !== 0) {
-    requestedExitCode = exitCode;
-  } else {
-    [...activeProcesses].forEach(process => signalProcess(process, 'SIGKILL'));
-  }
-  return shutdownPromise ?? Promise.resolve();
+function forceStopActiveProcesses() {
+  [...activeProcesses].forEach(process => signalProcess(process, 'SIGKILL'));
 }
 
+export function createShutdownController({ stop, force }) {
+  let stopRequested = false;
+  let requestedExitCode = 0;
+  let shutdownPromise;
+  let signalCount = 0;
+
+  function requestShutdown(exitCode) {
+    if (!stopRequested) {
+      stopRequested = true;
+      requestedExitCode = exitCode;
+      shutdownPromise = Promise.resolve().then(stop);
+    } else if (exitCode !== 0) {
+      requestedExitCode = exitCode;
+    }
+    return shutdownPromise ?? Promise.resolve();
+  }
+
+  function handleSignal() {
+    signalCount += 1;
+    if (signalCount === 1) return requestShutdown(0);
+    force();
+    return shutdownPromise ?? Promise.resolve();
+  }
+
+  return {
+    requestShutdown,
+    handleSignal,
+    isRequested: () => stopRequested,
+    exitCode: () => requestedExitCode,
+  };
+}
+
+const shutdown = createShutdownController({
+  stop: stopActiveProcesses,
+  force: forceStopActiveProcesses,
+});
+
 async function runInitialBuild(spec) {
-  if (stopRequested) return;
+  if (shutdown.isRequested()) return;
   console.log(`[dev-server] running ${spec.label}`);
   const managed = spawnManaged(spec);
   const result = await managed.exit;
-  if (stopRequested) return;
+  if (shutdown.isRequested()) return;
   if (result.error || result.code !== 0 || result.signal) {
     throw new Error(formatProcessExit(spec.label, result));
   }
@@ -154,7 +179,7 @@ async function runDevServer() {
   const plan = createDevProcessPlan();
   for (const build of plan.initialBuilds) {
     await runInitialBuild(build);
-    if (stopRequested) return requestedExitCode;
+    if (shutdown.isRequested()) return shutdown.exitCode();
   }
 
   const watchers = plan.watchers.map(spawnManaged);
@@ -162,15 +187,13 @@ async function runDevServer() {
     watchers.map(async watcher => ({ watcher, result: await watcher.exit })),
   );
 
-  if (stopRequested) return requestedExitCode;
+  if (shutdown.isRequested()) return shutdown.exitCode();
   console.error(`[dev-server] ${formatProcessExit(result.watcher.label, result.result)}; stopping all processes`);
   return result.result.code && result.result.code > 0 ? result.result.code : 1;
 }
 
 async function main() {
-  const onSignal = () => {
-    void requestShutdown(0);
-  };
+  const onSignal = () => void shutdown.handleSignal();
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
 
@@ -179,11 +202,11 @@ async function main() {
     exitCode = await runDevServer();
   } catch (error) {
     exitCode = 1;
-    if (!stopRequested) {
+    if (!shutdown.isRequested()) {
       console.error(`[dev-server] ${error instanceof Error ? error.message : String(error)}`);
     }
   } finally {
-    await requestShutdown(exitCode);
+    await shutdown.requestShutdown(exitCode);
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
   }
