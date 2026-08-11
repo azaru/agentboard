@@ -26,13 +26,13 @@ Feature: RT-004 Jira read, workspace link, patch, conflict, and outbox provider 
 
   Rule: Jira reads produce a canonical identity, fields, revision, and deterministic hash
     Scenario: A valid Jira issue is read through the adapter
-      Given the requested site, project key, issue key, and optional issue id match the provider response
+      Given the configured base matches the locator before HTTP and the response payload validates the requested project key, issue key, and optional issue id
       When the adapter performs GET /rest/api/3/issue/{key}?fields=*all
       Then it normalizes the Atlassian base URL
       And returns canonical ADF description, sorted-independent labels, JSON custom fields, revision, and hash
 
     Scenario: Jira locator/site drift, malformed JSON, incomplete fields, or missing credentials is observed safely
-      Given the configured base URL differs from the locator site, or the provider returns a different project, issue key/id, invalid JSON, or incomplete fields
+      Given the configured base URL differs from the locator site, or the response payload has a different project key, issue key/id, invalid JSON, or incomplete fields
       When the read is attempted
       Then the adapter returns its ValidationError for malformed/mismatched input or JiraProviderError with action/status/retryable for provider/network failures
       And it does not expose the response body
