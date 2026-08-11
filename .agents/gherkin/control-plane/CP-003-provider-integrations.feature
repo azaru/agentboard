@@ -9,6 +9,7 @@
 # - packages/web/src/view-models/providerSetup.test.ts:9-113
 # - packages/api-client/src/resources/integrations.ts:13-65
 # - packages/contracts/src/wire/projectAdmin.ts:16-47
+# - packages/core/src/projects.ts:285-347
 # - packages/server/src/http/routes/projectIntegrations.test.ts:51-117
 @implemented @integrations @credentials @mvp
 Feature: CP-003 Jira, Confluence and GitHub integration setup
@@ -105,6 +106,25 @@ Feature: CP-003 Jira, Confluence and GitHub integration setup
       When the toggle finishes
       Then the screen shows the error message
       And the toggle becomes available again
+
+  @boundary_simulated
+  Rule: Integration PATCH preserves omission and honors explicit nulls
+
+    Scenario: A credentials reference is retained or cleared explicitly
+      Given an existing integration has `credentialsRef: "secret://provider"`
+      When an authorized client sends `PATCH /v1/projects/:projectId/integrations/:integrationId` without `credentialsRef`
+      Then the 200 integration response retains `credentialsRef: "secret://provider"`
+      When the client sends the same update with `credentialsRef: null`
+      Then the 200 integration response has a cleared credentials reference
+      And the route still returns only redacted credential state
+
+    Scenario: Inline credentials are retained or cleared explicitly
+      Given an existing integration has encrypted inline credentials
+      When an authorized client omits `credentials` from the PATCH body
+      Then the encrypted material is retained
+      When the client sends `credentials: null`
+      Then ciphertext, IV and authentication tag are cleared
+      And the public DTO exposes `hasCredentials` rather than plaintext
 
   @gap @future
   Rule: Credential rotation and integration deletion are not web capabilities

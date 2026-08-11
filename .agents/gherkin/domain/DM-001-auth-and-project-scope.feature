@@ -8,6 +8,8 @@
 # - packages/server/src/http/auth.test.ts:5-29
 # - packages/server/src/http/routes/projects.test.ts:71-153
 # - packages/server/src/http/routes/productReset.test.ts:110-156,234-255
+# - packages/core/src/projects.ts:168-182
+# - packages/core/src/product-reset/application/productResetService.ts:312-325
 
 @implemented @mvp
 Feature: DM-001 Authenticated and project-scoped control-plane access
@@ -63,3 +65,18 @@ Feature: DM-001 Authenticated and project-scoped control-plane access
       Given a worker token whose capability list is empty
       When it claims, heartbeats, completes, or fails an agent job
       Then the request returns 403 before calling the Product Reset service
+
+  Rule: HTTP authorization and core project policy are distinct boundaries
+    @gap
+    Scenario: Direct core project listing is not organization-scoped
+      Given an authenticated identity is available to a direct core caller
+      When the caller invokes listProjects without the Fastify route
+      Then core returns projects ordered by name without filtering by the identity organization or project scope
+      And the HTTP route remains the current boundary that restricts a worker list to its own project
+
+    @gap
+    Scenario: Direct Product Reset project assertion checks existence rather than organization membership
+      Given a direct application caller supplies a project identifier and actor
+      When the Product Reset service asserts the project before a runner or execution operation
+      Then it checks that the project exists
+      And it does not independently authorize the actor's organization or role

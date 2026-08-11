@@ -5,6 +5,7 @@
 # - packages/core/src/product-reset/infra/pg/agentJobs.ts:38-320
 # - packages/core/migrations/001_init.sql:254-329
 # - packages/core/src/product-reset/application/productResetService.ts:312-320,458-519
+# - packages/core/src/product-reset/application/productResetService.ts:425-519
 # - packages/core/src/product-reset/infra/pg/productResetPersistence.integration.test.ts:129-315
 # - packages/contracts/src/product-reset/product-reset.test.ts:258-326
 
@@ -63,3 +64,18 @@ Feature: DM-007 Durable project-scoped agent jobs with leases and fencing
       When the owner fails it with a valid fence
       Then the job becomes `cancelled`
       And it is not returned by a later claim
+
+  Rule: Raw enqueue and post-claim context paths have explicit current boundaries
+    @gap
+    Scenario: The deep raw job enqueue seam does not compare a conflicting payload
+      Given a raw PostgreSQL job row already exists for a project and idempotency key
+      When a direct helper enqueues another subject, stage, or payload with that key
+      Then ON CONFLICT returns the existing row
+      And the canonical subject/payload comparison is not performed by that raw helper
+
+    @gap
+    Scenario: CollaborativeEdit context failure does not fail the claimed session
+      Given a CollaborativeEdit job was claimed and its session is agent_working
+      When registration or read-through context assembly fails
+      Then the job receives a retryable failure
+      And the session remains agent_working until a separate lifecycle operation changes it

@@ -12,6 +12,7 @@
 # - packages/server/src/http/auth.ts:53-89 (HTTP token/role/project checks)
 # - packages/core/src/auth.ts:45-112 (token identity includes organizationId,
 #   but verifyToken does not authorize a requested project)
+# - packages/core/src/projects.ts:168-182 (listProjects is unfiltered)
 # - packages/core/src/product-reset/application/productResetService.ts:312-325
 #   (runner/token/job checks and existence-only project assertion)
 # - packages/core/src/product-reset/application/productResetService.ts:130-150
@@ -44,3 +45,18 @@ Feature: GAP-003 Core authorization hardening for organization and role
       Given a worker is paired to the project with a narrow capability set
       When it claims or mutates a different primitive or stage
       Then the core policy should reject it with a stable authorization error
+
+  Rule: Current direct-core behavior is narrower than the target policy
+    @gap
+    Scenario: A direct project listing ignores token organization and project scope
+      Given a token identity contains organizationId or projectId
+      When a direct core caller invokes listProjects
+      Then the current helper returns all projects ordered by name
+      And the target organization/member policy is not enforced by that helper
+
+    @gap
+    Scenario: The current Product Reset project assertion checks existence only
+      Given a direct caller supplies a project identifier and actor
+      When the application asserts the project before a runner or Execution operation
+      Then it rejects an unknown project
+      But it does not independently reject a known project owned by another organization

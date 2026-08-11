@@ -15,6 +15,7 @@
 # - packages/runner/src/product-reset/git.test.ts:29-62
 # - packages/runner/src/product-reset/runner.test.ts:44-84
 # - packages/server/src/productResetWalkingSkeleton.integration.test.ts:361-414
+# - .agents/gherkin/gaps/GAP-005-provider-runtime-hardening.feature:59-68
 
 @implemented @boundary_simulated @mvp
 Feature: RT-002 Multi-repository local context and Git verification
@@ -63,3 +64,10 @@ Feature: RT-002 Multi-repository local context and Git verification
       When verification reaches its configured bounded Git process
       Then the mapping fails with a generic verification error
       And the agent command is not started
+
+    @gap @boundary_simulated
+    Scenario: The current verifier checks that a Git root exists but not that it equals localPath
+      Given `git rev-parse --show-toplevel` returns a non-empty root different from the configured localPath spelling
+      When `verifyRepositoryMapping` continues to verify the origin
+      Then the current implementation accepts the root as available and does not compare the returned root with localPath
+      And canonical or physical-path equality remains future hardening documented in GAP-005

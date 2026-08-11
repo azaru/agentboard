@@ -4,6 +4,7 @@
 # - packages/core/src/product-reset/infra/pg/outboxJobs.ts:131-194,208-355
 # - packages/server/src/productResetOutbox.ts:97-179,232-349
 # - packages/core/src/product-reset/application/useCases.ts:878-1111
+# - packages/core/src/product-reset/infra/pg/collaborativeEditUnitOfWork.ts:511-554
 # - packages/server/src/productResetOutbox.test.ts:103-217
 # - packages/server/src/productResetWalkingSkeleton.integration.test.ts:333-358,583-655
 # - packages/core/src/product-reset/infra/pg/productResetPersistence.integration.test.ts:413-652
@@ -67,3 +68,12 @@ Feature: DM-006 Durable and fenced Jira publication effects
       When the worker stores `last_error`
       Then sensitive values are replaced with `[redacted]`
       And the persisted message is capped at 500 characters
+
+  Rule: Canonical outbox ownership is stronger than the raw SQL conflict seam
+    @gap
+    Scenario: A raw outbox idempotency collision returns the existing row without payload comparison
+      Given an outbox key already exists for a project and kind
+      When a deep raw enqueue supplies a different subject or payload
+      Then ON CONFLICT returns the existing row
+      And the raw helper does not compare the requested payload
+      And the canonical CollaborativeEdit unit of work remains the path that checks ownership

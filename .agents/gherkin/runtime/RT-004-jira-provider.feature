@@ -15,6 +15,8 @@
 # - packages/server/src/productResetOutbox.ts:148-347
 # - packages/server/src/productResetOutbox.test.ts:103-217
 # - packages/server/src/productResetWalkingSkeleton.integration.test.ts:608-654
+# - packages/contracts/src/product-reset/jira.ts:19-23,106-122
+# - .agents/gherkin/domain/DM-006-jira-publication-outbox.feature:65-70
 
 @implemented @boundary_simulated @mvp
 Feature: RT-004 Jira read, workspace link, patch, conflict, and outbox provider runtime
@@ -29,8 +31,8 @@ Feature: RT-004 Jira read, workspace link, patch, conflict, and outbox provider 
       Then it normalizes the Atlassian base URL
       And returns canonical ADF description, sorted-independent labels, JSON custom fields, revision, and hash
 
-    Scenario: Jira identity drift, malformed JSON, incomplete fields, or missing credentials is observed safely
-      Given the provider returns another site, project, issue key/id, invalid JSON, or incomplete fields
+    Scenario: Jira locator/site drift, malformed JSON, incomplete fields, or missing credentials is observed safely
+      Given the configured base URL differs from the locator site, or the provider returns a different project, issue key/id, invalid JSON, or incomplete fields
       When the read is attempted
       Then the adapter returns its ValidationError for malformed/mismatched input or JiraProviderError with action/status/retryable for provider/network failures
       And it does not expose the response body
@@ -52,7 +54,7 @@ Feature: RT-004 Jira read, workspace link, patch, conflict, and outbox provider 
   Rule: Jira patches use optimistic revision checks and replay-safe semantics
     Scenario: An allowed patch is applied and reread
       Given the current Jira revision and hash equal the proposal base revision
-      When the patch contains only summary, description, labels, or numeric custom fields
+      When the patch contains only summary, description, labels, or JSON values under customfield_N keys
       Then the adapter PUTs the allowed fields, rereads Jira, and returns the authoritative new snapshot
 
     Scenario: A drifted patch is already applied
@@ -75,3 +77,29 @@ Feature: RT-004 Jira read, workspace link, patch, conflict, and outbox provider 
       Given Jira returns network/429/5xx, a 4xx conflict, credentials are absent, or the acknowledgement fence is stale
       When the worker processes the effect
       Then retryable provider failures return to failed with delay, non-retryable failures dead-letter, and stale acknowledgements do not mutate the session
+
+  @gap
+  Rule: Nested empty custom fields expose an observed no-op write seam
+    @boundary_simulated
+    Scenario: An empty customFields object reaches the Jira patch adapter
+      Given the patch object has customFields but no entries and its top-level schema object is non-empty
+      When `applyJiraIssuePatch` builds the provider fields
+      Then the current implementation can send a PUT with an empty fields object
+      And its vacuous already-applied comparison can report applied without a requested field
+      And this is an observed gap requiring explicit no-op rejection rather than an implemented no-op guarantee
+
+  @boundary_simulated
+  Rule: Provider and HTTP error taxonomies remain separate at the composition boundary
+    Scenario: Jira provider and result failures are normalized without response bodies
+      Given a JiraProviderError, ValidationError, revision conflict, or result validation failure reaches server composition
+      When the Product Reset HTTP or outbox boundary handles the error
+      Then the adapter keeps its action/status/retryable or validation classification internally
+      And the server or outbox maps it to its documented consumer-facing conflict, retry, or dead-letter outcome
+      And arbitrary provider response bodies are not copied into the public result
+
+    @gap @boundary_simulated
+    Scenario: Bare token redaction is not covered by the current outbox sanitizer
+      Given a known outbox error message contains `token=secret-value` rather than `apiToken=secret-value`
+      When `sanitizeMessage` stores last_error
+      Then the current regex can retain the bare token value while capping the message at 500 characters
+      And this limitation is an observed security gap rather than a redaction guarantee

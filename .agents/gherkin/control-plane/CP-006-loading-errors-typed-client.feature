@@ -75,6 +75,14 @@ Feature: CP-006 loading, empty, error and strict typed-client behavior
       And it sends `Authorization: Bearer <token>`
       And project and session identifiers are URL encoded
 
+    Scenario: Typed collection filters are encoded at the client boundary
+      Given a client lists sessions with `jiraIssueId`, `jiraIssueKey`, `stage` and `status`
+      And it lists repositories with `enabledOnly: true`
+      When those methods are called
+      Then the request query contains the four session filters and `enabledOnly=true`
+      And an absent filter is not emitted
+      And the server rejects unknown query keys or invalid values with 400
+
     Scenario: A successful response has the expected status and shape
       Given a project request expects 200 or a create request expects 201
       When the response has that status and parses against its strict contract
@@ -85,6 +93,12 @@ Feature: CP-006 loading, empty, error and strict typed-client behavior
       When the client processes it
       Then it throws `AgentBoardApiError` with status, code and message
       And the web layer converts it to a user-facing error
+
+    Scenario: A non-JSON or malformed error response uses a typed fallback
+      Given a non-expected response contains plain text or an object without string `error.code` and `error.message`
+      When the transport processes the response
+      Then the resource throws `AgentBoardApiError` with the HTTP status
+      And it uses code `unknown` and the method-specific fallback message
 
     Scenario: The network is unavailable
       Given `fetch` rejects

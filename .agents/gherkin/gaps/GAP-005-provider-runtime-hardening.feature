@@ -21,6 +21,8 @@
 # - packages/runner/src/product-reset/entrypoint.ts:20-30 (fixed poll and
 #   silent catch); packages/server/src/outboxWorker.ts:41-65 (stop does not
 #   await in-flight processing)
+# - packages/server/src/productResetOutbox.ts:104-123 (protocol-only
+#   workspace-link URL validation)
 # - packages/core/src/projects.ts:397-418 (credentialsRef is not resolved)
 
 @gap @future @phase_2
@@ -77,3 +79,18 @@ Feature: GAP-005 Provider and runner runtime hardening
       Given credentialsRef cannot be resolved
       When a provider or outbox operation is attempted
       Then it should fail safely, classify retryability, and never record a successful effect
+
+  Rule: Current runtime boundaries expose the hardening gaps
+    @gap
+    Scenario: The outbox accepts any absolute HTTP(S) workspace URL
+      Given a workspace-link payload contains an absolute HTTP(S) URL with userinfo, query, fragment, or an unapproved host
+      When the outbox parser validates the payload
+      Then it accepts the URL based on protocol alone
+      And the provider adapter may receive it before any future canonical-origin policy
+
+    @gap
+    Scenario: An enabled credentialsRef has no resolver
+      Given a project integration is enabled with credentialsRef and no encrypted credential material
+      When server composition resolves provider credentials
+      Then core has no external secret-manager lookup
+      And the provider operation fails as unavailable rather than resolving the reference

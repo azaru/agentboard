@@ -14,6 +14,7 @@
 # - packages/core/src/product-reset/infra/pg/productResetPersistence.ts:107-143
 # - packages/runner/src/product-reset/pairing.ts:6-53
 # - packages/runner/src/product-reset/config.ts:41-165,168-196,244-277
+# - packages/runner/bin/agentboard-product-reset-runner.js:4-21
 # - packages/runner/src/product-reset/pairing.test.ts:11-105
 # - packages/runner/src/product-reset/config.test.ts:23-60
 
@@ -70,3 +71,19 @@ Feature: RT-001 Runner pairing, scope, and strict configuration
       Given a relative or duplicate local path, an URL with credentials or query, an empty token, invalid timing, or an invalid capability stage
       When the configuration is parsed
       Then parsing fails before a child process or API mutation can start
+
+  Rule: Library configuration and CLI bootstrap have separate secret-output boundaries
+    @boundary_simulated
+    Scenario: A configured token wins over the environment token
+      Given both the YAML token and AGENTBOARD_TOKEN are non-empty and different
+      When the runner configuration is parsed
+      Then the configured token is selected
+      And the environment token is not used
+
+    @boundary_simulated
+    Scenario: The pairing helper is silent while the CLI prints its bootstrap JSON
+      Given a valid pairing exchange returns runnerId, runnerKey, and runnerToken
+      When the library helper is called directly and the `pair` CLI prints its result
+      Then the helper performs no file write or token log
+      And the CLI writes one JSON result containing runnerToken to stdout
+      And token handling after stdout remains the operator's process boundary

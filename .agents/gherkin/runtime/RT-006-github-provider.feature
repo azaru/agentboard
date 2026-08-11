@@ -16,6 +16,7 @@
 # - packages/server/src/http/productResetServiceImpl.ts:151-169
 # - packages/server/src/http/routes/projectIntegrations.test.ts:109-118
 # - packages/api-client/src/client.test.ts:36
+# - packages/adapter-github-prs/src/client.ts:1-8
 
 @implemented @boundary_simulated @mvp
 Feature: RT-006 GitHub repository identity and integration selection
@@ -34,6 +35,20 @@ Feature: RT-006 GitHub repository identity and integration selection
       Given the locator uses mixed-case owner/name and the provider returns canonical casing and id
       When the repository is read
       Then the result uses provider casing and provider repository id
+
+    Scenario: A tokenless public metadata read uses the canonical GitHub API
+      Given the credentials object contains no token and the repository metadata is publicly readable
+      When the adapter reads the repository identity
+      Then it sends the GitHub Accept and User-Agent headers without an Authorization header
+      And it returns the same canonical identity-only DTO
+
+    @boundary_simulated
+    Scenario: GitHub API base URL precedence is strict and Enterprise is outside this surface
+      Given credentials contain apiBaseUrl and baseUrl values, or contain a GitHub Enterprise URL
+      When the adapter resolves its API base
+      Then a defined apiBaseUrl wins over baseUrl
+      And only the supported HTTPS github.com/api.github.com origins normalize to api.github.com
+      And an Enterprise host, path, query, credentials, or unsupported protocol returns ValidationError before HTTP
 
   Rule: Integration selection is project-scoped and ambiguity is not success
     Scenario: One matching enabled integration registers a repository
@@ -69,3 +84,4 @@ Feature: RT-006 GitHub repository identity and integration selection
       When a consumer composes a catalog, Enterprise, or pull-request operation
       Then the current adapter surface exposes no such operation
       And this card makes no claim about an unexported HTTP route
+      And Enterprise provider support and catalog or PR operations remain outside the identity-only MVP

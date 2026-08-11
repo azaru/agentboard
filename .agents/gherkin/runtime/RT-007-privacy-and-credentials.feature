@@ -15,6 +15,8 @@
 # - packages/contracts/src/product-reset/agent-jobs.ts:50-53,109-131
 # - packages/runner/src/product-reset/runner.test.ts:44-70,119-165
 # - packages/adapter-kit/src/index.ts:15-20
+# - packages/core/src/credentials.ts:10-58
+# - packages/runner/src/product-reset/process.ts:137-143
 
 @implemented @boundary_simulated @mvp
 Feature: RT-007 Customer-host privacy and integration credentials
@@ -34,6 +36,20 @@ Feature: RT-007 Customer-host privacy and integration credentials
       When composition resolves provider credentials for Jira, Confluence, or GitHub
       Then the operation returns a safe forbidden/error result
       And it is not recorded as a successful provider effect
+
+    @boundary_simulated
+    Scenario: Missing or invalid credentials encryption keys fail before plaintext persistence
+      Given AGENTBOARD_CREDENTIALS_KEY is absent or does not decode to exactly 32 bytes
+      When core encrypts or decrypts integration credentials
+      Then the operation fails with a ValidationError
+      And no plaintext credential DTO is produced
+
+    @boundary_simulated
+    Scenario: Corrupt ciphertext or invalid decrypted JSON is rejected
+      Given encrypted credentials have a modified ciphertext, tag, IV, or a plaintext payload that is not valid JSON
+      When core decrypts the credentials
+      Then decryption or JSON parsing fails
+      And the provider operation cannot record a successful effect
 
   Rule: Local source and paths stay on the customer host
     Scenario: A valid claim executes with local context

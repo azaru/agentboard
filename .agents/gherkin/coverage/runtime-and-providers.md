@@ -1,0 +1,122 @@
+# Runtime and provider coverage
+
+This is the source-first inventory for the customer-hosted runner, adapter
+packages, and server operational surfaces reviewed for the Product Reset
+runtime. It maps each runtime export or command to an exact Feature and
+Scenario. `@boundary_simulated` means the provider/process boundary is mocked
+by the cited unit test; it is not a claim that an external service was called.
+`@gap @future` records current behavior or an intended hardening outcome that
+is deliberately not presented as implemented.
+
+The catalog and all current cards are integrated in the same source-to-Gherkin
+inventory. RT-008/009, GAP-008, CP-007/008, and DM-010/013 are included here
+where their exact scenarios cover adjacent server, runner, or adapter
+operations.
+
+## Runner public barrel
+
+Source barrel: `packages/runner/src/product-reset/index.ts`.
+
+| Export | Exact card and Scenario | Status and evidence |
+| --- | --- | --- |
+| `DEFAULT_PRODUCT_RESET_CAPABILITIES` | RT-001 — `A valid runner configuration receives canonical defaults` | `@implemented @boundary_simulated`; `packages/runner/src/product-reset/config.ts:41-56`, `packages/runner/src/product-reset/config.test.ts:23-30` |
+| `loadProductResetPairingConfig`, `loadProductResetRunnerConfig` | RT-008 — `YAML parse, file, unknown-key, and default handling is observable` | `@implemented @boundary_simulated`; `packages/runner/src/product-reset/config.ts:89-95`, `packages/runner/src/product-reset/config.test.ts:23-60` |
+| `parseProductResetPairingConfig`, `parseProductResetRunnerConfig` | RT-001 — `A valid runner configuration receives canonical defaults`; `Unsafe configuration is rejected before polling`; RT-008 — `A config token takes precedence over AGENTBOARD_TOKEN`; `AGENTBOARD_TOKEN is the fallback when config omits the token`; `Token-file settings are not a supported precedence source` | `@implemented` plus observed boundary; strict keys/timings/capabilities/mappings in `config.ts:97-165,168-277` |
+| `verifyRepositoryMapping`, `verifyRepositoryMappings` | RT-002 — `A multi-repository claim is verified read-only`; `A missing, duplicate, or unconfigured mapping fails before execution`; `A Git command times out, exceeds output, or exits non-zero`; `The current verifier checks that a Git root exists but not that it equals localPath` | `@implemented @boundary_simulated`; current root/origin behavior in `git.ts:11-44,64-83`; future canonicalization is also recorded in GAP-005 — `A result uses an alternate spelling, symlink, encoding, or case variant of a local path` |
+| `remoteMatchesRepository` | RT-002 — `Supported GitHub remote forms match case-insensitively`; `A non-GitHub or different repository remote is rejected` | `@implemented @boundary_simulated`; `git.ts:46-61`, `git.test.ts:29-36` |
+| `exchangeProductResetRunnerPairing` | RT-001 — `An administrator creates and a customer runner exchanges a pairing`; `Re-pairing the same runner key rotates its worker key`; RT-008 — `A positional pairing code exchanges successfully` | `@implemented @boundary_simulated`; `pairing.ts:33-53`, `pairing.test.ts:11-105` |
+| `spawnArgv` | RT-003 — `A valid agent receives claim context through stdin`; `Timeout, cancellation, non-zero exit, or output overflow terminates the process safely`; `stderr is truncated and an already-aborted signal does not spawn a child`; `Process-group termination has a direct-child fallback` | `@implemented @boundary_simulated`; `process.ts:26-134`, `process.test.ts:13-49` |
+| `runProductResetOnce` | RT-003 — `A long-running child completes with its latest lease`; `A heartbeat loses its fence while the child is running`; `Shutdown while the runner still owns the lease is retryable`; `Collaborative and execution results are accepted for their matching primitive`; `Invalid JSON, a local path, or a cross-primitive result is rejected` | `@implemented @boundary_simulated`; `runner.ts:49-245`, `runner.test.ts:44-215` |
+| `pairProductResetRunner` | RT-008 — `A positional pairing code exchanges successfully`; `The pairing code falls back to AGENTBOARD_PAIRING_CODE`; `Pairing without a positional or environment code fails before exchange` | `@implemented @boundary_simulated`; `entrypoint.ts:37-50`, CLI `bin/agentboard-product-reset-runner.js:7-13` |
+| `runProductResetRunner` | RT-008 — `Runtime mode falls back to runner-product-reset.yaml`; `A transient polling error is swallowed before the next fixed delay`; `SIGINT or SIGTERM aborts the polling loop`; `Normal polling currently leaves an abort listener on each completed delay`; `Runner transport hangs without an API-client deadline` | Current fixed-delay behavior is `@implemented @boundary_simulated`; listener/timeout scenarios are `@gap @future`; `entrypoint.ts:12-34,53-60`, `api-client/src/http.ts:27-75` |
+| CLI `agentboard-product-reset-runner` | RT-008 — `A positional pairing code exchanges successfully`; `The pairing code falls back to AGENTBOARD_PAIRING_CODE`; `Pairing config or exchange failure is reduced to the CLI failure boundary`; `Runtime mode falls back to runner-product-reset.yaml`; `A config token takes precedence over AGENTBOARD_TOKEN` | `@implemented @boundary_simulated`; `bin/agentboard-product-reset-runner.js:4-21` shows the intentional one-time JSON token stdout boundary |
+| Runner type-only exports (`ProductResetRunnerConfig`, `ProductResetPairingConfig`, `VerifiedRepositoryMapping`, API/input/result types) | The operation Scenario for each corresponding function above | Type-only contracts have no independent runtime branch; schemas and consumers are covered by RT-001…RT-003 |
+
+## Adapter-kit exports
+
+Source: `packages/adapter-kit/src/index.ts`.
+
+| Export | Exact card and Scenario | Status and evidence |
+| --- | --- | --- |
+| `ValidationError` | RT-009 — `ValidationError and ConflictError preserve their adapter-local names`; RT-004/RT-005/RT-006 provider validation Scenarios | `@implemented @boundary_simulated`; `index.ts:1-6`, `index.test.ts:9-32` |
+| `ConflictError` | RT-009 — `ValidationError and ConflictError preserve their adapter-local names`; RT-004 — `A drifted patch would overwrite a changed Jira issue` | `@implemented @boundary_simulated`; `packages/adapter-kit/src/index.ts:8-13`, Jira revision conflict evidence `packages/adapter-jira/src/productReset.ts:162-180` |
+| `credentialString` | RT-009 — `A usable credential string is normalized`; `Missing, blank, or non-string credentials are unavailable` | `@implemented @boundary_simulated`; `index.ts:15-21`, `index.test.ts:9-13` |
+| `normalizeAtlassianBaseUrl` | RT-009 — `An Atlassian cloud URL is reduced to its origin`; `A self-hosted Atlassian URL retains its path and trims trailing slashes`; `Edge URL input is normalized permissively rather than rejected by the helper` | `@implemented` with `@boundary_simulated` edge seam; `index.ts:23-34`, `index.test.ts:15-22` |
+| `basicAuthHeader` | RT-009 — `Basic authentication headers use the supplied username and secret` | `@implemented @boundary_simulated`; `index.ts:36-38`, `index.test.ts:25-31` |
+| `basicJsonHeaders` | RT-009 — `Basic authentication headers use the supplied username and secret`; `Extra headers can override the shared Authorization and Accept defaults` | Default behavior `@implemented`; override is observed `@boundary_simulated`; `index.ts:40-49` |
+
+## Jira adapter and publication boundary
+
+Public barrel: `packages/adapter-jira/src/index.ts`.
+
+| Export or operational surface | Exact card and Scenario | Status and evidence |
+| --- | --- | --- |
+| `readJiraIssueSnapshot` | RT-004 — `A valid Jira issue is read through the adapter`; `Jira locator/site drift, malformed JSON, incomplete fields, or missing credentials is observed safely` | `@implemented @boundary_simulated`; `packages/adapter-jira/src/productReset.ts:96-108,395-470`, tests `packages/adapter-jira/src/productReset.test.ts:47-301` |
+| `upsertJiraWorkspaceLink` | RT-004 — `A workspace link is upserted idempotently`; `Link credentials, site, URL, or provider response is invalid` | `@implemented @boundary_simulated`; `packages/adapter-jira/src/productReset.ts:116-153`; safe-host/TOCTOU hardening remains GAP-005 — `A workspace URL contains credentials, query, fragment, or an unsafe host` |
+| `applyJiraIssuePatch` | RT-004 — `An allowed patch is applied and reread`; `A drifted patch is already applied`; `A drifted patch would overwrite a changed Jira issue`; `An empty customFields object reaches the Jira patch adapter` | Normal patch/replay/conflict `@implemented`; nested empty object is an observed `@gap` seam, not an implemented no-op guarantee; `packages/adapter-jira/src/productReset.ts:162-209,496-525`, `packages/contracts/src/product-reset/jira.ts:110-122` |
+| `computeJiraIssueSnapshotHash` | RT-004 — `A valid Jira issue is read through the adapter` | `@implemented @boundary_simulated`; `productReset.ts:211-225`, Jira tests |
+| `jiraWorkspaceRemoteLinkGlobalId` | RT-004 — `A workspace link is upserted idempotently` | `@implemented @boundary_simulated`; `productReset.ts:229-237` |
+| `JiraProviderError`, `JiraIssueRevisionConflictError`, `JiraProviderAction` | RT-004 — `Jira provider and result failures are normalized without response bodies`; `Provider outage, non-retryable conflict, missing credentials, or stale fence is handled` | `@implemented @boundary_simulated`; `productReset.ts:63-88`, outbox `:163-179` |
+| `ProductResetOutboxDependencies`, `processDueProductResetOutboxJobs` | RT-004 — `A Jira update is applied before the outbox acknowledgement`; `Provider outage, non-retryable conflict, missing credentials, or stale fence is handled`; DM-006 — `A lost acknowledgement is recovered exactly once`; `Outbox error messages are redacted` | `@implemented @boundary_simulated`; `packages/server/src/productResetOutbox.ts:40-347`, `packages/server/src/productResetOutbox.test.ts:103-217`; bare-token limitation is explicitly observed in RT-004 |
+| Jira type-only exports (`JiraCredentials`, locators, patch/link/read inputs/results) | Corresponding RT-004 read/link/patch Scenarios | Contract-only surface; `packages/contracts/src/product-reset/jira.ts:19-122` |
+
+## Confluence adapter boundary
+
+Public barrel: `packages/adapter-confluence/src/index.ts`. The client helper
+exports are internal to the package barrel but are included because they are
+observable provider composition code.
+
+| Export or helper | Exact card and Scenario | Status and evidence |
+| --- | --- | --- |
+| `readConfluencePage` | RT-005 — `A selected page becomes canonical read-through context`; `Storage HTML and entities are converted to bounded text`; `View and export representations are fallback read formats`; `Atlas document JSON is flattened or rejected as invalid`; `Not found, forbidden, retryable, invalid, or network responses are classified` | `@implemented @boundary_simulated`; `adapter-confluence/src/productReset.ts:63-186,273-337`, tests `:20-193` |
+| `readConfluencePages` | RT-005 — `Duplicate, excessive, or oversized selections are rejected`; `Trimmed duplicate page ids can currently bypass the raw duplicate check` | Normal count/size behavior `@implemented`; whitespace duplicate is an observed `@boundary_simulated` seam; `productReset.ts:117-161` |
+| `ConfluenceReadError`, `ConfluenceReadErrorKind`, read input/selection types | RT-005 — `Not found, forbidden, retryable, invalid, or network responses are classified`; `A response with another page id or invalid version is rejected` | `@implemented @boundary_simulated`; `productReset.ts:33-61,166-186` |
+| `parseConfluenceCredentials` | RT-009 — `Missing, blank, or non-string credentials are unavailable`; RT-005 — `A selected page becomes canonical read-through context` | `@implemented @boundary_simulated`; `adapter-confluence/src/client.ts:30-47` |
+| `confluenceFetch` and re-exported `normalizeAtlassianBaseUrl` | RT-009 — URL/auth/header Scenarios; RT-005 — `A page URL outside the configured site is rejected before HTTP` | `@implemented` helper path with observed absolute-URL/header override seams; `client.ts:49-62`; the package barrel does not export `client.ts` directly |
+
+## GitHub adapter boundary
+
+Public barrel: `packages/adapter-github-prs/src/index.ts`.
+
+| Export or helper | Exact card and Scenario | Status and evidence |
+| --- | --- | --- |
+| `readGitHubRepositoryIdentity` | RT-006 — `A valid human locator becomes canonical repository identity`; `Provider casing is accepted but provider identity is authoritative`; `A tokenless public metadata read uses the canonical GitHub API`; `GitHub API base URL precedence is strict and Enterprise is outside this surface` | `@implemented @boundary_simulated`; `adapter-github-prs/src/productReset.ts:44-80,93-155`, tests `:22-187` |
+| `GitHubRepositoryError`, `GitHubRepositoryErrorKind`, read input type | RT-006 — `GitHub metadata status determines the provider outcome`; `A non-GitHub locator fails contract validation` | `@implemented @boundary_simulated`; HTTP statuses remain adapter-local, malformed payloads/identity mismatches use `ValidationError`, server composition maps consumer-facing conflict |
+| Internal `gitHubHeaders` | RT-006 — `A valid human locator becomes canonical repository identity`; `A tokenless public metadata read uses the canonical GitHub API` | `@implemented @boundary_simulated`; `adapter-github-prs/src/client.ts:1-8`; not exported by package barrel |
+| Catalog, Enterprise, and PR absence | RT-006 `@gap @future` — `A consumer requires repository catalog or PR operations` | Intentional identity-only MVP boundary; no unexported capability is claimed |
+
+## Server operational and composition surfaces
+
+| Surface/export/command | Exact card and Scenario | Status and evidence |
+| --- | --- | --- |
+| `startStandaloneOutboxWorker`, `runOutboxWorkerFromEnv`, `parseOutboxPollMs`, `isDirectEntrypoint` | RT-008 — `The outbox worker parses its interval and runs an immediate non-overlapping processor`; `A caller-owned outbox pool is not closed by worker stop`; `Outbox stop currently does not await an active processor` | Current behavior `@implemented @boundary_simulated`; shutdown drain is `@gap @future`; `server/src/outboxWorker.ts:14-90`, tests `outboxWorker.test.ts:7-40` |
+| `buildServer`, health/route/static composition, workspace URL validation | CP-007 — `The public health probe returns readiness`, `A customer runner exchanges a pairing without Bearer auth`; CP-008 — `A missing build fails startup explicitly`; DM-009 — `Known transport errors use the canonical envelope` | `@implemented @boundary_simulated`; `server/src/app.ts:30-100`, `app.test.ts:13-85`; startup/error-handler details also map to GAP-008 operational scenarios |
+| `err`, `mapError` | DM-009 — `Adapter and core errors use distinct internal taxonomies`; `Known transport errors use the canonical envelope` | `@implemented @boundary_simulated`; `server/src/http/errors.ts:8-16` |
+| `main.ts` server startup, `PORT`, `AGENTBOARD_PUBLIC_URL`, pool/listen/signal shutdown | GAP-008 — `Server resource creation precedes public URL validation`; `An API client request can wait for fetch without a configured timeout`; `Shutdown stops claims and drains or safely fences in-flight work` | Current ordering is `@gap`; future shutdown/timeout is `@future`; source `server/src/main.ts:4-30` |
+| `create-key.ts` operator token bootstrap and argument parser | DM-010 — `A valid API key is generated with role and project capabilities`; `Bearer lookup parses the stored identity and capabilities` | Core behavior `@implemented`; CLI parsing/printing is `@operator_only @boundary_simulated`; source `server/src/create-key.ts:1-44`; not silently classified as dev-only |
+| `registerStaticUi` | CP-008 — `The UI root redirects to its canonical slash URL`; `An extensionless deep link returns the SPA entry point`; `Encoded traversal is rejected before file serving`; `A missing build fails startup explicitly` | `@implemented @boundary_simulated`; source `server/src/http/static.ts:1-134`, tests `static.test.ts:38-106` |
+| `scripts/dev-server.mjs` | No product Feature; development-only process supervisor with tests `scripts/dev-server.test.mjs:8-87` | `@dev_only`; sequential build/watch, detached process groups, graceful/forced signal handling are intentionally excluded from product runtime coverage |
+
+## Cross-cutting finding map
+
+| Finding | Exact card/Scenario carrying it | Resolution status |
+| --- | --- | --- |
+| Jira site drift wording | RT-004 — `Jira locator/site drift, malformed JSON, incomplete fields, or missing credentials is observed safely` | Corrected: configured base/locator mismatch; no provider-returned site is claimed |
+| Jira custom-field value domain | RT-004 — `An allowed patch is applied and reread` | Corrected from numeric-only to arbitrary JSON values under `customfield_N` |
+| Nested empty custom-field no-op | RT-004 `@gap` — `An empty customFields object reaches the Jira patch adapter` | Explicit observed implementation seam; not presented as safe no-op behavior |
+| Bare `token=` outbox redaction | RT-004 — `Bare token redaction is not covered by the current outbox sanitizer`; DM-006 — `Outbox error messages are redacted` | Limitation explicitly recorded; DM-006’s broad promise requires sanitizer/test correction by its owner |
+| Provider vs HTTP taxonomy and non-GitHub HTTP 400 | RT-004 taxonomy Scenario; RT-005 classification Scenario; RT-006 — `A non-GitHub locator fails contract validation` and `GitHub metadata status determines the provider outcome`; DM-009 error Scenarios | Correct and consistent: adapter classes are internal; route 400 is contract validation; server maps provider failures to consumer conflict |
+| Approval provenance, Execution verification/read model | RT-003 — `A completed delivery needs repository/provider verification`; GAP-004 — `An unlinked Jira locator can currently start Execution`, `A completed delivery needs repository/provider verification` | Correctly marked gap/future, not implemented |
+| Public retry/reject/cancel vs internal outbox retry | RT-004/DM-006 durable effect Scenarios; GAP-002 — `Internal publication retry is an observed seam, but public retry is absent` | Correctly distinguishes internal retry from absent public operation |
+| Structured privacy vs free-form text | RT-007 — `A valid claim executes with local context`; `External secrets are not currently allowlisted`; GAP-005 path/env Scenarios | Correct: structured payload boundary is implemented; free-form sanitization and allowlisting are not claimed |
+
+## Validation record
+
+- The source inventory covers all runtime exports from the runner barrel and
+  the public adapter barrels, plus internal provider clients, CLI binaries,
+  outbox entrypoint, server composition, static delivery, `main.ts`, and
+  `create-key.ts`.
+- RT-008 and RT-009 have catalog rows and are checked by the same link/evidence
+  validation as the other cards.
+- Dev-server behavior is explicitly excluded with test evidence rather than
+  silently omitted.

@@ -16,6 +16,8 @@
 # - packages/contracts/src/product-reset/agent-jobs.ts:66-86,139-169
 # - packages/runner/src/product-reset/process.test.ts:11-49
 # - packages/runner/src/product-reset/runner.test.ts:86-215
+# - packages/api-client/src/http.ts:27-75
+# - .agents/gherkin/gaps/GAP-005-provider-runtime-hardening.feature:43-68
 
 @implemented @boundary_simulated @mvp
 Feature: RT-003 Bounded agent process, leases, fencing, and typed results
@@ -63,6 +65,35 @@ Feature: RT-003 Bounded agent process, leases, fencing, and typed results
       Given stdout is malformed, includes a configured local path, or returns a question for an execution job
       When the runner validates the result
       Then it fails without completing the job
+
+    @boundary_simulated
+    Scenario: stderr is truncated and an already-aborted signal does not spawn a child
+      Given a child writes more stderr than maxStderrBytes or the AbortSignal is already aborted
+      When `spawnArgv` starts or evaluates the bounded process
+      Then stderr is capped and an output-limit termination is requested for a noisy child
+      And an already-aborted invocation returns cancelled without spawning a child
+
+    @boundary_simulated
+    Scenario: Process-group termination has a direct-child fallback
+      Given a running child reaches timeout, cancellation, or an output limit
+      When the runner sends SIGTERM and then the grace-period SIGKILL
+      Then it first attempts to terminate the detached process group
+      And it falls back to terminating the child directly if group signalling fails
+
+    @boundary_simulated
+    Scenario: The current child environment removes only AgentBoard bootstrap variables
+      Given the runner environment contains AgentBoard token variables and arbitrary provider or model secrets
+      When the child environment is constructed
+      Then AGENTBOARD_TOKEN, AGENTBOARD_RUNNER_TOKEN, and AGENTBOARD_PAIRING_CODE are removed
+      And arbitrary inherited secrets remain possible under the current implementation
+      And explicit environment allowlisting remains future hardening in RT-007 and GAP-005
+
+    @gap @future
+    Scenario: The runner API client has no transport deadline of its own
+      Given a heartbeat, claim, or completion request remains unresolved
+      When the runner awaits `AgentBoardApiTransport.raw`
+      Then the current fetch call has no request timeout or AbortSignal deadline
+      And bounded transport cancellation and retry policy remain documented in GAP-005
 
   @gap @future
   Rule: Execution delivery verification and read reconciliation are outside the runner result protocol

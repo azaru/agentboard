@@ -69,3 +69,20 @@ Feature: DM-002 Canonical projects and encrypted project integrations
       When the GitHub adapter resolves the repository
       Then the selected integration is unambiguous case-insensitively
       And persistence receives the adapter-returned repository identity
+
+  Rule: Credential resolution and provider failures have explicit current boundaries
+    @gap
+    Scenario: An encrypted credential or credential reference can fail during provider composition
+      Given an integration has malformed encrypted columns, an unavailable decryption key, or only credentialsRef
+      When core or server composition resolves provider credentials
+      Then decryption can raise a raw credential/crypto failure or credentialsRef remains unresolved
+      And the provider operation does not become a successful external effect
+      And the public integration DTO still exposes status rather than plaintext credentials
+
+    @implemented
+    Scenario: Adapter and composition error taxonomies are not uniform
+      Given a provider identity mismatch, malformed provider JSON, or a provider HTTP failure
+      When the adapter and server composition handle the failure
+      Then identity/HTTP failures can use a provider-specific adapter error
+      And malformed or incomplete payloads can use adapter-kit ValidationError
+      And the HTTP composition may normalize either into a generic Product Reset conflict

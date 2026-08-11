@@ -51,6 +51,7 @@ Feature: GAP-004 Execution verification, result read model, approval provenance,
       And it should not report completed
 
   Rule: Core Execution does not independently enforce durable approval provenance
+    @gap
     Scenario: An unlinked Jira locator can currently start Execution
       Given the official Jira adapter has validated the locator identity
       And no published CollaborativeEdit approval is durably linked to the Jira issue
@@ -71,6 +72,7 @@ Feature: GAP-004 Execution verification, result read model, approval provenance,
       Then the read model should expose failure category, retryable state, attempts, and the next action
 
   Rule: The Jira adapter validates locator identity before core Execution policy
+    @implemented
     Scenario: The official Jira adapter rejects a stale or mismatched locator
       Given execution creation receives a site/project/key/id locator
       And the Jira response has a different site, project key, issue key, or issue id
@@ -83,3 +85,13 @@ Feature: GAP-004 Execution verification, result read model, approval provenance,
       Given a retryable context/provider/verification failure
       When an authorized retry is submitted with the same idempotency key
       Then one queued execution job should exist and terminal non-retryable failures should not be retried
+
+  Rule: Current completion validates delivery evidence but not mapping membership
+    @gap
+    Scenario: A delivery can use an identity not registered in the project mapping
+      Given a running Execution job returns a delivery repository identity
+      And its evidence paths match that delivery repository
+      But the repository is not present in the project's persisted mapping table
+      When the current completion service validates the result
+      Then contract validation can succeed and the session can complete
+      And no independent mapped-repository membership check is performed

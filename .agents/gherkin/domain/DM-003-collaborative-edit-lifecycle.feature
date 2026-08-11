@@ -7,6 +7,7 @@
 # - packages/core/src/product-reset/infra/pg/collaborativeEditUnitOfWork.ts:309-367,431-484
 # - packages/core/migrations/001_init.sql:97-179
 # - packages/core/src/product-reset/application/useCases.test.ts:433-554
+# - packages/core/src/product-reset/application/productResetService.ts:425-519
 # - packages/core/src/product-reset/infra/pg/collaborativeEditUnitOfWork.integration.test.ts:123-164
 
 @implemented @mvp
@@ -66,3 +67,20 @@ Feature: DM-003 CollaborativeEdit session lifecycle
       Given session creation has recorded its Jira snapshot and workspace-link intent
       When the initial agent job cannot be enqueued
       Then the unit of work rolls back the session, snapshot, and link outbox row
+
+  Rule: Post-claim context failures expose a current CollaborativeEdit recovery seam
+    @gap
+    Scenario: A claimed CollaborativeEdit job can fail while its session remains agent working
+      Given a CollaborativeEdit job has been claimed and its session is agent_working
+      When runner registration, capability, or ephemeral context assembly fails
+      Then the job is marked retryable failed
+      And the CollaborativeEdit session remains agent_working in the current service path
+      And Execution context failures differ by returning the Execution session to queued
+
+  Rule: Canonical application transitions are stricter than raw persistence helpers
+    @gap
+    Scenario: A raw session transition can bypass the domain graph
+      Given a session row is available through the deep PG helper
+      When the raw transition helper receives a SQL-valid target status
+      Then it checks only the optional expected status
+      And it does not apply the legal domain transition graph enforced by ordinary use cases

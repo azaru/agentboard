@@ -46,7 +46,7 @@ Feature: DM-008 Execution backend lifecycle
 
   Rule: Execution results are schema-validated and repository-scoped
     Scenario: An execution completes with multiple repository deliveries
-      Given an execution runner returns commits and optional pull requests for mapped repositories
+      Given an execution runner returns commits and optional pull requests for candidate repository identities
       When every evidence reference belongs to its delivery repository
       Then the result is accepted as `execution_completed`
       And the job becomes succeeded
@@ -70,3 +70,26 @@ Feature: DM-008 Execution backend lifecycle
       When completion supplies a question or proposal result
       Then the service rejects the result as an execution conflict
       And it does not transition the Execution session to completed
+
+  Rule: Execution completion has current implementation and membership boundaries
+    @gap
+    Scenario: Evidence matches a delivery without proving repository mapping membership
+      Given every evidence reference identifies the same repository as its delivery
+      And that repository is not present in the project's persisted mapping table
+      When the current completion service validates the result
+      Then contract validation can still accept the result
+      And no independent mapped-repository membership check is performed
+
+    @gap
+    Scenario: The public execution path skips the declared verifying state
+      Given a running Execution job returns an execution_completed result
+      When the persistence service records the fenced result
+      Then it transitions the session directly from running to completed
+      And the verifying enum exists in the contract but is not reached by this service path
+
+    @gap
+    Scenario: Raw execution failure can write a broader status transition than the service
+      Given a queued, running, or verifying execution row is available to the deep PG helper
+      When the raw failure helper is called directly
+      Then it can transition any non-completed status to failed
+      And the application service's narrower running-to-failed lifecycle is not applied at that seam

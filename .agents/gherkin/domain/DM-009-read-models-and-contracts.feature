@@ -65,6 +65,15 @@ Feature: DM-009 Project Reset read models and transport contracts
       And free-form question text, proposal rationale, and error strings are not proven sanitized by these schemas
 
   Rule: Public project and error DTOs are canonical and secret-safe
+    @implemented
+    Scenario: Provider and parser failures do not share one HTTP status rule
+      Given a Product Reset route parser rejects a request, a generic core ValidationError escapes another route, or provider composition cannot read an integration
+      When the server error boundaries map the failure
+      Then the Product Reset parser returns 400
+      And the generic ValidationError boundary can return 422
+      And provider selection/read failures can be normalized to 409
+      And the internal adapter classes remain more specific than the consumer-facing conflict
+
     Scenario: An integration read exposes configuration status without credentials
       Given an integration has encrypted credentials
       When its public DTO is serialized
@@ -83,5 +92,13 @@ Feature: DM-009 Project Reset read models and transport contracts
       When the server maps it
       Then the response shape is `{ error: { code, message } }`
       And Product Reset route-parser errors are 400, Product Reset forbidden is 403, not-found is 404, and other Product Reset errors are 409
+
+  Rule: Execution public reads intentionally omit result persistence
+    @gap
+    Scenario: An execution read returns state metadata but no delivery result model
+      Given an Execution has completed or failed
+      When its public read model is requested
+      Then it exposes status, revision, and active job metadata
+      And it does not return persisted deliveries, verification results, or a durable approval provenance link
       And the generic ValidationError boundary used by other HTTP routes maps to 422 `validation_failed`
       And `base_revision_conflict` and `jira_issue_mismatch` are normalized to the HTTP `jira_revision_conflict` code

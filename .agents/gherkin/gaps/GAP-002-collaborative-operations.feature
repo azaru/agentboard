@@ -14,6 +14,8 @@
 #   (no reject/cancel/retry session methods)
 # - packages/core/src/product-reset/application/useCases.ts:878-959
 #   (internal retryPublish reopens the existing publication ownership)
+# - packages/core/src/product-reset/application/productResetService.ts:425-519
+#   (post-claim context failure marks a CollaborativeEdit job but leaves the session agent_working)
 # - packages/api-client/src/resources/productReset.ts:1-388
 #   (no public collaborative reject/cancel/retry resource)
 # - packages/web/src/screens/WorkspaceScreen.tsx:60-90 (answer/approve UI,
@@ -32,6 +34,15 @@ Feature: GAP-002 Collaborative edit reject, cancel, and public retry operations
       Then it reopens the session for publication without creating a second Jira update job
       And no ProductResetApplicationService, HTTP route, typed client method, or web control exposes that retry
       And the gap is the missing public service, HTTP, client, and UI operation
+
+  Rule: Current post-claim failure does not provide a complete session retry lifecycle
+    @gap
+    Scenario: A CollaborativeEdit context failure leaves the session agent working
+      Given a claimed CollaborativeEdit session is agent_working
+      When registration or context assembly fails
+      Then the current service marks the job retryable failed
+      But it does not transition the session to failed
+      And the target public retry operation cannot yet rely on a durable failed-session state
 
   Rule: A human should be able to reject a draft without publishing Jira
     Scenario: An administrator rejects a proposal

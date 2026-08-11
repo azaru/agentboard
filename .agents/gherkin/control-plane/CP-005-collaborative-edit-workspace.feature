@@ -7,13 +7,16 @@
 # - packages/web/src/screens/workspace/ConversationPanel.tsx:24-129
 # - packages/web/src/screens/workspace/Evidence.tsx:4-53
 # - packages/web/src/screens/workspace/ProposalPanel.tsx:21-120
+# - packages/web/src/components/RevisionLine.tsx:1-9
 # - packages/web/src/hooks/useWorkspace.ts:23-99
 # - packages/web/src/view-models/status.ts:15-23
 # - packages/web/src/view-models/workspace.ts:6-21
+# - packages/web/src/view-models/jira.ts:58-65
 # - packages/web/src/view-models/diff.ts:7-53
 # - packages/api-client/src/resources/productReset.ts:75-190
 # - packages/contracts/src/product-reset/collaborative-edit.ts:18-120
 # - packages/contracts/src/product-reset/conversation.ts:18-44
+# - packages/contracts/src/product-reset/jira.ts:61-80
 @implemented @collaborative_edit @workspace @mvp
 Feature: CP-005 CollaborativeEdit list, workspace and Jira approval
   As an AgentBoard administrator
@@ -86,6 +89,26 @@ Feature: CP-005 CollaborativeEdit list, workspace and Jira approval
       When the Conversation panel renders
       Then it shows the prompt, rationale and evidence
       And it shows `Answer this question`
+
+  @gap @future
+  Rule: Some contract fields are not rendered by the current workspace UI
+
+    Scenario: An expected answer remains invisible in the conversation
+      Given an open question turn contains an optional `expectedAnswer`
+      When the Conversation panel renders
+      Then it shows the prompt, rationale and evidence
+      And it does not render the `expectedAnswer` field
+
+  @boundary_simulated @gap
+  Rule: Jira revision links do not apply the safe external URL helper
+
+    Scenario: A revision line builds its Jira link from the contract URL
+      Given a `JiraIssueIdentity.siteUrl` value passes `JiraIssueIdentitySchema`
+      When a session row or workspace renders `RevisionLine`
+      Then it concatenates the site URL and encoded issue key into the anchor href
+      And it does not apply the `safeExternalUrl` HTTP(S) allowlist used by Confluence evidence
+
+  Rule: The administrator can answer the active question
 
     Scenario: The administrator answers a question
       Given the answer is non-empty after trimming

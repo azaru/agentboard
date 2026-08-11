@@ -100,6 +100,18 @@ Feature: CP-002 navigation and project administration boundary
       When it requests the matching project or slug
       Then the server resolves the project and returns a canonical `ProjectSummary`
 
+    Scenario: A project URL is unavailable
+      Given the ProjectFrame requests `GET /v1/projects/missing-project`
+      When the API returns 404 `not_found`
+      Then the project frame shows the API message and `Try again`
+      And it does not render a project Setup or Collaborative edits screen
+
+    Scenario: A non-admin project list remains scoped
+      Given a worker or adapter token is scoped to project UUID `project-1`
+      When it requests `GET /v1/projects`
+      Then the server returns only the scoped project
+      And an unscoped worker or adapter receives 403 `forbidden`
+
     Scenario: A scoped identity reads another project
       Given a token scoped to project UUID `project-1`
       When it requests project `other-project`
