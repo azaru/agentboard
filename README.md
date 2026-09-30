@@ -1,5 +1,11 @@
 # AgentBoard
 
+> **Side project.** AgentBoard is a personal project built to learn and
+> experiment with AI-assisted development (much of the code, specs, and
+> architecture docs were produced with coding agents under human supervision).
+> It is pre-production and not intended for real use; expect rough edges and
+> breaking changes, and no support is offered.
+
 AgentBoard is a project-scoped control plane for client-owned agents that
 improve Jira tickets with context from Confluence and GitHub repositories.
 Jira remains the system of record and the only approved artifact. AgentBoard
